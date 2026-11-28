@@ -11,6 +11,7 @@
 
 ### Bug fixes
 
+- The value manifest treated two invocations of the same primitive as the same value when one's arguments began with the other's, so tuples of different sizes assembled from the same leading values merged into one impossible value, and code after them was discarded as unreachable (avail-tjf.6)
 - The JVM code that built a string from characters, some of them constant, placed each constant one position early and read past the end of its list of constants (avail-tjf.6)
 
 ### Beads closed

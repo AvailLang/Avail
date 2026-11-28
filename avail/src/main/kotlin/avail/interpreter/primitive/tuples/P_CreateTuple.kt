@@ -62,9 +62,9 @@ import avail.descriptor.tuples.TupleDescriptor
 import avail.descriptor.tuples.TupleDescriptor.Companion.tupleAtPuttingMethod
 import avail.descriptor.tuples.TwentyOneBitStringDescriptor.Companion.createUninitializedTwentyOneBitStringMethod
 import avail.descriptor.tuples.TwoByteStringDescriptor.Companion.createUninitializedTwoByteStringMethod
-import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.instanceTypeOrMetaOn
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionTypeFromArgumentTupleType
+import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.u4
@@ -146,9 +146,13 @@ object P_CreateTuple
 	 * Every type or value excluded from an element is excluded from the tuple
 	 * at that element's index: for an element at index `i` that excludes `T`,
 	 * the tuple excludes the tuple type with `T` at `i` and [any][ANY]
-	 * everywhere else.  These exclusions are not bounded in number, but
-	 * [TypeRestriction] drops any excluded type that is a subtype of another,
-	 * which keeps the growth modest in practice.
+	 * everywhere else.  An excluded value becomes its instance type there,
+	 * except an excluded value that is itself a type: its only one-value
+	 * type is its instance meta, which also admits every subtype of it, so
+	 * excluding that meta would exclude far more than the one value.  These
+	 * exclusions are not bounded in number, but [TypeRestriction] drops any
+	 * excluded type that is a subtype of another, which keeps the growth
+	 * modest in practice.
 	 */
 	override fun guaranteedRestrictionFromArguments(
 		rawFunction: A_RawFunction?,
@@ -161,7 +165,9 @@ object P_CreateTuple
 		val exclusions = mutableSetOf<A_Type>()
 		argumentRestrictions.forEachIndexed { zeroIndex, restriction ->
 			val excluded = restriction.excludedTypes +
-				restriction.excludedValues.map(::instanceTypeOrMetaOn)
+				restriction.excludedValues
+					.filterNot { it.isType }
+					.map(::instanceType)
 			excluded.forEach { excludedType ->
 				exclusions.add(
 					tupleTypeForTypesList(

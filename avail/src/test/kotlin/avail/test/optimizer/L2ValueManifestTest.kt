@@ -60,6 +60,7 @@ import avail.interpreter.levelTwo.register.RegisterKind
 import avail.interpreter.primitive.general.P_ExtractObjectVariantId
 import avail.interpreter.primitive.general.P_ExtractTagOrdinal
 import avail.interpreter.primitive.numbers.P_Addition
+import avail.interpreter.primitive.tuples.P_CreateTuple
 import avail.interpreter.primitive.tuples.P_TupleSize
 import avail.optimizer.L2Optimizer.GenerationMode.BySemanticValue
 import avail.optimizer.manifest.L2ValueManifest
@@ -279,6 +280,30 @@ class L2ValueManifestTest
 		assertEquals(listOf(register), manifest.getDefinitions(y, BOXED_KIND))
 		assertEquals(register, manifest.getDefinitionOrNull(y, BOXED_KIND))
 		assertEquals(y, manifest.equivalentLiveSemanticValue(y, BOXED_KIND))
+	}
+
+	/**
+	 * Invocations of a variadic primitive correspond only when they have the
+	 * same number of arguments.  Assembling `⟨y⟩` is equivalent to assembling
+	 * `⟨x⟩` when `x` and `y` are synonyms, but assembling `⟨y, y⟩` is not,
+	 * even though its arguments begin with ones that correspond.  Treating
+	 * them as equivalent would merge two different tuples into one synonym,
+	 * whose restriction is then impossible.
+	 */
+	@Test
+	fun variadicInvocationsWithDifferentArgumentCountsDiffer()
+	{
+		val manifest = L2ValueManifest(BySemanticValue)
+		manifest.agglomerateSynonym(
+			listOf(x, y), restrictionForType(Types.ANY()))
+		val singleX = P_CreateTuple.semanticInvocation(x)
+		manifest.agglomerateSynonym(
+			listOf(singleX), restrictionForType(mostGeneralTupleType))
+		val singleY = P_CreateTuple.semanticInvocation(y)
+		assertEquals(singleX, manifest.equivalentSemanticValue(singleY))
+		val pairY = P_CreateTuple.semanticInvocation(y, y)
+		assertFalse(manifest.isEquivalentSemanticValue(pairY, singleX))
+		assertEquals(null, manifest.equivalentSemanticValue(pairY))
 	}
 
 	/**

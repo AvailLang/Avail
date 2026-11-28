@@ -2365,10 +2365,13 @@ class L2ValueManifest
 				semanticValue.primitive == otherSemanticValue.primitive ->
 			{
 				// They're invocations of the same primitive, so see if the
-				// arguments happen to correspond.
-				return semanticValue.argumentSemanticValues
-					.zip(otherSemanticValue.argumentSemanticValues)
-					.all { (a, b) ->
+				// arguments happen to correspond.  A variadic primitive, such
+				// as P_CreateTuple, may be invoked with different numbers of
+				// arguments, and those invocations never correspond.
+				val arguments = semanticValue.argumentSemanticValues
+				val otherArguments = otherSemanticValue.argumentSemanticValues
+				return arguments.size == otherArguments.size
+					&& arguments.zip(otherArguments).all { (a, b) ->
 						isEquivalentSemanticValue(a, b)
 					}
 			}

@@ -58,10 +58,13 @@ import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RawFunction.Companion.numOuters
 import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
 import avail.descriptor.representation.A_Sendable.Companion.bodyBlock
+import avail.descriptor.representation.A_Sendable.Companion.bodySignature
 import avail.descriptor.representation.A_Tuple.Companion.tupleAt
 import avail.descriptor.representation.A_Tuple.Companion.tupleSize
 import avail.descriptor.representation.A_Type
+import avail.descriptor.representation.A_Type.Companion.argsTupleType
 import avail.descriptor.representation.A_Type.Companion.instance
+import avail.descriptor.representation.A_Type.Companion.typeAtIndex
 import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.A_Variable
 import avail.descriptor.representation.A_Variable.Companion.clearValue
@@ -156,6 +159,7 @@ import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK_FOR_CALL
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_INVOKE_CONSTANT_FUNCTION
+import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_EQUALS_CONSTANT
@@ -1366,6 +1370,81 @@ class SimpleOptimizerTest
 			helper.executeRawFunction(rawFunction, listOf(fromInt(5))))
 		assertEquals(
 			two,
+			helper.executeRawFunction(rawFunction, listOf(stringFrom("x"))))
+	}
+
+	/**
+	 * A send's result is checked against the type the call site expects,
+	 * unless the function it calls guarantees that type.  Before dispatch is
+	 * expanded the send may reach either of two definitions, only one of
+	 * which guarantees it, so the check is generated.  The call claims the
+	 * wish of that check to know its result meets the expected type, which
+	 * expanding the dispatch can make true, so code splitting gives the
+	 * definition that guarantees the type a call of its own whose result
+	 * reaches the return unchecked.  The other definition's call is still
+	 * checked.  Neither definition is a primitive, so both calls remain.
+	 */
+	@Test
+	fun testReturnCheckSplitsAwayForGuaranteedDefinition()
+	{
+		val probe = "return check probe_"
+		helper.defineMethod(probe, naturalNumbers) {
+			argumentTypes(naturalNumbers)
+			L1_doPushLocal(1)
+			pushLiteral(one)
+			call("_+_", naturalNumbers)
+		}
+		helper.defineMethod(probe, integers) {
+			argumentTypes(stringType)
+			pushLiteral(two)
+			pushLiteral(fromInt(3))
+			call("_+_", integers)
+		}
+		val guaranteed = helper.lookupOrCreate(probe).bundleMethod
+			.definitionsTuple
+			.single {
+				it.bodySignature().argsTupleType.typeAtIndex(1)
+					.equals(naturalNumbers)
+			}
+			.bodyBlock()
+		assertNull(guaranteed.code().codePrimitive())
+		val rawFunction = helper.rawFunction(naturalNumbers) {
+			argumentTypes(naturalNumbers.typeUnion(stringType))
+			L1_doPushLocal(1)
+			call(probe, naturalNumbers)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertTrue(
+			instructions.any {
+				it is L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
+			},
+			"Expected the other definition's result to be checked: " +
+				"$instructions")
+		val guaranteedCalls = instructions
+			.filterIsInstance<L2_INVOKE_CONSTANT_FUNCTION>()
+			.filter { it.constantFunction.constant.equals(guaranteed) }
+		assertTrue(
+			guaranteedCalls.isNotEmpty(),
+			"Expected a call of the guaranteeing definition: $instructions")
+		guaranteedCalls.forEach { call ->
+			// Follow the return edge along blocks with a single successor,
+			// which a type check would not have.
+			var block = call.ifReturn.targetBlock()
+			while (block.successorEdges().size == 1)
+			{
+				block = block.successorEdges().single().targetBlock()
+			}
+			assertTrue(
+				block.instructions().last() is L2_RETURN,
+				"Expected the guaranteed result to reach the return " +
+					"unchecked: $instructions")
+		}
+		assertEquals(
+			fromInt(6),
+			helper.executeRawFunction(rawFunction, listOf(fromInt(5))))
+		assertEquals(
+			fromInt(5),
 			helper.executeRawFunction(rawFunction, listOf(stringFrom("x"))))
 	}
 
