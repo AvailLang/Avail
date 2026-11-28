@@ -1266,7 +1266,9 @@ class L2ValueManifest
 	/**
 	 * An argument of the [L2SemanticPrimitiveInvocation]s naming the given
 	 * [ValueClass] has been narrowed, so recompute what the primitive
-	 * guarantees about its result and narrow the result to match.
+	 * guarantees about its result from the arguments' restrictions (see
+	 * [Primitive.guaranteedRestrictionFromArguments]), and narrow the result
+	 * to match.
 	 *
 	 * Skipped unless every argument satisfies the primitive's declared argument
 	 * types.  [Primitive.guaranteedRestriction] starts from the primitive's own
@@ -1290,9 +1292,9 @@ class L2ValueManifest
 			?.firstOrNull()
 			?: return
 		val primitive = invocation.primitive
-		val argumentTypes = invocation.argumentSemanticValues.map {
-			restrictionFor(it).type
-		}
+		val argumentRestrictions =
+			invocation.argumentSemanticValues.map(::restrictionFor)
+		val argumentTypes = argumentRestrictions.map(TypeRestriction::type)
 		val declaredTypes = primitive.blockTypeRestriction().argsTupleType
 		if (argumentTypes.withIndex().any { (zeroIndex, argumentType) ->
 				argumentType.isBottom
@@ -1304,7 +1306,8 @@ class L2ValueManifest
 		}
 		updateRestriction(usingClass) {
 			intersection(
-				primitive.guaranteedRestriction(null, argumentTypes))
+				primitive.guaranteedRestrictionFromArguments(
+					null, argumentRestrictions))
 		}
 	}
 

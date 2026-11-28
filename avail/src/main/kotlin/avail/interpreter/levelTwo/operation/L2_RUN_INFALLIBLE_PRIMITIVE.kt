@@ -226,9 +226,8 @@ private constructor(
 		if (argumentRestrictions.any { it.isImpossible })
 			return TypeRestriction.bottomRestriction
 		return result.restriction().intersection(
-			primitive.constant.guaranteedRestriction(
-				rawFunctionOrNull,
-				argumentRestrictions.map(TypeRestriction::type)))
+			primitive.constant.guaranteedRestrictionFromArguments(
+				rawFunctionOrNull, argumentRestrictions))
 	}
 
 	/**

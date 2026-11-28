@@ -94,6 +94,7 @@ import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.controlflow.P_RestartContinuationWithArguments
 import avail.interpreter.primitive.functions.P_CloseFunction
+import avail.interpreter.primitive.tuples.P_CreateTuple
 import avail.optimizer.L2ControlFlowGraph.Zone
 import avail.optimizer.L2Generator.Companion.backEdgeTo
 import avail.optimizer.L2Generator.Companion.edgeTo
@@ -323,6 +324,9 @@ interface L2GeneratorInterface : L2Visualizable
 
 	/**
 	 * Cause a tuple to be constructed from the given [L2ReadBoxedOperand]s.
+	 * A tuple of constants is a constant.  Any other tuple is named by its
+	 * assembly from the elements' values, an invocation of [P_CreateTuple],
+	 * which is built only where something reads the tuple.
 	 *
 	 * @param elements
 	 *   The [L2ReadBoxedOperand] that supply the elements of the tuple.
@@ -1115,12 +1119,13 @@ interface L2GeneratorInterface : L2Visualizable
 	 * [L2SemanticValue]s with that element.
 	 *
 	 * Depending on the source of the tuple, this may cause the creation of the
-	 * tuple to be entirely elided.
-	 *
-	 * This is only effective if the control flow graph is still in SSA form, or
-	 * if the register providing the tuple happened to have a single defining
-	 * write, otherwise a simple [L2_TUPLE_AT_CONSTANT] instruction will be
-	 * emitted.
+	 * tuple to be entirely elided.  If the tuple is known to have been
+	 * assembled by [P_CreateTuple] (see [P_CreateTuple.elementIn]), the
+	 * element is the value that supplied it.  Otherwise the instruction that
+	 * defined the tuple decides, which is only effective if the control flow
+	 * graph is still in SSA form, or if the register providing the tuple
+	 * happened to have a single defining write; failing that, a simple
+	 * [L2_TUPLE_AT_CONSTANT] instruction will be emitted.
 	 *
 	 * @param tupleRead
 	 *   The [L2BoxedRegister] containing the tuple.

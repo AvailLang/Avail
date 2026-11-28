@@ -31,14 +31,12 @@
  */
 package avail.optimizer
 
-import avail.descriptor.atoms.AtomDescriptor.Companion.falseObject
 import avail.descriptor.atoms.AtomDescriptor.Companion.trueObject
 import avail.descriptor.functions.FunctionDescriptor
 import avail.descriptor.numbers.AbstractNumberDescriptor.Companion.numericComparator
 import avail.descriptor.numbers.DoubleDescriptor.Companion.fromDouble
 import avail.descriptor.numbers.IntegerDescriptor.Companion.fromLong
 import avail.descriptor.numbers.IntegerDescriptor.Companion.one
-import avail.descriptor.numbers.IntegerDescriptor.Companion.zero
 import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_Character.Companion.codePoint
 import avail.descriptor.representation.A_Character.Companion.isCharacter
@@ -65,18 +63,11 @@ import avail.descriptor.representation.A_Type.Companion.lowerBound
 import avail.descriptor.representation.A_Type.Companion.sizeRange
 import avail.descriptor.representation.A_Type.Companion.typeAtIndex
 import avail.descriptor.representation.A_Type.Companion.typeIntersection
-import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.sets.SetDescriptor.Companion.emptySet
-import avail.descriptor.tuples.ByteTupleDescriptor.Companion.generateByteTupleFrom
-import avail.descriptor.tuples.IntTupleDescriptor.Companion.generateIntTupleFrom
-import avail.descriptor.tuples.LongTupleDescriptor.Companion.generateLongTupleFrom
-import avail.descriptor.tuples.NybbleTupleDescriptor.Companion.generateNybbleTupleFrom
-import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.generateObjectTupleFrom
-import avail.descriptor.tuples.StringDescriptor.Companion.generateStringFromCodePoints
+import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tupleFromList
 import avail.descriptor.tuples.TupleDescriptor.Companion.emptyTuple
-import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.instanceTypeOrMetaOn
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor
 import avail.descriptor.types.InstanceMetaDescriptor.Companion.anyMeta
@@ -84,10 +75,7 @@ import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.u4
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.u8
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types
-import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForTypesList
 import avail.interpreter.levelTwo.L2Chunk
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2JVMChunk
@@ -138,8 +126,6 @@ import avail.interpreter.levelTwo.operation.numbers.L2_BOX_FLOAT
 import avail.interpreter.levelTwo.operation.numbers.L2_BOX_INT
 import avail.interpreter.levelTwo.operation.numbers.L2_UNBOX_FLOAT
 import avail.interpreter.levelTwo.operation.numbers.L2_UNBOX_INT
-import avail.interpreter.levelTwo.operation.tuples.L2_CREATE_TUPLE
-import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_AT_UPDATE
 import avail.interpreter.levelTwo.register.BOXED_KIND
 import avail.interpreter.levelTwo.register.FLOAT_KIND
 import avail.interpreter.levelTwo.register.INTEGER_KIND
@@ -150,6 +136,7 @@ import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.levelTwo.register.RegisterKind
 import avail.interpreter.primitive.functions.P_ParamTypeAt
 import avail.interpreter.primitive.general.P_Equality
+import avail.interpreter.primitive.tuples.P_CreateTuple
 import avail.interpreter.primitive.tuples.P_TupleAt
 import avail.optimizer.L2GeneratorInterface.Companion.readInt
 import avail.optimizer.L2GeneratorInterface.SpecialBlock
@@ -853,96 +840,23 @@ constructor(
 		elements: List<L2ReadBoxedOperand>
 	): L2ReadBoxedOperand
 	{
-		val size = elements.size
 		if (elements.isEmpty()) return boxedConstant(emptyTuple())
-
-		// Special cases for characters and integers
-		val unionType = elements.fold(bottom) { t, read ->
-			t.typeUnion(read.type)
-		}
-		val template = when
+		// A tuple of constants is itself a constant.
+		val constants = elements.mapNotNull { it.constantOrNull }
+		if (constants.size == elements.size)
 		{
-			unionType.isSubtypeOf(Types.CHARACTER()) ->
-			{
-				// The string contains only characters.
-				// Create a (shared) Avail string statically, and use that as
-				// the basis for the string that will be built, only editing the
-				// necessary parts.
-				generateStringFromCodePoints(size) { oneBasedIndex ->
-					elements[oneBasedIndex - 1].constantOrNull?.codePoint ?:
-						'?'.code
-				}
-			}
-			unionType.isSubtypeOf(i64) ->
-			{
-				// It'll be a numeric tuple that we're able to optimize. Build a
-				// template of suitable representation to copy, with constants
-				// included.
-				val constantsWithZeros = elements.map {
-					it.constantOrNull ?: zero
-				}
-				when
-				{
-					unionType.isSubtypeOf(u4) ->
-						generateNybbleTupleFrom(size) { oneIndex ->
-							constantsWithZeros[oneIndex - 1].extractInt
-						}
-					unionType.isSubtypeOf(u8) ->
-						generateByteTupleFrom(size) { oneIndex ->
-							constantsWithZeros[oneIndex - 1].extractInt
-						}
-					unionType.isSubtypeOf(i32) ->
-						generateIntTupleFrom(size) { oneIndex ->
-							constantsWithZeros[oneIndex - 1].extractInt
-						}
-					else ->
-						generateLongTupleFrom(size) { oneIndex ->
-							constantsWithZeros[oneIndex - 1].extractLong
-						}
-				}
-			}
-			elements.all { it.constantOrNull === null } ->
-			{
-				// We expect the tuple to use [ObjectTupleDescriptor], but there
-				// are no constant values in it.  Build it all at once at
-				// runtime.
-				val write = boxedWriteTemp(
-					"new tuple",
-					restrictionForType(
-						tupleTypeForTypesList(elements.map { it.type })))
-				+L2_CREATE_TUPLE(L2ReadBoxedVectorOperand(elements), write)
-				return readBoxed(write)
-			}
-			else ->
-			{
-				// We expect the tuple to use [ObjectTupleDescriptor], and there
-				// is at least one constant value.  Build a template tuple with
-				// 'false' in the unknown fields as an eye-catcher.
-				generateObjectTupleFrom(size) { oneIndex ->
-					elements[oneIndex - 1].constantOrNull ?: falseObject
-				}
-			}
-		}.makeShared()
-
-		var latestRead = boxedConstant(template)
-		val typesList = template.mapTo(mutableListOf(), ::instanceTypeOrMetaOn)
-		// Generate the updates for the non-constant parts (if any).
-		elements.forEachIndexed { zeroIndex, read ->
-			if (read.constantOrNull === null)
-			{
-				typesList[zeroIndex] = read.type
-				val newWrite = boxedWriteTemp(
-					"with update @${zeroIndex + 1}",
-					restrictionForType(tupleTypeForTypesList(typesList)))
-				+L2_TUPLE_AT_UPDATE(
-					latestRead,
-					L2IntImmediateOperand(zeroIndex + 1),
-					read,
-					newWrite)
-				latestRead = readBoxed(newWrite)
-			}
+			return boxedConstant(tupleFromList(constants).makeShared())
 		}
-		return latestRead
+		val assembly = P_CreateTuple.semanticInvocation(
+			elements.map(L2ReadBoxedOperand::semanticValue))
+		+L2_RUN_INFALLIBLE_PRIMITIVE(
+			P_CreateTuple,
+			L2ReadBoxedVectorOperand(elements),
+			boxedWrite(
+				setOf(assembly),
+				P_CreateTuple.guaranteedRestrictionFromArguments(
+					null, elements.map { it.restriction })))
+		return readBoxed(assembly)
 	}
 
 	override fun extractTupleElement(
@@ -951,6 +865,17 @@ constructor(
 		destinationSemanticValues: Set<L2SemanticValue>)
 	{
 		assert(currentManifest.caresAboutSemanticValues)
+		// An element of an assembled tuple is the value that supplied it, if
+		// that value can still be produced here.
+		P_CreateTuple.elementIn(
+			currentManifest, tupleRead.semanticValue(), index
+		)?.let { element ->
+			if (currentManifest.isProducible(element))
+			{
+				move(element, destinationSemanticValues)
+				return
+			}
+		}
 		val tupleInstruction =
 			tupleRead.definitionSkippingMoves(currentManifest)
 		val tupleSynonym =

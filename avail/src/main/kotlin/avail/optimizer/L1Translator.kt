@@ -108,7 +108,6 @@ import avail.descriptor.types.InstanceMetaDescriptor.Companion.instanceMeta
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.LabelTypeDescriptor.Companion.labelTypeForFunctionType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types
-import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForTypes
 import avail.descriptor.types.TypeDescriptor
 import avail.descriptor.variables.VariableDescriptor.VariableAccessReactor
 import avail.dispatch.InternalLookupTree
@@ -167,7 +166,6 @@ import avail.interpreter.levelTwo.operation.L2_TRY_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_TYPE_UNION
 import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
-import avail.interpreter.levelTwo.operation.tuples.L2_CREATE_TUPLE
 import avail.interpreter.levelTwo.operation.variables.GetClearMode
 import avail.interpreter.levelTwo.operation.variables.GetClearMode.ClearIfMutable
 import avail.interpreter.levelTwo.operation.variables.GetClearMode.NeverClear
@@ -1385,13 +1383,7 @@ class L1Translator private constructor(
 			"observeFun",
 			restrictionForType(HookType.IMPLICIT_OBSERVE.functionType))
 		+L2_GET_IMPLICIT_OBSERVE_FUNCTION(observeFunction)
-		val variableAndValueTupleReg = boxedWriteTemp(
-			"var/val pair",
-			restrictionForType(
-				tupleTypeForTypes(variable.type, newValue.type)))
-		+L2_CREATE_TUPLE(
-			L2ReadBoxedVectorOperand(listOf(variable, newValue)),
-			variableAndValueTupleReg)
+		val variableAndValue = createTuple(listOf(variable, newValue))
 		// Note: the handler block's value is discarded; also, since it's not a
 		// method definition, it can't have a semantic restriction.
 		+L2_INVOKE(
@@ -1399,7 +1391,7 @@ class L1Translator private constructor(
 			L2ReadBoxedVectorOperand(
 				listOf(
 					boxedConstant(assignmentFunction()),
-					readBoxed(variableAndValueTupleReg))),
+					variableAndValue)),
 			L2ArbitraryConstantOperand(true),
 			// Unreachable:
 			boxedWriteTemp(

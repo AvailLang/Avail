@@ -231,6 +231,7 @@ import avail.interpreter.primitive.sets.P_SetIsSubset
 import avail.interpreter.primitive.sets.P_SetSize
 import avail.interpreter.primitive.sets.P_SetToTuple
 import avail.interpreter.primitive.sets.P_TupleToSet
+import avail.interpreter.primitive.tuples.P_CreateTuple
 import avail.interpreter.primitive.tuples.P_ExtractSubtuple
 import avail.interpreter.primitive.tuples.P_IntegerIntervalTuple
 import avail.interpreter.primitive.tuples.P_TupleAt
@@ -639,20 +640,6 @@ class SimpleOptimizerTest
 	fun tearDown()
 	{
 		helper.runtime.destroy()
-	}
-
-	@Test
-	fun probeAddExtendedIntegers() // PROBE
-	{
-		val rawFunction = helper.rawFunction(extendedIntegers) {
-			argumentTypes(extendedIntegers, extendedIntegers)
-			L1_doPushLocal(1)
-			L1_doPushLocal(2)
-			call("_+_", extendedIntegers)
-		}
-		avail.optimizer.L2Optimizer.perPassL2 = true
-		try { helper.testOptimize(rawFunction) }
-		finally { avail.optimizer.L2Optimizer.perPassL2 = false }
 	}
 
 	/** Check that we can create a function that adds 3 and 4 to produce 7. */
@@ -1524,6 +1511,56 @@ class SimpleOptimizerTest
 		assertEquals(
 			fromInt(49),
 			helper.executeRawFunction(rawFunction, listOf(fromInt(7))))
+	}
+
+	/**
+	 * Adding two extended integers unboxes them only when both are i64s, so
+	 * the two paths on which either test fails merge into one fallback.  The
+	 * merge cannot keep either argument's own exclusion of i64, but the pair
+	 * of arguments, named by its assembly (see [P_CreateTuple]), keeps the
+	 * exclusion of both being i64s.  Each later regeneration of the fallback
+	 * therefore declines to generate the unboxed code again, so the sum
+	 * tests each argument and adds unboxed once.  The fallback is the one
+	 * call, since adding infinities can fail; after an overflow the
+	 * arguments are i64s, whose sum cannot fail, so it runs directly.
+	 */
+	@Test
+	fun testMergedPrimitiveFallbackIsNotExpandedAgain()
+	{
+		val rawFunction = helper.rawFunction(extendedIntegers) {
+			argumentTypes(extendedIntegers, extendedIntegers)
+			L1_doPushLocal(1)
+			L1_doPushLocal(2)
+			call("_+_", extendedIntegers)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertEquals(
+			1,
+			instructions.count { it is L2_ADD_INT_TO_INT },
+			"Expected one unboxed addition: $instructions")
+		assertEquals(
+			2,
+			instructions.count { it is L2_JUMP_IF_KIND_OF_OBJECT },
+			"Expected one i64 test per argument: $instructions")
+		assertEquals(
+			1,
+			instructions.count {
+				it is L2_INVOKE || it is L2_INVOKE_CONSTANT_FUNCTION
+			},
+			"Expected one call, on the fallback: $instructions")
+		assertEquals(
+			fromInt(7),
+			helper.executeRawFunction(
+				rawFunction, listOf(fromInt(3), fromInt(4))))
+		assertEquals(
+			fromLong(Long.MAX_VALUE).plusCanDestroy(one, false),
+			helper.executeRawFunction(
+				rawFunction, listOf(fromLong(Long.MAX_VALUE), one)))
+		assertEquals(
+			positiveInfinity,
+			helper.executeRawFunction(
+				rawFunction, listOf(positiveInfinity, fromInt(5))))
 	}
 
 	/**

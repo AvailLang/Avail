@@ -4,6 +4,7 @@
 /*-local-state.json
 /*.backup
 /**/.gradle
+/**/.kotlin
 /.swp
 /avail-anvil.jar
 /build

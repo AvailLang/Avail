@@ -753,6 +753,28 @@ constructor(
 	}
 
 	/**
+	 * Answer the [TypeRestriction] on the result that a successful call of
+	 * this primitive will produce, given the arguments' [TypeRestriction]s.
+	 * A restriction can say more than its type, such as which types and
+	 * values it excludes, and a primitive whose result reflects that
+	 * overrides this to say so.  By default it answers what
+	 * [guaranteedRestriction] says about the restrictions' types.
+	 *
+	 * @param rawFunction
+	 *   The [A_RawFunction] being invoked, if available.
+	 * @param argumentRestrictions
+	 *   The arguments' [TypeRestriction]s, in order.
+	 * @return
+	 *   The restriction on the result guaranteed by the VM at some call site.
+	 */
+	open fun guaranteedRestrictionFromArguments(
+		rawFunction: A_RawFunction?,
+		argumentRestrictions: List<TypeRestriction>
+	): TypeRestriction =
+		guaranteedRestriction(
+			rawFunction, argumentRestrictions.map(TypeRestriction::type))
+
+	/**
 	 * Answer the result of running this [Foldable] primitive on the given
 	 * constant arguments, or `null` if the primitive fails or would reify the
 	 * stack.  The [interpreter]'s function, arguments, and latest result are
