@@ -56,9 +56,8 @@ import avail.interpreter.levelTwo.operation.dispatch.L2_EXTRACT_TAG_ORDINAL
 import avail.interpreter.levelTwo.operation.dispatch.TagSplitter
 import avail.interpreter.levelTwo.register.INTEGER_KIND
 import avail.interpreter.primitive.general.P_ExtractTagOrdinal
-import avail.optimizer.CallSiteHelper
-import avail.optimizer.CallSiteHelper.JunctionType.FallBackToSlowLookup
 import avail.optimizer.L2BasicBlock
+import avail.optimizer.L2DispatchSite
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticPrimitiveInvocation
@@ -253,7 +252,7 @@ constructor(
 	override fun L2GeneratorInterface.generateEdgesFor(
 		semanticArguments: List<L2SemanticValue>,
 		extraSemanticArguments: List<L2SemanticValue>,
-		callSiteHelper: CallSiteHelper
+		dispatchSite: L2DispatchSite
 	): List<
 		Triple<
 			L2BasicBlock,
@@ -262,9 +261,9 @@ constructor(
 	{
 		// For simplicity, let super-lookups via type tags always fall back.
 		// They're *very* difficult to reason about.
-		if (callSiteHelper.isSuper)
+		if (dispatchSite.isSuper)
 		{
-			jumpTo(callSiteHelper[FallBackToSlowLookup])
+			jumpTo(dispatchSite.slowLookup)
 			return emptyList()
 		}
 
@@ -419,7 +418,7 @@ constructor(
 		{
 			// Just jump to the slow lookup, and don't continue down any more
 			// lookup subtrees.
-			jumpTo(callSiteHelper[FallBackToSlowLookup])
+			jumpTo(dispatchSite.slowLookup)
 			return emptyList()
 		}
 		// Expand the ranges through the don't-cares that were removed, so
@@ -495,7 +494,7 @@ constructor(
 			{
 				null ->
 					L2PcOperand(
-						callSiteHelper[FallBackToSlowLookup],
+						dispatchSite.slowLookup,
 						false,
 						edgeManifest,
 						"Fallback: $lowOrd..$highOrd, $spanName")

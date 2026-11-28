@@ -33,6 +33,9 @@ package avail.optimizer
 
 import avail.descriptor.representation.A_BasicObject
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
+import avail.interpreter.levelTwo.operand.TypeRestriction
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.anyRestriction
+import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.primitive.Primitive
 
 /**
@@ -52,6 +55,15 @@ interface L2CallSite
 {
 	/** The generator on which to emit the call's code. */
 	val generator: L2GeneratorInterface
+
+	/**
+	 * What is already known about the call's answer, beyond what its
+	 * function's type says.  For example, a primitive that generated code in
+	 * place of an enclosing call may have found that the answer cannot fit in
+	 * an unboxed register.  A primitive need not generate code for answers
+	 * outside this restriction.
+	 */
+	val answerRestriction: TypeRestriction
 
 	/**
 	 * Record that the call has produced its answer in the given register, and
@@ -85,19 +97,31 @@ interface L2CallSite
 	 *   The register holding the function to invoke.
 	 * @param tryToGenerateSpecialPrimitiveInvocation
 	 *   Whether the function's primitive, if it has one, may generate code in
-	 *   place of the invocation.  A primitive that falls back to invoking its
-	 *   own function passes `false`, so that it is not asked again.
+	 *   place of the invocation now.  A primitive that falls back to invoking
+	 *   its own function passes `false`, so that it is not asked again here.
 	 * @param arguments
 	 *   The registers supplying the arguments.
 	 * @param willAlwaysFailPrimitive
 	 *   Whether the function's primitive is known to fail, so that its
 	 *   fallback code runs.
+	 * @param answerRestriction
+	 *   What is known about the answer along this path, beyond the
+	 *   [answerRestriction] of the call itself.
+	 * @param mayGenerateInPlaceLater
+	 *   Whether the function's primitive may generate code in place of the
+	 *   invocation when the graph is regenerated (see
+	 *   [L2_INVOKE.mayGenerateInPlace]).  A primitive whose fallback leaves
+	 *   no trace in the restrictions of the path to it must pass `false`, or
+	 *   each regeneration would nest another copy of its code.
 	 */
 	fun generateGeneralFunctionInvocation(
 		functionToCall: L2ReadBoxedOperand,
 		tryToGenerateSpecialPrimitiveInvocation: Boolean,
 		arguments: List<L2ReadBoxedOperand>,
-		willAlwaysFailPrimitive: Boolean = false)
+		willAlwaysFailPrimitive: Boolean = false,
+		answerRestriction: TypeRestriction = anyRestriction,
+		mayGenerateInPlaceLater: Boolean =
+			tryToGenerateSpecialPrimitiveInvocation)
 
 	/**
 	 * Generate a restart of the frame making the call, with the given

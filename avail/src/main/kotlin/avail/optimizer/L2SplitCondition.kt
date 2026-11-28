@@ -128,6 +128,36 @@ sealed class L2SplitCondition
 		this
 
 	/**
+	 * Answer whether this condition wishes one of the given semantic values
+	 * to be known exactly, either as some constant or as a function whose
+	 * [A_RawFunction] is known.  An instruction that writes those values can
+	 * satisfy such a wish by writing a constant along each of its paths (see
+	 * [L2Instruction.conditionsSatisfiableByExpansion]).
+	 *
+	 * @param semanticValues
+	 *   The [L2SemanticValue]s that some instruction writes.
+	 * @return
+	 *   Whether knowing one of them exactly would satisfy this condition.
+	 */
+	open fun wishesToKnowExactly(
+		semanticValues: Collection<L2SemanticValue>
+	): Boolean = false
+
+	/**
+	 * Answer the [TypeRestriction] that this condition requires one of the
+	 * given semantic values to satisfy, or `null` if it requires nothing of
+	 * them.
+	 *
+	 * @param semanticValues
+	 *   The [L2SemanticValue]s that some instruction writes.
+	 * @return
+	 *   The required restriction, or `null`.
+	 */
+	open fun restrictionRequiredOf(
+		semanticValues: Collection<L2SemanticValue>
+	): TypeRestriction? = null
+
+	/**
 	 * A condition that holds if some register backs at least one of the given
 	 * [L2SemanticValue]s.
 	 */
@@ -193,6 +223,12 @@ sealed class L2SplitCondition
 						.isStrongerThan(requiredRestriction)
 			}
 
+		override fun restrictionRequiredOf(
+			semanticValues: Collection<L2SemanticValue>
+		): TypeRestriction? = requiredRestriction.takeIf {
+			semanticValues.any(this.semanticValues::contains)
+		}
+
 		override fun toString(): String = buildString {
 			append("Restrict: ")
 			append(requiredRestriction.toString(isTag = false, bare = true))
@@ -253,6 +289,10 @@ sealed class L2SplitCondition
 
 		override fun holdsFor(manifest: L2ValueManifest): Boolean =
 			constantIn(manifest) !== null
+
+		override fun wishesToKnowExactly(
+			semanticValues: Collection<L2SemanticValue>
+		): Boolean = semanticValues.any(this.semanticValues::contains)
 
 		override fun specializedFor(
 			manifest: L2ValueManifest
@@ -402,6 +442,10 @@ sealed class L2SplitCondition
 
 		override fun holdsFor(manifest: L2ValueManifest): Boolean =
 			rawFunctionIn(manifest) !== null
+
+		override fun wishesToKnowExactly(
+			semanticValues: Collection<L2SemanticValue>
+		): Boolean = semanticValues.any(this.semanticValues::contains)
 
 		override fun specializedFor(
 			manifest: L2ValueManifest

@@ -51,7 +51,9 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionF
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
+import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_JUMP
+import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
 import avail.interpreter.levelTwo.operation.L2_MAKE_IMMUTABLE
 import avail.interpreter.levelTwo.operation.L2_MOVE
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
@@ -547,6 +549,17 @@ constructor() :
 	open val isCold get() = false
 
 	/**
+	 * Answer whether this instruction, which occurs at the end of a basic
+	 * block, should cause the block to be treated as warm, whatever its
+	 * successors are.  A loop's jump back to its head is warm, since the loop
+	 * runs again, and so is a call that never returns but continues the loop
+	 * by restarting a continuation, before it becomes that jump.  Without
+	 * this, such a block would be cold for having only cold successors, or
+	 * none, and so would everything that leads only to it.
+	 */
+	open val isWarm get() = false
+
+	/**
 	 * An [Int] with bit positions corresponding to entries from
 	 * [HiddenVariable], indicating what hidden state is written by this
 	 * instruction.
@@ -644,6 +657,15 @@ constructor() :
 	 * instructions to be written if they produce values consumed by this
 	 * instruction's reads.
 	 *
+	 * If the instruction's single write is already available, the instruction
+	 * is redundant, and nothing is emitted for it except perhaps a move.  Its
+	 * semantic values name the same computation, already performed along this
+	 * path.  If the instruction
+	 * [alters&#32;control&#32;flow][altersControlFlow], that computation took
+	 * the edge along which the write takes place (see [edgeOfSingleWrite]), so
+	 * a jump along that edge is emitted in its place.  Such an instruction
+	 * whose write is not along a single edge is always emitted.
+	 *
 	 * @return
 	 *   Whether the instruction should actually be emitted.
 	 */
@@ -659,6 +681,14 @@ constructor() :
 		readOperands.forEach { generator.populateForRead(it) }
 
 		writeOperands.singleOrNull()?.let { write ->
+			// A redundant instruction that alters control flow is replaced by
+			// a jump along the edge of its write.
+			val edgeToTake = when
+			{
+				altersControlFlow ->
+					edgeOfSingleWrite(write) ?: return true
+				else -> null
+			}
 			// Intercept instruction emission to see if we can replace it with a
 			// move from a populated equivalent semantic value.
 			val manifest = generator.currentManifest
@@ -671,7 +701,9 @@ constructor() :
 				.partition { manifest.hasLiveSemanticValue(it, write.kind) }
 			if (allTargets.isEmpty())
 			{
-				// All targets are already populated.  Emit nothing.
+				// All targets are already populated.  Emit nothing, other than
+				// the jump that replaces a control flow instruction.
+				edgeToTake?.let { generator.jumpTo(it.targetBlock()) }
 				return false
 			}
 			if (sources.isNotEmpty()
@@ -688,10 +720,35 @@ constructor() :
 					manifest,
 					restriction)
 				generator.addInstruction(move)
+				edgeToTake?.let { generator.jumpTo(it.targetBlock()) }
 				return false
 			}
 		}
 		return true
+	}
+
+	/**
+	 * Answer the only outgoing edge along which the given write of this
+	 * control flow instruction takes place, or `null` if the write takes place
+	 * along every edge or along several (see [writesAndPurposesDo]).
+	 *
+	 * @param write
+	 *   One of this instruction's [writeOperands].
+	 * @return
+	 *   The [L2PcOperand] of the write, or `null`.
+	 */
+	private fun edgeOfSingleWrite(write: L2WriteOperand<*>): L2PcOperand?
+	{
+		var writePurpose: Purpose? = null
+		writesAndPurposesDo { each, purpose ->
+			if (each === write) writePurpose = purpose
+		}
+		val purpose = writePurpose ?: return null
+		val edges = mutableListOf<L2PcOperand>()
+		edgesAndPurposesDo { edge, edgePurpose ->
+			if (edgePurpose == purpose) edges.add(edge)
+		}
+		return edges.singleOrNull()
 	}
 
 	/**
@@ -1691,6 +1748,61 @@ constructor() :
 	{
 		// Do nothing by default.
 	}
+
+	/**
+	 * Answer which of the given [L2SplitCondition]s, wished for downstream,
+	 * this instruction could make true along the given outgoing edge when the
+	 * graph is regenerated, although they do not hold there now.  Code
+	 * splitting treats such a condition as possible along that edge, so the
+	 * wish survives to split the graph below it, and has the instruction
+	 * [emitExpandedInstruction] during the regeneration.
+	 *
+	 * An [L2_LOOKUP_BY_VALUES], for example, can determine the function it
+	 * looks up along each path of the dispatch logic it expands into, and an
+	 * [L2_INVOKE] can produce a result of a narrower type along the paths on
+	 * which its function becomes known.
+	 *
+	 * @param edge
+	 *   One of this instruction's outgoing [L2PcOperand]s.
+	 * @param conditions
+	 *   The conditions that might be wished for along that edge.
+	 * @return
+	 *   The subset of the conditions that this instruction can make true
+	 *   along the edge.
+	 */
+	open fun conditionsSatisfiableByExpansion(
+		edge: L2PcOperand,
+		conditions: Set<L2SplitCondition>
+	): Set<L2SplitCondition> = emptySet()
+
+	/**
+	 * Given this instruction, which is already a transformation of the same
+	 * kind of instruction from an earlier graph, write to the regenerator the
+	 * code that makes true the conditions it said it could along its edges
+	 * (see [conditionsSatisfiableByExpansion]), because something downstream
+	 * wishes for them.  By default, emit it as [emitTransformedInstruction]
+	 * would.
+	 *
+	 * @receiver
+	 *   The [L2GeneratorInterface] on which to emit the expansion.
+	 */
+	open fun L2GeneratorInterface.emitExpandedInstruction()
+	{
+		emitTransformedInstruction()
+	}
+
+	/**
+	 * Answer whether [emitTransformedInstruction] would rewrite this
+	 * instruction into something better whenever the graph is regenerated,
+	 * whatever is wished for, so that code splitting regenerates the graph
+	 * even when it has nothing to split.
+	 *
+	 * @receiver
+	 *   The [PostPhiData] of the block in which this instruction occurs.
+	 * @return
+	 *   Whether a regeneration would rewrite this instruction.
+	 */
+	open fun PostPhiData.rewritesWhenRegenerated(): Boolean = false
 
 	/**
 	 * Output this [L2Instruction] compactly to the builder.

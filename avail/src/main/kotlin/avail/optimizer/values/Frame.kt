@@ -113,6 +113,17 @@ class Frame constructor(
 	fun function(): L2SemanticValue = L2SemanticFunction(this)
 
 	/**
+	 * Answer the [L2SemanticValue] representing the function looked up by
+	 * this frame's call at the given Level One pc.
+	 *
+	 * @param pc
+	 *   The Level One pc of the call.
+	 * @return
+	 *   The call site's [L2SemanticLookup].
+	 */
+	fun lookup(pc: Int): L2SemanticValue = L2SemanticLookup(this, pc)
+
+	/**
 	 * Answer the [L2SemanticValue] representing this frame's label.
 	 *
 	 * @return

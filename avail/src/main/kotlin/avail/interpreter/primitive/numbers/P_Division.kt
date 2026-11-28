@@ -90,7 +90,8 @@ import avail.optimizer.PostPhiData
  * **Primitive:** Divide a number by another number.
  */
 @Suppress("unused")
-object P_Division : PrimitiveIsolated2(CanInline), Foldable
+object
+P_Division : PrimitiveIsolated2(CanInline), Foldable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -267,12 +268,13 @@ object P_Division : PrimitiveIsolated2(CanInline), Foldable
 				jumpTo(intFailure)
 				return@attemptToGenerateTwoIntToIntPrimitive
 			}
-			+L2_DIVIDE_INT_BY_INT(
+			L2_DIVIDE_INT_BY_INT(
 				dividend = intA,
 				divisor = intB,
 				quotient = intWrite,
 				outOfRangeOrZeroDiv = edgeTo(intFailure),
-				success = edgeTo(intSuccess))
+				success = edgeTo(intSuccess)
+			).run { emitTransformedInstruction() }
 		},
 		range = i64)
 

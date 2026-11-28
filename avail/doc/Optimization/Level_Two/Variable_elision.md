@@ -326,8 +326,8 @@ While a callee's graph is being embedded, every `CreateContinuation` gets a
 freeze subgraph, even one with nothing postponed there
 (`L2GeneratorInterface.freezesBuildEnclosingFrames`).  The callee's
 `ExitFreeze` does not end the freeze: it becomes a jump to the freeze block
-of the call site (`L2Inliner.exitFreeze`), which
-`L1Translator.generateFreezeOfCaller` fills with:
+of the call site (`L2Inliner.exitFreeze`, `L2Inliner.freezeBlock`), which
+the call site fills with:
 
 - a `CreateL1Continuation`, which builds the caller's frame as level one would
   have reified it during the call: its slots, with the call's expected type

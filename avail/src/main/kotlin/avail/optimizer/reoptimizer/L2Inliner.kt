@@ -100,10 +100,6 @@ import avail.interpreter.levelTwo.operation.L2_TRY_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_UPDATE_SLOTS
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
 import avail.interpreter.primitive.Primitive.Flag
-import avail.optimizer.CallSiteHelper
-import avail.optimizer.CallSiteHelper.JunctionType.ReificationNoCheck
-import avail.optimizer.CallSiteHelper.JunctionType.ReificationUnreturnable
-import avail.optimizer.CallSiteHelper.JunctionType.ReificationWithCheck
 import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
 import avail.optimizer.L1Translator
 import avail.optimizer.L2BasicBlock
@@ -131,12 +127,15 @@ import kotlin.math.max
  * invocation, and the caller's knowledge of the arguments flows into the
  * callee's code.
  *
- * [L1Translator] offers each call site whose raw function is known to
- * [tryToInline], at an [OptimizationLevel] that
- * [inlines&#32;callees][OptimizationLevel.inlinesCallees].  The callee's graph
- * was kept when its own chunk was built, at
+ * A callee is embedded only if [inlinableChunkFor] finds its chunk suitable,
+ * at an [OptimizationLevel] that
+ * [inlines&#32;callees][OptimizationLevel.inlinesCallees], and while the
+ * chunk being generated has fewer than [maxBlocksForEmbedding] blocks.  The
+ * callee's graph was kept when its own chunk was built, at
  * [OptimizationPhase.CAPTURE_INLINABLE_GRAPH], in SSA form and keyed by
- * semantic value.
+ * semantic value.  The call site supplies the block where the caller's frame
+ * is reified, and generates the [freezeBlock] and the [returnBlock] after
+ * [inline] embeds the graph.
  *
  * Every [L2SemanticValue] of the callee's graph belongs to the callee's
  * [Frame]s.  The inliner moves them into [inlinedFrame], a new frame whose
@@ -196,6 +195,9 @@ import kotlin.math.max
  *   The function being invoked, as read in the caller.
  * @property arguments
  *   The arguments of the call, as read in the caller.
+ * @property reificationJunction
+ *   The block of the call site where the caller's frame is reified for this
+ *   call, as it would be if a real call of the callee reified.
  *
  * @constructor
  * Create an inliner that embeds the [calleeGraph] at the current position of
@@ -204,36 +206,18 @@ import kotlin.math.max
  * @param targetGenerator
  *   The [L2Generator] of the caller's graph.
  */
-class L2Inliner private constructor(
+class L2Inliner internal constructor(
 	targetGenerator: L2Generator,
 	private val calleeChunk: L2JVMChunk,
 	private val inlinedFrame: Frame,
 	private val function: L2ReadBoxedOperand,
 	private val arguments: List<L2ReadBoxedOperand>,
-	private val callSiteHelper: CallSiteHelper
+	private val reificationJunction: L2BasicBlock
 ) : L2Regenerator(targetGenerator, BySemanticValue)
 {
 	/** The callee's [L2JVMChunk.inlinableGraph], which is embedded. */
 	private val calleeGraph: L2ControlFlowGraph =
 		calleeChunk.inlinableGraph!!
-
-	/**
-	 * The junction of the [callSiteHelper] where the caller's frame is
-	 * reified for this call, as it would be if a real call of the callee
-	 * reified.  Which junction depends on whether the callee's result must be
-	 * checked, as in [L1Translator.generateGeneralFunctionInvocation].
-	 */
-	private val reificationJunction: L2BasicBlock by lazy {
-		val resultType = function.type.returnType
-		callSiteHelper[
-			when
-			{
-				resultType.isVacuousType -> ReificationUnreturnable
-				resultType.isSubtypeOf(callSiteHelper.expectedType) ->
-					ReificationNoCheck
-				else -> ReificationWithCheck
-			}]
-	}
 
 	/**
 	 * Answer a new cold block from which the caller's frame is reified for
@@ -282,17 +266,22 @@ class L2Inliner private constructor(
 	/** Each block's translated [PostPhiData], or `null` if it had none. */
 	private val postPhiDataMap = IdentityHashMap<L2BasicBlock, PostPhiData?>()
 
-	/** The block that each of the callee's returns jumps to. */
-	private val returnBlock = createBasicBlock(
+	/**
+	 * The block that each of the callee's returns jumps to, with the result
+	 * in the [inlinedFrame]'s [result][Frame.result].
+	 */
+	internal val returnBlock = createBasicBlock(
 		"after inlined ${inlinedFrame.codeName}")
 
 	/**
 	 * The block that each of the callee's freeze subgraphs jumps to in place
-	 * of its [L2_EXIT_FREEZE].  It builds the caller's frame, stopped at this
-	 * call, and slides it beneath the frames built so far (see
-	 * [L1Translator.generateFreezeOfCaller]).
+	 * of its [L2_EXIT_FREEZE].  The call site makes it build the caller's
+	 * frame, stopped at this call, as an L1 continuation, slide that beneath
+	 * the frames built so far, and exit the freeze in turn
+	 * (doc/Optimization/Level_Two/Variable_elision.md
+	 * §Freezing.Embedded frames).
 	 */
-	private val freezeBlock = createBasicBlock(
+	internal val freezeBlock = createBasicBlock(
 		"freeze caller of inlined ${inlinedFrame.codeName}",
 		L2ControlFlowGraph.Zone(
 			L2ControlFlowGraph.ZoneType.FREEZING,
@@ -615,28 +604,18 @@ class L2Inliner private constructor(
 	}
 
 	/**
-	 * Embed the [calleeGraph] at the current position, then hand its result
-	 * to the [callSiteHelper], as a call would.  The block that enters the
-	 * embedded code says so in its [debugNote][L2BasicBlock.debugNote], so
-	 * a visualized graph shows where each callee was embedded.
+	 * Embed the [calleeGraph] at the current position.  The block that enters
+	 * the embedded code says so in its [debugNote][L2BasicBlock.debugNote],
+	 * so a visualized graph shows where each callee was embedded.  The call
+	 * site then generates the content of the [freezeBlock] and the
+	 * [returnBlock], each if it is reachable.
 	 */
-	private fun inline()
+	internal fun inline()
 	{
 		val entry = createBasicBlock("inlined ${inlinedFrame.codeName}")
 		entry.debugNote.appendLine("INLINING: ${inlinedFrame.codeName}")
 		jumpTo(entry)
 		processSourceGraph(calleeGraph, emptyMap(), entry)
-		startBlock(freezeBlock)
-		if (currentlyReachable())
-		{
-			callSiteHelper.translator.generateFreezeOfCaller(
-				callSiteHelper.expectedType)
-		}
-		startBlock(returnBlock)
-		if (currentlyReachable())
-		{
-			callSiteHelper.useAnswer(readBoxed(inlinedFrame.result()))
-		}
 	}
 
 	companion object
@@ -658,7 +637,7 @@ class L2Inliner private constructor(
 		 * calling whatever it has not yet embedded, so this bounds growth
 		 * without affecting correctness.
 		 */
-		private const val maxBlocksForEmbedding = 1000
+		internal const val maxBlocksForEmbedding = 1000
 
 		/**
 		 * The [HiddenVariable]s that describe the running frame: its
@@ -765,7 +744,7 @@ class L2Inliner private constructor(
 		 * @return
 		 *   The chunk whose graph to embed, or `null`.
 		 */
-		private fun inlinableChunkFor(
+		internal fun inlinableChunkFor(
 			rawFunction: A_RawFunction,
 			callerFrame: Frame
 		): L2JVMChunk?
@@ -809,60 +788,5 @@ class L2Inliner private constructor(
 			return chunk
 		}
 
-		/**
-		 * Embed the callee at this call site, if it is suitable (see
-		 * [inlinableChunkFor]) and the chunk being generated has fewer than
-		 * [maxBlocksForEmbedding] blocks.  If so, generate its code, record
-		 * the callee's dependencies as the caller's, hand the result to the
-		 * [callSiteHelper], and answer `true`.  Otherwise generate nothing
-		 * and answer `false`.
-		 *
-		 * @param translator
-		 *   The [L1Translator] generating the caller.
-		 * @param rawFunction
-		 *   The [A_RawFunction] being called.
-		 * @param function
-		 *   The function being called, as read in the caller.
-		 * @param arguments
-		 *   The arguments of the call, as read in the caller.
-		 * @param callSiteHelper
-		 *   The [CallSiteHelper] of the call site.
-		 * @return
-		 *   Whether the callee was embedded.
-		 */
-		fun tryToInline(
-			translator: L1Translator,
-			rawFunction: A_RawFunction,
-			function: L2ReadBoxedOperand,
-			arguments: List<L2ReadBoxedOperand>,
-			callSiteHelper: CallSiteHelper
-		): Boolean = translator.run {
-			val blockCount = generator.controlFlowGraph.basicBlockOrder.size
-			if (blockCount >= maxBlocksForEmbedding) return false
-			val chunk = inlinableChunkFor(rawFunction, topFrame)
-				?: return false
-			val argumentTypes = rawFunction.functionType().argsTupleType
-			arguments.forEachIndexed { zeroIndex, argument ->
-				val parameterType = argumentTypes.typeAtIndex(zeroIndex + 1)
-				if (!argument.type.isSubtypeOf(parameterType)) return false
-			}
-			val codeName = rawFunction.methodName.asNativeString()
-			val inlinedFrame = Frame(topFrame, rawFunction, pc, codeName)
-			for (value in chunk.contingentValues)
-			{
-				addContingentValue(value)
-			}
-			generator.embeddingDepth = max(
-				generator.embeddingDepth, chunk.embeddingDepth + 1)
-			L2Inliner(
-				generator,
-				chunk,
-				inlinedFrame,
-				function,
-				arguments,
-				callSiteHelper
-			).inline()
-			true
-		}
 	}
 }

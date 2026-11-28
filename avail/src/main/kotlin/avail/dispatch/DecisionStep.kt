@@ -55,9 +55,8 @@ import avail.interpreter.levelTwo.register.INTEGER_KIND
 import avail.interpreter.primitive.general.P_Hash
 import avail.interpreter.primitive.integers.P_BitShiftRight
 import avail.interpreter.primitive.integers.P_BitwiseAnd
-import avail.optimizer.CallSiteHelper
-import avail.optimizer.L1Translator
 import avail.optimizer.L2BasicBlock
+import avail.optimizer.L2DispatchSite
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticValue
@@ -355,15 +354,26 @@ constructor(
 		list: MutableList<LookupTree<Element, Result>>)
 
 	/**
-	 * Generate suitable branch instructions via the [CallSiteHelper], and
+	 * Generate suitable branch instructions for the [dispatchSite], and
 	 * answer a list of [Triple]s that coordinate each target [L2BasicBlock]
 	 * with the [LookupTree] responsible for generating code in that block, plus
 	 * the list of extra [L2SemanticValue]s that will be present at that block.
+	 *
+	 * @param semanticArguments
+	 *   The [L2SemanticValue]s of the arguments of the call.
+	 * @param extraSemanticArguments
+	 *   Additional [L2SemanticValue]s for values that have been extracted from
+	 *   the arguments at this point in the tree.
+	 * @param dispatchSite
+	 *   The [L2DispatchSite] whose dispatch logic is being generated.
+	 * @return
+	 *   The targets of the generated branches, each with its subtree and the
+	 *   extra semantic values available there.
 	 */
 	abstract fun L2GeneratorInterface.generateEdgesFor(
 		semanticArguments: List<L2SemanticValue>,
 		extraSemanticArguments: List<L2SemanticValue>,
-		callSiteHelper: CallSiteHelper
+		dispatchSite: L2DispatchSite
 	): List<
 		Triple<
 			L2BasicBlock,
@@ -386,7 +396,7 @@ constructor(
 	 * end up in code generated for the [noMatchSubtree].
 	 *
 	 * @receiver
-	 *   The [L1Translator] onto which to write the instructions.
+	 *   The [L2GeneratorInterface] onto which to write the instructions.
 	 * @param semanticArguments
 	 *   The original [L2SemanticValue] arguments available at this point in the
 	 *   tree.

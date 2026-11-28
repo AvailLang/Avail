@@ -46,8 +46,8 @@ import avail.descriptor.types.InstanceMetaDescriptor.Companion.instanceMeta
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_GET_PHRASE_EXPRESSION_TYPE
 import avail.interpreter.primitive.phrases.P_PhraseExpressionType
-import avail.optimizer.CallSiteHelper
 import avail.optimizer.L2BasicBlock
+import avail.optimizer.L2DispatchSite
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.values.L2SemanticValue
 import avail.utility.PrefixSharingList.Companion.append
@@ -246,7 +246,7 @@ constructor(
 	override fun L2GeneratorInterface.generateEdgesFor(
 		semanticArguments: List<L2SemanticValue>,
 		extraSemanticArguments: List<L2SemanticValue>,
-		callSiteHelper: CallSiteHelper
+		dispatchSite: L2DispatchSite
 	): List<
 		Triple<
 			L2BasicBlock,

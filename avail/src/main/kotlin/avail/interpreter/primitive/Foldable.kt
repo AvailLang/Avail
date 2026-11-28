@@ -39,6 +39,7 @@ import avail.descriptor.representation.A_Type.Companion.typeIntersection
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.anyRestriction
 import avail.interpreter.levelTwo.register.INTEGER_KIND
 import avail.interpreter.primitive.Primitive.BinaryIntGeneratorHelper
 import avail.interpreter.primitive.Primitive.BinaryNonIntGeneratorHelper
@@ -122,7 +123,16 @@ interface Foldable
 	 * @param fallback
 	 *   A lambda with [BinaryNonIntGeneratorHelper] as receiver, that generates
 	 *   code to handle the case that the inputs can't be converted into the
-	 *   [range], or the result is known always to be out of the [range].
+	 *   [range], or the result is known always to be out of the [range].  The
+	 *   unboxed code reaches it through
+	 *   [intFailure][BinaryIntGeneratorHelper.intFailure], or through
+	 *   [outputOutOfRange][BinaryIntGeneratorHelper.outputOutOfRange] when the
+	 *   result is known not to fit, in which case the helper's
+	 *   [answerRestriction][BinaryNonIntGeneratorHelper.answerRestriction]
+	 *   excludes the [range].  By default it invokes the function, which the
+	 *   primitive may again generate code in place of when the graph is
+	 *   regenerated, under whatever is then known about the arguments and the
+	 *   answer.
 	 * @param range
 	 *   The range of integers to unbox the arguments into, and to which the
 	 *   unboxed result is restricted.  This is [i32] unless both lambdas read
@@ -139,12 +149,22 @@ interface Foldable
 		fallback: BinaryNonIntGeneratorHelper.() -> Unit =
 			{
 				callSite.generateGeneralFunctionInvocation(
-					functionToCallReg, false, arguments)
+					functionToCallReg,
+					tryToGenerateSpecialPrimitiveInvocation = false,
+					arguments = arguments,
+					answerRestriction = answerRestriction,
+					mayGenerateInPlaceLater = true)
 			},
 		range: A_Type = i32
 	): Boolean = callSite.generator.run {
 		val (boxedA, boxedB) = arguments
 		val (aType, bType) = argumentTypes
+		if (!callSite.answerRestriction.intersectsType(range))
+		{
+			// The answer is already known not to fit in the range, as on the
+			// fallback path of an overflow, so the unboxed code is pointless.
+			return false
+		}
 
 		val aInRange = boxedA.restriction
 			.intersectionWithType(aType.typeIntersection(range))
@@ -161,6 +181,7 @@ interface Foldable
 		val valueB = boxedB.semanticValue()
 		val intSuccess = createBasicBlock("output is in $range")
 		val intFallback = createBasicBlock("fall back to boxed")
+		val outputOutOfRange = createBasicBlock("output is not in $range")
 		val (intA, intB) = with(thisPrimitive) {
 			readAsTwoInts(valueA, valueB, intFallback, range)
 		} ?: return false
@@ -183,6 +204,7 @@ interface Foldable
 			boxedWrite = boxedWrite,
 			intSuccess = intSuccess,
 			intFailure = intFallback,
+			outputOutOfRange = outputOutOfRange,
 			translator = this)
 		if (restrictionIfInts.type.isSubtypeOf(range))
 		{
@@ -224,11 +246,27 @@ interface Foldable
 		if (intFallback.predecessorEdges().isNotEmpty())
 		{
 			// The fallback block is reachable, so generate the slow case within
-			// it.  Fallback may happen from conversion of non-int32 arguments,
-			// or from int32 overflow calculating the product.
+			// it.  Fallback happens when the arguments are not in the range, or
+			// the unboxed code cannot compute the result.  Even arguments that
+			// are not in the range may produce a result in it, so nothing is
+			// known about the answer here.
 			startBlock(intFallback)
 			BinaryNonIntGeneratorHelper(
-				boxedA, boxedB, boxedWrite, this
+				boxedA, boxedB, boxedWrite, anyRestriction, this
+			).fallback()
+		}
+		if (outputOutOfRange.predecessorEdges().isNotEmpty())
+		{
+			// The result is known not to be in the range, as after an overflow.
+			// Record that on the fallback's answer, so that the fallback does
+			// not try the unboxed code again when it is regenerated.
+			startBlock(outputOutOfRange)
+			BinaryNonIntGeneratorHelper(
+				boxedA,
+				boxedB,
+				boxedWrite,
+				anyRestriction.minusType(range),
+				this
 			).fallback()
 		}
 		return true

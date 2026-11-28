@@ -45,8 +45,8 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionF
 import avail.interpreter.levelTwo.operation.L2_GET_TYPE
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_SUBTYPE
 import avail.interpreter.levelTwo.operation.L2_TYPE_UNION
-import avail.optimizer.CallSiteHelper
 import avail.optimizer.L2BasicBlock
+import avail.optimizer.L2DispatchSite
 import avail.optimizer.L2Generator
 import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2GeneratorInterface
@@ -175,7 +175,7 @@ constructor(
 	override fun L2GeneratorInterface.generateEdgesFor(
 		semanticArguments: List<L2SemanticValue>,
 		extraSemanticArguments: List<L2SemanticValue>,
-		callSiteHelper: CallSiteHelper
+		dispatchSite: L2DispatchSite
 	): List<
 		Triple<
 			L2BasicBlock,
@@ -190,11 +190,11 @@ constructor(
 			// entire subtree.
 			return emptyList()
 		}
-		val counter = callSiteHelper.branchLabelCounter++
+		val counter = dispatchSite.nextBranchNumber()
 		val passBlock = createBasicBlock(
-			"Pass #$counter for ${callSiteHelper.quotedBundleName}")
+			"Pass #$counter for ${dispatchSite.quotedBundleName}")
 		val failBlock = createBasicBlock(
-			"Fail #$counter for ${callSiteHelper.quotedBundleName}")
+			"Fail #$counter for ${dispatchSite.quotedBundleName}")
 		val result = listOf(
 			Triple(
 				passBlock,
@@ -215,7 +215,7 @@ constructor(
 		// might be a combination of restrictions and bottoms.  Deal with
 		// the easy, common cases first.
 		val superUnionElementType =
-			callSiteHelper.superUnionType.typeAtIndex(argumentPositionToTest)
+			dispatchSite.superUnionType.typeAtIndex(argumentPositionToTest)
 		if (superUnionElementType.isBottom)
 		{
 			// It's not a super call, or at least this test isn't related to

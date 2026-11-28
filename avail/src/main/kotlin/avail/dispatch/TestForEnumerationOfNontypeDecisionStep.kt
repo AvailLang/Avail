@@ -37,9 +37,8 @@ import avail.descriptor.representation.A_Definition
 import avail.descriptor.representation.A_Tuple
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.instance
-import avail.optimizer.CallSiteHelper
-import avail.optimizer.CallSiteHelper.JunctionType.FallBackToSlowLookup
 import avail.optimizer.L2BasicBlock
+import avail.optimizer.L2DispatchSite
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.values.L2SemanticValue
 import avail.utility.Strings.increaseIndentation
@@ -180,7 +179,7 @@ constructor(
 	override fun L2GeneratorInterface.generateEdgesFor(
 		semanticArguments: List<L2SemanticValue>,
 		extraSemanticArguments: List<L2SemanticValue>,
-		callSiteHelper: CallSiteHelper
+		dispatchSite: L2DispatchSite
 	): List<
 		Triple<
 			L2BasicBlock,
@@ -189,9 +188,9 @@ constructor(
 	{
 		// For simplicity, let super-lookups always fall back.
 		// They're *very* difficult to reason about.
-		if (callSiteHelper.isSuper)
+		if (dispatchSite.isSuper)
 		{
-			jumpTo(callSiteHelper[FallBackToSlowLookup])
+			jumpTo(dispatchSite.slowLookup)
 			return emptyList()
 		}
 

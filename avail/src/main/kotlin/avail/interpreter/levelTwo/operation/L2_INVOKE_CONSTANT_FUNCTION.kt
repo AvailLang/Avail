@@ -31,7 +31,6 @@
  */
 package avail.interpreter.levelTwo.operation
 
-import avail.descriptor.representation.A_Function
 import avail.descriptor.representation.A_RawFunction.Companion.declarationNames
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RawFunction.Companion.numArgs
@@ -45,25 +44,23 @@ import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.SUCCESS
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.On
 import avail.interpreter.levelTwo.WritesHiddenVariable
+import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
 import avail.interpreter.levelTwo.operand.L2ConstantOperand
 import avail.interpreter.levelTwo.operand.L2PcOperand
-import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
+import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CanSwitchContinuations
 import avail.interpreter.primitive.Primitive.Flag.Invokes
 import avail.interpreter.primitive.Primitive.Flag.Unknown
-import avail.optimizer.L2CallSite
-import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.PostPhiData
 import avail.optimizer.StackReifier
 import avail.optimizer.jvm.JVMTranslator
-import avail.optimizer.reoptimizer.L2Regenerator
 import avail.utility.Strings.increaseIndentation
 
 /**
@@ -87,6 +84,10 @@ import avail.utility.Strings.increaseIndentation
  *   The function to invoke.
  * @property arguments
  *   The arguments to pass to it.
+ * @property mayGenerateInPlace
+ *   Whether the function's [Primitive], if it has one, may generate code in
+ *   place of this call when the graph is regenerated (see
+ *   [L2_INVOKE.mayGenerateInPlace]).
  * @property result
  *   Where to write the value it returns.
  * @property returningFunction
@@ -107,6 +108,7 @@ import avail.utility.Strings.increaseIndentation
 class L2_INVOKE_CONSTANT_FUNCTION(
 	var constantFunction: L2ConstantOperand,
 	var arguments: L2ReadBoxedVectorOperand,
+	var mayGenerateInPlace: L2ArbitraryConstantOperand<Boolean>,
 	@On(SUCCESS) var result: L2WriteBoxedOperand,
 	@On(SUCCESS) var returningFunction: L2WriteBoxedVectorOperand,
 	@On(SUCCESS) var ifReturn: L2PcOperand,
@@ -116,15 +118,20 @@ class L2_INVOKE_CONSTANT_FUNCTION(
 	override val hasSideEffect get() = true
 
 	/**
-	 * If the function is bottom-valued, treat the block as cold, and don't
-	 * bother splitting paths that lead only to it and other cold blocks. The
-	 * called function will definitely have to raise an exception, exit or
-	 * restart a continuation, loop forever, or terminate the fiber, so
-	 * splitting the code is not likely to have a big impact.
+	 * If the call is cold (see [L2_INVOKE.isColdCallOf]), treat the block as
+	 * cold, and don't bother splitting paths that lead only to it and other
+	 * cold blocks.
 	 */
 	override val isCold: Boolean
-		get() =
-			constantFunction.constant.code().functionType().returnType.isBottom
+		get() = L2_INVOKE.isColdCallOf(constantFunction.constant)
+
+	/**
+	 * If the call switches continuations instead of returning, as a restart
+	 * does to continue a loop (see [L2_INVOKE.isContinuingCallOf]), treat the
+	 * block as warm, although its return edge is unreachable.
+	 */
+	override val isWarm: Boolean
+		get() = L2_INVOKE.isContinuingCallOf(constantFunction.constant)
 
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
@@ -176,123 +183,68 @@ class L2_INVOKE_CONSTANT_FUNCTION(
 	}
 
 	/**
-	 * If the function has a primitive, let it generate code in place of this
-	 * call, through a [RewrittenCallSite].  This is asked again whenever the
-	 * graph is regenerated, since the arguments' types may have narrowed
-	 * enough to reveal a new opportunity.  Otherwise keep the call.
+	 * If the function has a primitive, and [mayGenerateInPlace], let it
+	 * generate code in place of this call, through a [RewrittenCallSite].
+	 * This is asked again whenever the graph is regenerated, since the
+	 * arguments' types may have narrowed enough to reveal a new opportunity.
+	 * Otherwise keep the call, with its
+	 * [result] narrowed to what this function guarantees for these arguments
+	 * (see [L2_INVOKE.guaranteedResultType]).  The call may have been an
+	 * [L2_INVOKE] of any of several functions, promising only what they all
+	 * guarantee, until code splitting separated the paths that call each.
 	 */
 	override fun L2GeneratorInterface.emitTransformedInstruction()
 	{
 		val function = constantFunction.constant
 		val rawFunction = function.code()
 		val primitive = rawFunction.codePrimitive()
-		if (primitive !== null
-			&& tryToGeneratePrimitiveInPlace(
-				boxedConstant(function),
-				rawFunction,
-				primitive,
-				arguments.elements,
-				RewrittenCallSite(this, this@L2_INVOKE_CONSTANT_FUNCTION)))
+		if (primitive !== null && mayGenerateInPlace.constant)
 		{
+			val functionRead = boxedConstant(function)
+			val callSite = RewrittenCallSite(
+				this,
+				functionRead,
+				result,
+				returningFunction,
+				ifReturn,
+				ifReification)
+			if (tryToGeneratePrimitiveInPlace(
+					functionRead,
+					rawFunction,
+					primitive,
+					arguments.elements,
+					callSite))
+			{
+				return
+			}
+		}
+		val guaranteed = L2_INVOKE.guaranteedResultType(
+			function, arguments.elements.map { it.type })
+		val promised = result.restriction()
+		if (guaranteed.isVacuousType || promised.containedByType(guaranteed))
+		{
+			+this@L2_INVOKE_CONSTANT_FUNCTION
 			return
 		}
-		+this@L2_INVOKE_CONSTANT_FUNCTION
+		+L2_INVOKE_CONSTANT_FUNCTION(
+			constantFunction,
+			arguments,
+			mayGenerateInPlace,
+			boxedWrite(
+				result.semanticValues(),
+				promised.intersectionWithType(guaranteed)),
+			returningFunction,
+			ifReturn,
+			ifReification)
 	}
 
 	/**
-	 * The [L2CallSite] of an [L2_INVOKE_CONSTANT_FUNCTION] whose primitive is
-	 * generating code in place of the call during regeneration.  The call's
-	 * own operands say where each path goes: an answer produced in place is
-	 * written to the call's [result], with the invoked function named as the
-	 * one that produced it, and continues at its [ifReturn] target.  A
-	 * function invoked in the primitive's place is called with the same
-	 * targets, writing the same values.
-	 *
-	 * Each nested call's reification edge goes to the same target as the
-	 * call's.  That target begins with an entry point, which must be reached
-	 * by a single edge, but [L2Regenerator] gives each incoming edge its own
-	 * copy of such a block.
-	 *
-	 * @property generator
-	 *   The generator regenerating the graph.
-	 * @property invoke
-	 *   The call whose primitive is generating code in its place.
-	 * @constructor
-	 * Create the call site.
+	 * A function with a [Primitive] is asked again to generate code in place
+	 * of the call whenever the graph is regenerated, if [mayGenerateInPlace].
 	 */
-	private class RewrittenCallSite(
-		override val generator: L2GeneratorInterface,
-		val invoke: L2_INVOKE_CONSTANT_FUNCTION
-	) : L2CallSite
-	{
-		override fun useAnswer(answer: L2ReadBoxedOperand) = generator.run {
-			if (answer.type.isBottom)
-			{
-				// The VM says the answer cannot actually be produced.
-				addUnreachableCode()
-				return@run
-			}
-			move(answer.semanticValue(), invoke.result.semanticValues())
-			invoke.returningFunction.elements.forEach { write ->
-				moveConstant(
-					invoke.constantFunction.constant, write.semanticValues())
-			}
-			jumpTo(invoke.ifReturn.targetBlock())
-		}
-
-		override fun generateGeneralFunctionInvocation(
-			functionToCall: L2ReadBoxedOperand,
-			tryToGenerateSpecialPrimitiveInvocation: Boolean,
-			arguments: List<L2ReadBoxedOperand>,
-			willAlwaysFailPrimitive: Boolean
-		): Unit = generator.run {
-			// The nested function's answer is the call's answer, so it must be
-			// at least as strong as what the call promised.
-			val returnType = functionToCall.type.returnType
-			val promised = invoke.result.restriction()
-			val restriction = when
-			{
-				returnType.isBottom -> promised
-				else -> promised.intersectionWithType(returnType)
-			}
-			val result = boxedWrite(
-				invoke.result.semanticValues(), restriction)
-			val returningFunction = L2WriteBoxedVectorOperand(
-				invoke.returningFunction.elements.map { write ->
-					boxedWrite(write.semanticValues(), write.restriction())
-				})
-			val ifReturn = edgeTo(invoke.ifReturn.targetBlock())
-			val ifReification = edgeTo(invoke.ifReification.targetBlock())
-			val constant: A_Function? = functionToCall.constantOrNull
-			val nested = when (constant)
-			{
-				null -> L2_INVOKE(
-					functionToCall,
-					L2ReadBoxedVectorOperand(arguments),
-					result,
-					returningFunction,
-					ifReturn,
-					ifReification)
-				else -> L2_INVOKE_CONSTANT_FUNCTION(
-					L2ConstantOperand(constant),
-					L2ReadBoxedVectorOperand(arguments),
-					result,
-					returningFunction,
-					ifReturn,
-					ifReification)
-			}
-			when
-			{
-				tryToGenerateSpecialPrimitiveInvocation ->
-					nested.run { emitTransformedInstruction() }
-				else -> +nested
-			}
-		}
-
-		override fun generateRestartContinuation(
-			restartArguments: List<L2ReadBoxedOperand>
-		): Unit = generator.generateRestartOfTopFrame(restartArguments)
-	}
+	override fun PostPhiData.rewritesWhenRegenerated(): Boolean =
+		mayGenerateInPlace.constant
+			&& constantFunction.constant.code().codePrimitive() !== null
 
 
 	override fun JVMTranslator.translateToJVM()

@@ -45,6 +45,7 @@ import avail.descriptor.numbers.IntegerDescriptor.Companion.one
 import avail.descriptor.numbers.IntegerDescriptor.Companion.two
 import avail.descriptor.numbers.IntegerDescriptor.Companion.zero
 import avail.descriptor.representation.A_Bundle.Companion.bundleMethod
+import avail.descriptor.representation.A_Method.Companion.definitionsTuple
 import avail.descriptor.representation.A_Method.Companion.lookupByValuesFromList
 import avail.descriptor.representation.A_Number.Companion.asBigInteger
 import avail.descriptor.representation.A_Number.Companion.bitShift
@@ -56,9 +57,12 @@ import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RawFunction.Companion.numOuters
 import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
+import avail.descriptor.representation.A_Sendable.Companion.bodyBlock
 import avail.descriptor.representation.A_Tuple.Companion.tupleAt
+import avail.descriptor.representation.A_Tuple.Companion.tupleSize
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.instance
+import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.A_Variable
 import avail.descriptor.representation.A_Variable.Companion.clearValue
 import avail.descriptor.representation.A_Variable.Companion.getValue
@@ -154,7 +158,9 @@ import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_INVOKE_CONSTANT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
+import avail.interpreter.levelTwo.operation.L2_JUMP_IF_EQUALS_CONSTANT
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_KIND_OF_OBJECT
+import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
 import avail.interpreter.levelTwo.operation.L2_RETURN
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
@@ -181,6 +187,7 @@ import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_SUBRANGE_NO_FAIL
 import avail.interpreter.levelTwo.operation.variables.L2_CREATE_VARIABLE
 import avail.interpreter.levelTwo.operation.variables.L2_GET_ELIDABLE_LOCAL_VARIABLE
 import avail.interpreter.levelTwo.operation.variables.L2_SET_ELIDABLE_LOCAL_VARIABLE
+import avail.interpreter.primitive.Primitive.BinaryIntGeneratorHelper
 import avail.interpreter.primitive.controlflow.P_ExitContinuationWithResultIf
 import avail.interpreter.primitive.controlflow.P_IfFalseThenElse
 import avail.interpreter.primitive.controlflow.P_IfTrueThenElse
@@ -242,7 +249,6 @@ import avail.interpreter.primitive.types.P_Type
 import avail.interpreter.primitive.variables.P_GetClearing
 import avail.interpreter.primitive.variables.P_GetValue
 import avail.interpreter.primitive.variables.P_SetValue
-import avail.optimizer.CallSiteHelper
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2Generator
 import avail.optimizer.L2GeneratorInterface
@@ -633,6 +639,20 @@ class SimpleOptimizerTest
 	fun tearDown()
 	{
 		helper.runtime.destroy()
+	}
+
+	@Test
+	fun probeAddExtendedIntegers() // PROBE
+	{
+		val rawFunction = helper.rawFunction(extendedIntegers) {
+			argumentTypes(extendedIntegers, extendedIntegers)
+			L1_doPushLocal(1)
+			L1_doPushLocal(2)
+			call("_+_", extendedIntegers)
+		}
+		avail.optimizer.L2Optimizer.perPassL2 = true
+		try { helper.testOptimize(rawFunction) }
+		finally { avail.optimizer.L2Optimizer.perPassL2 = false }
 	}
 
 	/** Check that we can create a function that adds 3 and 4 to produce 7. */
@@ -1304,6 +1324,260 @@ class SimpleOptimizerTest
 		assertEquals(
 			fromInt(42),
 			helper.executeRawFunction(rawFunction, listOf(fromInt(42))))
+	}
+
+	/**
+	 * A send that may reach either of two definitions is translated as a slow
+	 * lookup and one call of whatever it finds, and code splitting expands the
+	 * lookup into dispatch logic, splitting the call into one for each
+	 * definition.  Each definition's body is a primitive, one answering its
+	 * argument and one a constant, so each arm generates its answer in place
+	 * of the call.  The only slow lookup left is the dispatch's cold fallback,
+	 * for values the lookup tree has not been expanded to decide, and the
+	 * only call left is the one of whatever that fallback finds.
+	 */
+	@Test
+	fun testPolymorphicSendExpandsIntoDispatch()
+	{
+		val probe = "dispatch probe_"
+		helper.defineMethod(probe, naturalNumbers) {
+			primitive = P_PushArgument1
+			argumentTypes(naturalNumbers)
+			L1_doPushLastLocal(1)
+		}
+		helper.defineMethod(probe, integers) {
+			argumentTypes(stringType)
+			pushLiteral(two)
+		}
+		val definitions = helper.lookupOrCreate(probe).bundleMethod
+			.definitionsTuple
+		assertEquals(2, definitions.tupleSize)
+		assertSame(
+			P_PushArgument1,
+			definitions.tupleAt(1).bodyBlock().code().codePrimitive())
+		val rawFunction = helper.rawFunction(naturalNumbers) {
+			argumentTypes(naturalNumbers.typeUnion(stringType))
+			L1_doPushLocal(1)
+			call(probe, naturalNumbers)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		val lookups = instructions.filterIsInstance<L2_LOOKUP_BY_VALUES>()
+		assertTrue(
+			lookups.all {
+				it.isDispatchFallback.constant && it.basicBlock().isCold
+			},
+			"Expected only the dispatch's cold fallback lookup: $instructions")
+		assertTrue(
+			instructions.none { it is L2_INVOKE_CONSTANT_FUNCTION },
+			"Expected each arm to answer in place: $instructions")
+		assertTrue(
+			instructions.count { it is L2_INVOKE } <= lookups.size,
+			"Expected calls only after fallback lookups: $instructions")
+		assertEquals(
+			fromInt(5),
+			helper.executeRawFunction(rawFunction, listOf(fromInt(5))))
+		assertEquals(
+			two,
+			helper.executeRawFunction(rawFunction, listOf(stringFrom("x"))))
+	}
+
+	/**
+	 * Answer the instructions among the given ones that test whether a value
+	 * is the constant `true` or `false`.  Where a boolean was produced by
+	 * branching code, such as an equality test generated in place, code
+	 * splitting keeps the paths that produced each value apart, so that
+	 * nothing has to test the boolean again.
+	 *
+	 * @param instructions
+	 *   The [L2Instruction]s to search.
+	 * @return
+	 *   The tests of a boolean constant.
+	 */
+	private fun booleanRetests(
+		instructions: List<L2Instruction>
+	): List<L2Instruction> = instructions.filter {
+		it is L2_JUMP_IF_EQUALS_CONSTANT
+			&& (it.constant.constant.equals(trueObject)
+				|| it.constant.constant.equals(falseObject))
+	}
+
+	/**
+	 * A conditional whose condition is an equality test dispatches on the
+	 * boolean that the test produces.  The equality test is generated in
+	 * place as a branch, and code splitting keeps its true and false paths
+	 * apart through the merge, so the dispatch on the boolean folds on each:
+	 * nothing tests the boolean again, nothing is looked up, and nothing is
+	 * called.
+	 */
+	@Test
+	fun testBranchOnEqualityIsNotRetested()
+	{
+		val ten = fromInt(10)
+		val twenty = fromInt(20)
+		val thenBlock = helper.rawFunction(instanceType(ten)) {
+			pushLiteral(ten)
+		}
+		val elseBlock = helper.rawFunction(instanceType(twenty)) {
+			pushLiteral(twenty)
+		}
+		val rawFunction = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			// :: If x = 0 then [10] else [20]
+			L1_doPushLocal(1)
+			pushLiteral(zero)
+			call("_=_", booleanType)
+			pushLiteral(createFunction(thenBlock, emptyTuple))
+			pushLiteral(createFunction(elseBlock, emptyTuple))
+			call("If_then_else_", integers)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertTrue(
+			booleanRetests(instructions).isEmpty(),
+			"Expected the boolean not to be tested again: $instructions")
+		assertTrue(
+			instructions.none {
+				it is L2_LOOKUP_BY_VALUES
+					|| it is L2_INVOKE
+					|| it is L2_INVOKE_CONSTANT_FUNCTION
+			},
+			"Expected no lookup or call: $instructions")
+		assertEquals(
+			ten, helper.executeRawFunction(rawFunction, listOf(zero)))
+		assertEquals(
+			twenty, helper.executeRawFunction(rawFunction, listOf(one)))
+	}
+
+	/**
+	 * Rounding a non-negative number down to a multiple of a positive one,
+	 * as `(a ÷ d) × d`, cannot exceed the number, so the multiplication
+	 * cannot overflow an i64 when the number is an i64, even though the
+	 * product of the quotient's and the divisor's ranges could.  The
+	 * multiplication is generated unchecked, as soon as the division and
+	 * multiplication are generated in place of their calls (see
+	 * [L2_MULTIPLY_INT_BY_INT.roundedDownBound]).
+	 */
+	@Test
+	fun testRoundingDownToAMultipleCannotOverflow()
+	{
+		val rawFunction = helper.rawFunction(integers) {
+			argumentTypes(inclusive(0L, 1L shl 62), inclusive(1, 1000))
+			// :: (a ÷ d) × d
+			L1_doPushLocal(1)
+			L1_doPushLocal(2)
+			call("_÷_", integers)
+			L1_doPushLocal(2)
+			call("_×_", integers)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertTrue(
+			instructions.none { it is L2_MULTIPLY_INT_BY_INT },
+			"Expected the multiplication not to check for overflow: " +
+				"$instructions")
+		assertTrue(
+			instructions.none {
+				it is L2_INVOKE || it is L2_INVOKE_CONSTANT_FUNCTION
+			},
+			"Expected no call: $instructions")
+		val a = (1L shl 62) - 1
+		assertEquals(
+			fromLong(a / 1000 * 1000),
+			helper.executeRawFunction(
+				rawFunction, listOf(fromLong(a), fromInt(1000))))
+	}
+
+	/**
+	 * An arithmetic primitive that generates unboxed code in place of its
+	 * call falls back to the boxed computation where the unboxed code cannot
+	 * answer.  Each later regeneration of the graph may generate the fallback
+	 * in place again, but finds the same code: on the path where the
+	 * argument is not an i64 its restriction says so, and on the path where
+	 * the product overflowed, the fallback's answer is known not to be an
+	 * i64 (see [BinaryIntGeneratorHelper.outputOutOfRange]).  So squaring an
+	 * integer tests for i64 and multiplies unboxed once, without nesting
+	 * another copy at each regeneration, and the boxed multiplication, which
+	 * cannot fail on integers, runs directly rather than being called.
+	 */
+	@Test
+	fun testPrimitiveFallbackIsNotExpandedAgain()
+	{
+		val rawFunction = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			L1_doPushLocal(1)
+			L1_doPushLocal(1)
+			call("_×_", integers)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertEquals(
+			1,
+			instructions.count { it is L2_MULTIPLY_INT_BY_INT },
+			"Expected one unboxed multiplication: $instructions")
+		assertTrue(
+			instructions.none {
+				it is L2_INVOKE || it is L2_INVOKE_CONSTANT_FUNCTION
+			},
+			"Expected the boxed multiplication to run directly: " +
+				"$instructions")
+		assertEquals(
+			fromInt(49),
+			helper.executeRawFunction(rawFunction, listOf(fromInt(7))))
+	}
+
+	/**
+	 * A loop that exits when an equality test holds, and otherwise restarts,
+	 * is warm throughout, so its wishes are granted, and the exit's test of
+	 * the boolean folds on each of the equality test's paths.  The restart
+	 * that makes the loop is translated as a call that never returns, whose
+	 * return edge is unreachable, until it becomes a jump back to the loop's
+	 * head.  The call is warm nonetheless (see [L2_INVOKE.isContinuingCallOf]),
+	 * as is the jump back, so neither makes the code leading to it cold.
+	 */
+	@Test
+	fun testLoopExitOnEqualityIsNotRetested()
+	{
+		val rawFunction = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			// :: $loop;
+			// :: Exit loop with x if x = 0;
+			L1Ext_doPushLabel()
+			L1_doPushLocal(1)
+			L1_doPushLocal(1)
+			pushLiteral(zero)
+			call("_=_", booleanType)
+			call("Exit_with_if_", TOP())
+			L1_doPop()
+			// :: Restart loop with <x - 1>
+			L1Ext_doPushLabel()
+			L1_doPushLastLocal(1)
+			pushLiteral(one)
+			call("_-_", integers)
+			L1_doMakeTuple(1)
+			call("Restart_with_", bottom)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		val jumpBacks = instructions.filterIsInstance<L2_JUMP_BACK>()
+		assertTrue(
+			jumpBacks.isNotEmpty(),
+			"Expected the restart to become a loop: $instructions")
+		assertTrue(
+			jumpBacks.none { it.basicBlock().isCold },
+			"Expected the loop to be warm: $instructions")
+		assertTrue(
+			instructions.filterIsInstance<L2_RETURN>()
+				.none { it.basicBlock().isCold },
+			"Expected the loop's exit to be warm: $instructions")
+		assertTrue(
+			booleanRetests(instructions).isEmpty(),
+			"Expected the boolean not to be tested again: $instructions")
+		assertTrue(
+			instructions.none { it is L2_LOOKUP_BY_VALUES },
+			"Expected no slow lookup: $instructions")
+		assertEquals(
+			zero, helper.executeRawFunction(rawFunction, listOf(fromInt(3))))
 	}
 
 	/**
@@ -2320,8 +2594,8 @@ class SimpleOptimizerTest
 	/**
 	 * Regression test for conditionalStyler in Very Early Definers.avail.
 	 *
-	 * The problem was simply that the fallback lookup code
-	 * (see [CallSiteHelper.JunctionType.FallBackToSlowLookup]) was calling
+	 * The problem was simply that the fallback lookup code (the slow lookup
+	 * to which dispatch logic sends the cases it leaves undecided) was calling
 	 * [L2ValueManifest]`.readBoxed()`, which has since been removed to avoid
 	 * confusion, instead of [L2GeneratorInterface.readBoxed].
 	 */
@@ -2363,8 +2637,8 @@ class SimpleOptimizerTest
 	 * splitting, where a split path along which the start of the subrange was
 	 * beyond i32, but the fallback instruction had a restriction
 	 *
-	 * The problem was simply that the fallback lookup code
-	 * (see [CallSiteHelper.JunctionType.FallBackToSlowLookup]) was calling
+	 * The problem was simply that the fallback lookup code (the slow lookup
+	 * to which dispatch logic sends the cases it leaves undecided) was calling
 	 * [L2ValueManifest]`.readBoxed()`, which has since been removed to avoid
 	 * confusion, instead of [L2GeneratorInterface.readBoxed].
 	 */

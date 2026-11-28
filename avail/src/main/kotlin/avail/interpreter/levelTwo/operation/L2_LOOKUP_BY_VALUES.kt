@@ -36,30 +36,45 @@ import avail.descriptor.representation.A_Atom.Companion.atomName
 import avail.descriptor.representation.A_Bundle
 import avail.descriptor.representation.A_Bundle.Companion.bundleMethod
 import avail.descriptor.representation.A_Bundle.Companion.message
+import avail.descriptor.representation.A_Definition
 import avail.descriptor.representation.A_Function
+import avail.descriptor.representation.A_Method
+import avail.descriptor.representation.A_Method.Companion.definitionsTuple
+import avail.descriptor.representation.A_Method.Companion.lookupByTypesFromTuple
 import avail.descriptor.representation.A_Method.Companion.lookupByValuesFromList
+import avail.descriptor.representation.A_Method.Companion.testingTree
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.encounteredFallbackLookup
 import avail.descriptor.representation.A_RawFunction.Companion.lookupStat
 import avail.descriptor.representation.A_RawFunction.Companion.reoptimizationCountdown
 import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
 import avail.descriptor.representation.A_Sendable.Companion.bodyBlock
+import avail.descriptor.representation.A_Sendable.Companion.bodySignature
 import avail.descriptor.representation.A_Sendable.Companion.isMethodDefinition
+import avail.descriptor.representation.A_String.Companion.asNativeString
+import avail.descriptor.representation.A_Tuple.Companion.tupleAt
+import avail.descriptor.representation.A_Tuple.Companion.tupleSize
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.argsTupleType
+import avail.descriptor.representation.A_Type.Companion.couldEverBeInvokedWith
 import avail.descriptor.representation.A_Type.Companion.instances
 import avail.descriptor.representation.A_Type.Companion.typeAtIndex
 import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.sets.SetDescriptor.Companion.set
 import avail.descriptor.sets.SetDescriptor.Companion.toSet
+import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tupleFromList
 import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
+import avail.dispatch.DecisionStep
+import avail.dispatch.InternalLookupTree
+import avail.dispatch.LeafLookupTree
 import avail.exceptions.AvailErrorCode.E_ABSTRACT_METHOD_DEFINITION
 import avail.exceptions.AvailErrorCode.E_AMBIGUOUS_METHOD_DEFINITION
 import avail.exceptions.AvailErrorCode.E_FORWARD_METHOD_DEFINITION
 import avail.exceptions.AvailErrorCode.E_NO_METHOD
 import avail.exceptions.AvailErrorCode.E_NO_METHOD_DEFINITION
+import avail.exceptions.MethodDefinitionException
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.log
 import avail.interpreter.levelTwo.L2Chunk
@@ -73,12 +88,22 @@ import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
+import avail.interpreter.levelTwo.operand.TypeRestriction
+import avail.optimizer.L2BasicBlock
+import avail.optimizer.L2DispatchSite
+import avail.optimizer.L2Generator.Companion.edgeTo
+import avail.optimizer.L2Generator.Companion.maxPolymorphismToInlineDispatch
+import avail.optimizer.L2GeneratorInterface
+import avail.optimizer.L2SplitCondition
+import avail.optimizer.PostPhiData
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.jvm.ReferencedInGeneratedCode
 import avail.optimizer.reoptimizer.L2Inliner
+import avail.optimizer.values.L2SemanticLookup
+import avail.optimizer.values.L2SemanticValue
 import avail.utility.cast
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
@@ -91,6 +116,19 @@ import java.util.logging.Level
  * specified destination register. If the lookup fails, then branch to
  * [ifLookupFailed].
  *
+ * The Level One translation of a send produces this slow lookup, followed by
+ * a single [L2_INVOKE] of the function it finds.  When the graph is
+ * regenerated, the lookup may expand into *dispatch logic*: the type tests of
+ * the method's [testingTree][A_Method.testingTree], each path of which
+ * either determines the definition, writing its body function into
+ * [lookedUpFunction] as a constant, or falls back to a slow lookup for the
+ * cases the tree has not yet been expanded to decide.  It expands when code
+ * splitting finds a wish downstream for the looked-up function to be known
+ * exactly (see [conditionsSatisfiableByExpansion]), so that the same
+ * regeneration splits the invoke into one call of each constant function.
+ * It also expands whenever only one definition can be found, since that
+ * splits nothing.
+ *
  * @constructor
  * Build the instruction.
  *
@@ -98,7 +136,7 @@ import java.util.logging.Level
  *   The [A_Bundle] in which to look up a method definition.
  * @property arguments
  *   The arguments supplied ot the lookup site.
- * @property trackForReoptimzation
+ * @property trackForReoptimization
  *   If true, generate code that calls [encounteredFallbackLookup] for the
  *   calling raw function, eventually leading to reoptimization of the chunk.
  *   This is set to false when the complexity of the call indicates the dispatch
@@ -120,8 +158,14 @@ import java.util.logging.Level
  *   that is no longer valid, or no longer its code's
  *   [startingChunk][A_RawFunction.startingChunk], is skipped, since its code
  *   has already been translated again.
+ * @property isDispatchFallback
+ *   Whether this is the slow lookup to which dispatch logic, already
+ *   expanded from a lookup for the same call, sends the cases it leaves
+ *   undecided.  Such a lookup never expands again.
  * @property lookedUpFunction
- *   Where to write the looked up function if successful.
+ *   Where to write the looked up function if successful.  For a send, this
+ *   writes the call site's [L2SemanticLookup], which the send's [L2_INVOKE]
+ *   reads.
  * @property ifLookupSucceeded
  *   Where to jump if successful.
  * @property ifLookupFailed
@@ -134,9 +178,10 @@ class L2_LOOKUP_BY_VALUES
 constructor(
 	var messageBundle: L2ConstantOperand,
 	var arguments: L2ReadBoxedVectorOperand,
-	var trackForReoptimzation: L2ArbitraryConstantOperand<Boolean>,
+	var trackForReoptimization: L2ArbitraryConstantOperand<Boolean>,
 	var inlinedChunksPath:
 		L2ArbitraryConstantOperand<Array<WeakReference<L2Chunk>>>,
+	var isDispatchFallback: L2ArbitraryConstantOperand<Boolean>,
 	@On(SUCCESS) var lookedUpFunction: L2WriteBoxedOperand,
 	@On(SUCCESS) var ifLookupSucceeded: L2PcOperand,
 	@On(FAILURE) var ifLookupFailed: L2PcOperand
@@ -196,9 +241,280 @@ constructor(
 		}
 	}
 
+	/**
+	 * The fallback of dispatch logic is cold, since it is reached only for
+	 * the cases the dispatch leaves undecided.  The dispatch itself, and a
+	 * lookup that has not expanded, are not, since code that leads only to
+	 * such a lookup would then be cold too, and raise no wishes.
+	 */
+	override val isCold: Boolean get() = isDispatchFallback.constant
+
 	/** Lookups must not clobber the arguments. */
 	override val readsThatMightDestroy: List<L2ReadBoxedOperand>
 		get() = emptyList()
+
+	/**
+	 * Along the [ifLookupSucceeded] edge, claim a wish for the
+	 * [lookedUpFunction] to be known exactly, if expanding into dispatch
+	 * logic would determine the definition along some path.  That is so if
+	 * the method's [testingTree][A_Method.testingTree] has been expanded down
+	 * to some leaf with a single method definition that arguments of these
+	 * types could reach, and there are not so many such leaves that the
+	 * dispatch would be too large to generate.  The dispatch's own fallback
+	 * claims nothing.
+	 */
+	override fun conditionsSatisfiableByExpansion(
+		edge: L2PcOperand,
+		conditions: Set<L2SplitCondition>
+	): Set<L2SplitCondition>
+	{
+		if (edge !== ifLookupSucceeded || isDispatchFallback.constant)
+		{
+			return emptySet()
+		}
+		val values = lookedUpFunction.semanticValues()
+		val wished = conditions.filterTo(mutableSetOf()) {
+			it.wishesToKnowExactly(values)
+		}
+		if (wished.isEmpty()) return wished
+		val manifest = edge.manifest()
+		val solutions = reachableSolutions(
+			messageBundle.constant.bundleMethod,
+			arguments.elements.map(manifest::restrictionFor))
+		return when (solutions.size)
+		{
+			0 -> emptySet()
+			in 1 .. maxPolymorphismToInlineDispatch -> wished
+			else -> emptySet()
+		}
+	}
+
+	override fun PostPhiData.rewritesWhenRegenerated(): Boolean =
+		isMonomorphic
+
+	/**
+	 * Whether this lookup can only find one function, so that expanding it
+	 * into dispatch logic would split nothing, and only test the arguments.
+	 * The dispatch's own fallback never expands again.
+	 */
+	private val isMonomorphic: Boolean
+		get() = !isDispatchFallback.constant
+			&& lookedUpFunction.restriction().constantOrNull !== null
+
+	/**
+	 * Expand into dispatch logic if only one function can be found (see
+	 * [isMonomorphic]), since that splits nothing.  Otherwise keep the slow
+	 * lookup, unless code splitting asks for the expansion (see
+	 * [emitExpandedInstruction]).
+	 */
+	override fun L2GeneratorInterface.emitTransformedInstruction()
+	{
+		when
+		{
+			isMonomorphic -> emitExpandedInstruction()
+			else -> +this@L2_LOOKUP_BY_VALUES
+		}
+	}
+
+	/**
+	 * Expand into the dispatch logic of the method's
+	 * [testingTree][A_Method.testingTree], as far as the tree has been
+	 * expanded.  Each internal node generates its [DecisionStep]'s tests.
+	 * Each leaf with a single method definition writes that definition's
+	 * body function into the [lookedUpFunction] as a constant, and continues
+	 * at the [ifLookupSucceeded] target.  Every other path, at a node not yet
+	 * expanded or at a leaf that does not determine a method definition, goes
+	 * to a single fallback copy of this slow lookup, which reports a failure
+	 * itself.  If too many definitions could be reached, only that fallback
+	 * is generated, without tracking its lookups for reoptimization, since
+	 * reoptimizing would generate the same code.
+	 */
+	override fun L2GeneratorInterface.emitExpandedInstruction()
+	{
+		if (isDispatchFallback.constant)
+		{
+			+this@L2_LOOKUP_BY_VALUES
+			return
+		}
+		val bundle: A_Bundle = messageBundle.constant
+		val method = bundle.bundleMethod
+		val argumentRestrictions = arguments.elements.map { it.restriction }
+		if (method.definitionsTuple.tupleSize == 1)
+		{
+			warmUpSoleDefinition(method, argumentRestrictions)
+		}
+		val site = ExpansionSite(this, bundle)
+		val solutionCount =
+			reachableSolutions(method, argumentRestrictions).size
+		if (solutionCount > maxPolymorphismToInlineDispatch)
+		{
+			jumpTo(site.slowLookup)
+			site.generateSlowLookup(trackForReoptimization = false)
+			return
+		}
+		val semanticArguments = arguments.elements.map { it.semanticValue() }
+		val edges = mutableListOf(
+			Triple(
+				null as L2BasicBlock?,
+				method.testingTree,
+				emptyList<L2SemanticValue>()))
+		while (edges.isNotEmpty())
+		{
+			val (block, node, extraSemanticArguments) = edges.removeLast()
+			if (block !== null) startBlock(block)
+			if (!currentlyReachable()) continue
+			when (node)
+			{
+				is InternalLookupTree -> when (
+					val step = node.decisionStepOrNull)
+				{
+					null -> jumpTo(site.slowLookup)
+					else -> edges.addAll(
+						step.run {
+							generateEdgesFor(
+								semanticArguments,
+								extraSemanticArguments,
+								site)
+						})
+				}
+				is LeafLookupTree ->
+				{
+					val solutions = node.solutionOrNull
+					val definition: A_Definition? = when (solutions.tupleSize)
+					{
+						1 -> solutions.tupleAt(1)
+						else -> null
+					}
+					when
+					{
+						definition === null
+							|| !definition.isMethodDefinition() ->
+							jumpTo(site.slowLookup)
+						else ->
+						{
+							moveConstant(
+								definition.bodyBlock(),
+								lookedUpFunction.semanticValues())
+							jumpTo(ifLookupSucceeded.targetBlock())
+						}
+					}
+				}
+			}
+		}
+		assert(!currentlyReachable())
+		site.generateSlowLookup(trackForReoptimization.constant)
+	}
+
+	/**
+	 * Look up the sole definition of the method by the arguments' types,
+	 * which expands the method's [testingTree][A_Method.testingTree] down to
+	 * that definition, so that the dispatch can determine it.  It takes less
+	 * space to generate that dispatch than a slow lookup.
+	 *
+	 * @param method
+	 *   The [A_Method], which has exactly one definition.
+	 * @param argumentRestrictions
+	 *   The [TypeRestriction]s of the arguments.
+	 * @throws AssertionError
+	 *   If the definition cannot be found by the arguments' types, which means
+	 *   the graph lost track of what some argument is.
+	 */
+	private fun warmUpSoleDefinition(
+		method: A_Method,
+		argumentRestrictions: List<TypeRestriction>)
+	{
+		val argumentTypes = argumentRestrictions.map(TypeRestriction::type)
+		try
+		{
+			val result =
+				method.lookupByTypesFromTuple(tupleFromList(argumentTypes))
+			assert(result.equals(method.definitionsTuple.tupleAt(1)))
+		}
+		catch (_: MethodDefinitionException)
+		{
+			// Report what was being looked up.  A restriction that is wider
+			// than the sole definition's signature means the manifest lost
+			// track of what an argument is, which is otherwise very hard to
+			// place from the bare assertion.
+			throw AssertionError(
+				"Couldn't look up method by its own signature" +
+					"\n  Bundle: ${messageBundle.constant.message}" +
+					"\n  Sole definition: " +
+					method.definitionsTuple.tupleAt(1).bodySignature() +
+					"\n  Argument restrictions: $argumentRestrictions" +
+					"\n  Arguments: ${arguments.elements}")
+		}
+	}
+
+	/**
+	 * The [L2DispatchSite] of a lookup expanding into dispatch logic.  The
+	 * cases that the dispatch leaves undecided all go to the one
+	 * [slowLookup] block, where [generateSlowLookup] emits the fallback copy
+	 * of the lookup.
+	 *
+	 * @property generator
+	 *   The generator on which the dispatch is being generated.
+	 * @property bundle
+	 *   The [A_Bundle] being looked up.
+	 * @constructor
+	 * Create the site.
+	 */
+	private inner class ExpansionSite(
+		val generator: L2GeneratorInterface,
+		val bundle: A_Bundle
+	) : L2DispatchSite
+	{
+		override val quotedBundleName: String =
+			bundle.message.atomName.asNativeString()
+
+		override val isSuper: Boolean get() = false
+
+		override val superUnionType: A_Type get() = bottom
+
+		/** The [slowLookup] block, once some path has needed it. */
+		private var slowLookupOrNull: L2BasicBlock? = null
+
+		override val slowLookup: L2BasicBlock
+			get() = slowLookupOrNull
+				?: generator.createBasicBlock(
+					"fall back to slow lookup of $quotedBundleName",
+					isCold = true
+				).also { slowLookupOrNull = it }
+
+		/** The number of branches named so far. */
+		private var branchCount = 0
+
+		override fun nextBranchNumber(): Int = ++branchCount
+
+		/**
+		 * If any path reached the [slowLookup] block, generate the fallback
+		 * copy of the lookup there, with the original lookup's targets.
+		 *
+		 * @param trackForReoptimization
+		 *   Whether the fallback's successful lookups count toward
+		 *   reoptimizing the chunk.
+		 */
+		fun generateSlowLookup(trackForReoptimization: Boolean) =
+			generator.run {
+				val block = slowLookupOrNull ?: return@run
+				startBlock(block)
+				if (!currentlyReachable()) return@run
+				+L2_LOOKUP_BY_VALUES(
+					messageBundle,
+					L2ReadBoxedVectorOperand(
+						arguments.elements.map {
+							readBoxed(it.semanticValue())
+						}),
+					L2ArbitraryConstantOperand(trackForReoptimization),
+					inlinedChunksPath,
+					L2ArbitraryConstantOperand(true),
+					boxedWrite(
+						lookedUpFunction.semanticValues(),
+						lookedUpFunction.restriction()),
+					edgeTo(ifLookupSucceeded.targetBlock()),
+					edgeTo(ifLookupFailed.targetBlock()))
+			}
+	}
 
 	/**
 	 * Answer a copy of this instruction, standing in for it as a source
@@ -229,7 +545,7 @@ constructor(
 		// :: interpreter, bundle
 		objectArray(arguments.elements, AvailObject::class.java)
 		// :: interpreter, bundle, argsArray
-		if (trackForReoptimzation.constant)
+		if (trackForReoptimization.constant)
 		{
 			loadLiteralObject(inlinedChunksPath.constant)
 			// :: interpreter, bundle, argsArray, inlinedChunksPath
@@ -262,6 +578,50 @@ constructor(
 
 	companion object
 	{
+		/**
+		 * Answer the method definitions found at the leaves of the method's
+		 * [testingTree][A_Method.testingTree], as far as it has been
+		 * expanded, that arguments with the given restrictions could reach.
+		 * These are the definitions that dispatch logic expanded from a
+		 * lookup of the method could determine.
+		 *
+		 * @param method
+		 *   The [A_Method] being looked up.
+		 * @param argumentRestrictions
+		 *   The [TypeRestriction]s of the arguments.
+		 * @return
+		 *   The reachable method definitions.
+		 */
+		fun reachableSolutions(
+			method: A_Method,
+			argumentRestrictions: List<TypeRestriction>
+		): Set<A_Definition>
+		{
+			val solutions = mutableSetOf<A_Definition>()
+			val workList = mutableListOf(method.testingTree)
+			while (workList.isNotEmpty())
+			{
+				when (val node = workList.removeLast())
+				{
+					is InternalLookupTree ->
+						node.decisionStepOrNull?.simplyAddChildrenTo(workList)
+					is LeafLookupTree ->
+					{
+						val leafSolutions = node.solutionOrNull
+						if (leafSolutions.tupleSize != 1) continue
+						val definition: A_Definition = leafSolutions.tupleAt(1)
+						if (definition.isMethodDefinition()
+							&& definition.bodySignature()
+								.couldEverBeInvokedWith(argumentRestrictions))
+						{
+							solutions.add(definition)
+						}
+					}
+				}
+			}
+			return solutions
+		}
+
 		/**
 		 * The error codes that can be produced by a failed lookup.
 		 */

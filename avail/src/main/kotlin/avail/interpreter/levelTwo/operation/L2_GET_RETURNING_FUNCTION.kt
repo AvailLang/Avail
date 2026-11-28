@@ -38,7 +38,6 @@ import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.ReadsHiddenVariable
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
-import avail.optimizer.CallSiteHelper
 import avail.optimizer.jvm.JVMTranslator
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
@@ -46,10 +45,11 @@ import org.objectweb.asm.Type
 /**
  * Ask the [Interpreter] for its [Interpreter.returningFunction], the function
  * that most recently returned a value to this chunk.  A call site that checks
- * the returned value against its expected type does this after a call that
- * actually returned, so that a failed check can name the function responsible
- * (see [CallSiteHelper.returningFunction]).  A callee embedded in the chunk
- * never returns, so its function is supplied directly instead.
+ * the returned value against its expected type does this when its frame is
+ * resumed after the call reified, so that a failed check can name the
+ * function responsible.  A call that returns without reifying writes that
+ * function itself (see [L2_INVOKE.returningFunction]).  A callee embedded in
+ * the chunk never returns, so its function is supplied directly instead.
  *
  * @property returningFunction
  *   Where to write the function that returned.

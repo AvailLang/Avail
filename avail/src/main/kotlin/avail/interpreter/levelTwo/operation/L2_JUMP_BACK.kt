@@ -60,6 +60,9 @@ class L2_JUMP_BACK(
 	// It jumps, which counts as a side effect.
 	override val hasSideEffect get() = true
 
+	/** A loop's jump back to its head is warm, since the loop runs again. */
+	override val isWarm get() = true
+
 	override fun instructionWasAdded(
 		manifest: L2ValueManifest)
 	{

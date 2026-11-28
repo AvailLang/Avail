@@ -276,12 +276,13 @@ object P_Multiplication : PrimitiveIsolated2(CanInline), Foldable
 			+L2_BIT_LOGIC_OP(Mul, intA, intB, intWrite)
 		},
 		ifOutputIsPossiblyInt = {
-			+L2_MULTIPLY_INT_BY_INT(
+			L2_MULTIPLY_INT_BY_INT(
 				multiplicand = intA,
 				multiplier = intB,
 				product = intWrite,
 				inRange = edgeTo(intSuccess),
-				outOfRange = edgeTo(intFailure))
+				outOfRange = edgeTo(outputOutOfRange)
+			).run { emitTransformedInstruction() }
 		},
 		range = i64)
 

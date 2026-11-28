@@ -1522,6 +1522,25 @@ constructor(
 	 * when invoking its lambdas that produce code that operates on ints.
 	 *
 	 * Note that this class's val fields are visible to the lambdas.
+	 *
+	 * @property intA
+	 *   The first argument, unboxed.
+	 * @property intB
+	 *   The second argument, unboxed.
+	 * @property intWrite
+	 *   Where to write the unboxed result.
+	 * @property boxedWrite
+	 *   Where the boxed result is written.
+	 * @property intSuccess
+	 *   Where to continue once the unboxed result has been written.
+	 * @property intFailure
+	 *   Where to continue when the unboxed code cannot compute the result,
+	 *   which the boxed fallback then computes.
+	 * @property outputOutOfRange
+	 *   Where to continue when the result is known not to fit in the range of
+	 *   the unboxed registers, as after an overflow.  The boxed fallback then
+	 *   computes it, with that knowledge recorded on its answer, so that
+	 *   regenerating the fallback does not try the unboxed code again.
 	 */
 	@DSLHelper
 	class BinaryIntGeneratorHelper(
@@ -1531,6 +1550,7 @@ constructor(
 		val boxedWrite: L2WriteBoxedOperand,
 		val intSuccess: L2BasicBlock,
 		val intFailure: L2BasicBlock,
+		val outputOutOfRange: L2BasicBlock,
 		private val translator: L2GeneratorInterface
 	) : L2GeneratorInterface by translator
 
@@ -1541,6 +1561,18 @@ constructor(
 	 * the boxed values.
 	 *
 	 * Note that this class's val fields are visible to the lambdas.
+	 *
+	 * @property boxedA
+	 *   The first argument, boxed.
+	 * @property boxedB
+	 *   The second argument, boxed.
+	 * @property boxedWrite
+	 *   Where the boxed result is written.
+	 * @property answerRestriction
+	 *   What is known about the answer along this fallback path, such as that
+	 *   it does not fit in the range of the unboxed registers.
+	 * @property translator
+	 *   The generator on which to emit the fallback.
 	 */
 	@DSLHelper
 	class BinaryNonIntGeneratorHelper(
@@ -1549,6 +1581,7 @@ constructor(
 		@Suppress("unused")
 		val boxedB: L2ReadBoxedOperand,
 		val boxedWrite: L2WriteBoxedOperand,
+		val answerRestriction: TypeRestriction,
 		val translator: L2GeneratorInterface
 	) : L2GeneratorInterface by translator
 

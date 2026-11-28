@@ -50,9 +50,8 @@ import avail.interpreter.levelTwo.operation.L2_MOVE_INT
 import avail.interpreter.levelTwo.operation.dispatch.L2_EXTRACT_OBJECT_TYPE_VARIANT_ID
 import avail.interpreter.levelTwo.operation.dispatch.VariantSplitter
 import avail.interpreter.primitive.general.P_ExtractObjectTypeVariantId
-import avail.optimizer.CallSiteHelper
-import avail.optimizer.CallSiteHelper.JunctionType.FallBackToSlowLookup
 import avail.optimizer.L2BasicBlock
+import avail.optimizer.L2DispatchSite
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticValue
@@ -257,7 +256,7 @@ constructor(
 	override fun L2GeneratorInterface.generateEdgesFor(
 		semanticArguments: List<L2SemanticValue>,
 		extraSemanticArguments: List<L2SemanticValue>,
-		callSiteHelper: CallSiteHelper
+		dispatchSite: L2DispatchSite
 	): List<
 		Triple<
 			L2BasicBlock,
@@ -266,9 +265,9 @@ constructor(
 	{
 		// For simplicity, let super-lookups via object type layout variant
 		// always fall back.  They're *very* difficult to reason about.
-		if (callSiteHelper.isSuper)
+		if (dispatchSite.isSuper)
 		{
-			jumpTo(callSiteHelper[FallBackToSlowLookup])
+			jumpTo(dispatchSite.slowLookup)
 			return emptyList()
 		}
 
@@ -294,7 +293,7 @@ constructor(
 		{
 			// Just jump to the slow lookup, and don't continue down any
 			// more lookup subtrees.
-			jumpTo(callSiteHelper[FallBackToSlowLookup])
+			jumpTo(dispatchSite.slowLookup)
 			return emptyList()
 		}
 		val semanticVariantId = L2SemanticPrimitiveInvocation(
@@ -369,7 +368,7 @@ constructor(
 			}
 			variants.add(pair?.first)
 			L2PcOperand(
-				pair?.second ?: callSiteHelper[FallBackToSlowLookup],
+				pair?.second ?: dispatchSite.slowLookup,
 				false,
 				edgeManifest,
 				"$low..$highName")

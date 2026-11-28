@@ -76,7 +76,7 @@ constructor(
 		// ::    interpreter, countdown, targetOptimizationLevel)) return null;
 		loadInterpreter()
 		// :: interpreter
-		loadLiteralObject(code!!.reoptimizationCountdown)
+		loadLiteralObject(code.reoptimizationCountdown)
 		// :: interpreter, countdown
 		intConstant(currentOptimizationLevel.intValue)
 		// :: interpreter, countdown, level

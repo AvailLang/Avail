@@ -39,6 +39,7 @@ import avail.descriptor.functions.CompiledCodeDescriptor
 import avail.descriptor.functions.CompiledCodeDescriptor.L1InstructionDecoder
 import avail.descriptor.functions.FunctionDescriptor.Companion.createFunction
 import avail.descriptor.representation.A_BasicObject
+import avail.descriptor.representation.A_Atom.Companion.atomName
 import avail.descriptor.representation.A_Bundle
 import avail.descriptor.representation.A_Bundle.Companion.bundleMethod
 import avail.descriptor.representation.A_Bundle.Companion.message
@@ -146,6 +147,7 @@ import avail.interpreter.levelTwo.operation.L2_FALL_BACK_TO_L1
 import avail.interpreter.levelTwo.operation.L2_GET_CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_GET_IMPLICIT_OBSERVE_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_GET_LATEST_RETURN_VALUE
+import avail.interpreter.levelTwo.operation.L2_GET_RETURNING_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_GET_TYPE
 import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_INVOKE_CONSTANT_FUNCTION
@@ -188,14 +190,9 @@ import avail.interpreter.primitive.privatehelpers.P_PushArgument2
 import avail.interpreter.primitive.privatehelpers.P_PushArgument3
 import avail.interpreter.primitive.privatehelpers.P_PushConstant
 import avail.interpreter.primitive.privatehelpers.P_PushLastOuter
-import avail.optimizer.CallSiteHelper.JunctionType.AfterCallWithCheck
-import avail.optimizer.CallSiteHelper.JunctionType.AfterEverything
-import avail.optimizer.CallSiteHelper.JunctionType.FallBackToSlowLookup
-import avail.optimizer.CallSiteHelper.JunctionType.ReificationNoCheck
-import avail.optimizer.CallSiteHelper.JunctionType.ReificationUnreturnable
-import avail.optimizer.CallSiteHelper.JunctionType.ReificationWithCheck
 import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
 import avail.optimizer.L2ControlFlowGraph.ZoneType
+import avail.optimizer.L2ControlFlowGraph.ZoneType.PROPAGATE_REIFICATION_FOR_INVOKE
 import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2Generator.Companion.maxPolymorphismToInlineDispatch
 import avail.optimizer.L2GeneratorInterface.SpecialBlock.AFTER_OPTIONAL_PRIMITIVE
@@ -205,6 +202,7 @@ import avail.optimizer.L2Optimizer.GenerationMode
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.Frame
 import avail.optimizer.values.L2SemanticConstant
+import avail.optimizer.values.L2SemanticLookup
 import avail.optimizer.values.L2SemanticValue
 import avail.optimizer.values.L2SemanticValue.Companion.constant
 import avail.optimizer.values.L2SemanticValue.Companion.primitiveInvocation
@@ -219,6 +217,15 @@ import java.util.logging.Level
  * [level&#32;two&#32;instructions][L2Instruction], under the assumption that
  * further optimization steps will be able to transform this code into something
  * much more efficient – without altering the level one semantics.
+ *
+ * The translation is naive.  A send becomes a slow [L2_LOOKUP_BY_VALUES] of
+ * the method definition, a single [L2_INVOKE] of the function it finds, and a
+ * check of the result's type where the definitions do not guarantee it.
+ * Dispatch logic, the code that primitives generate in place of their calls,
+ * and the embedding of callees are all rewrites that instructions make of
+ * themselves when the graph is regenerated, notably by code splitting, which
+ * keeps apart the paths along which each rewrite pays (see
+ * [L2Optimizer.doCodeSplitting]).
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  * @author Todd L Smith &lt;todd@availlang.org&gt;
@@ -389,7 +396,7 @@ class L1Translator private constructor(
 	 * Create a semantic slot for the given one-based [index], representing the
 	 * state just before reaching the specified [afterPc].
 	 */
-	fun createSemanticSlot(index: Int, afterPc: Int): L2SemanticValue =
+	private fun createSemanticSlot(index: Int, afterPc: Int): L2SemanticValue =
 		topFrame.semanticSlot(
 			index,
 			afterPc,
@@ -448,62 +455,6 @@ class L1Translator private constructor(
 		val semanticValue = createSemanticSlot(slotIndex, effectivePc)
 		semanticSlots[slotIndex - 1] = semanticValue
 		return boxedWrite(semanticValue, restriction)
-	}
-
-	/**
-	 * Associate the specified [L2ReadBoxedOperand] with the semantic slot
-	 * having the given index and effective pc.  Restrict the type based on the
-	 * register-read's [TypeRestriction].
-	 *
-	 * @param slotIndex
-	 *   The slot index to replace.
-	 * @param effectivePc
-	 *   The effective pc.
-	 * @param registerRead
-	 *   The [L2ReadBoxedOperand] that should now be considered the current
-	 *   register-read representing that slot.
-	 */
-	fun forceSlotMove(
-		slotIndex: Int,
-		effectivePc: Int,
-		registerRead: L2ReadBoxedOperand)
-	{
-		forceSlotMove(
-			slotIndex,
-			effectivePc,
-			registerRead.semanticValue(),
-			registerRead.restriction)
-	}
-
-	/**
-	 * Associate the specified register with the slot semantic value having the
-	 * given index and effective pc.  Note that the given synonym is always
-	 * invalidated by a merge in this method.
-	 *
-	 * @param slotIndex
-	 *   The slot index to replace.
-	 * @param effectivePc
-	 *   The effective pc.
-	 * @param sourceSemanticValue
-	 *   The [L2SemanticValue] that is moved into the slot.
-	 * @param restriction
-	 *   The [TypeRestriction] that currently bounds the synonym's possible
-	 *   values.
-	 */
-	private fun forceSlotMove(
-		slotIndex: Int,
-		effectivePc: Int,
-		sourceSemanticValue: L2SemanticValue,
-		restriction: TypeRestriction)
-	{
-		// Create a new L2SemanticSlot at the effective pc, representing this
-		// newly written value.
-		val slotSemanticValue = createSemanticSlot(slotIndex, effectivePc)
-		semanticSlots[slotIndex - 1] = slotSemanticValue
-		move(
-			sourceSemanticValue,
-			setOf(slotSemanticValue))
-		currentManifest.setRestriction(slotSemanticValue, restriction)
 	}
 
 	/**
@@ -633,7 +584,7 @@ class L1Translator private constructor(
 	 * @return
 	 *   An [L2ReadBoxedOperand] that now holds the returned value.
 	 */
-	fun getLatestReturnValue(
+	private fun getLatestReturnValue(
 		name: String,
 		guaranteedType: A_Type
 	): L2ReadBoxedOperand
@@ -693,7 +644,7 @@ class L1Translator private constructor(
 	 * @param defaultEntryPoint
 	 *   The [DefaultEntryPoint] to re-enter at.
 	 */
-	fun reify(
+	private fun reify(
 		expectedValueOrNull: A_Type?,
 		defaultEntryPoint: DefaultEntryPoint)
 	{
@@ -796,69 +747,18 @@ class L1Translator private constructor(
 	}
 
 	/**
-	 * Generate the content of the freeze block of a call site whose callee
-	 * has been inlined.  Each freeze subgraph of the embedded callee ends by
-	 * jumping here.  Build this frame, stopped at the call, as an L1
-	 * continuation, exactly as [reify] would describe it to L1, slide it
-	 * beneath the frames built so far, then
-	 * [exit][L2GeneratorInterface.exitFreeze] the freeze, which builds the
-	 * frames of any calls inlined around this one in turn
-	 * (doc/Optimization/Level_Two/Variable_elision.md
-	 * §Freezing.Embedded frames).
+	 * Generate the naive translation of a send of the given bundle: a slow
+	 * lookup of the method definition to invoke, then a single invocation of
+	 * the function it finds (see [generateInvocation]).  A failed lookup falls
+	 * back to Level One, which redoes the call and reports the failure.  If a
+	 * superUnionType other than [bottom] is supplied, the lookup is
+	 * super-directed.
 	 *
-	 * Reading the frame's slots forces the postponed creations of the
-	 * variables they hold, so those creations happen here, and only when
-	 * the frame is built.
-	 *
-	 * @param expectedType
-	 *   The type that the call site expects the callee to answer, which the
-	 *   frame holds at its stack pointer, so that L1 checks the value
-	 *   returned into it.
-	 */
-	fun generateFreezeOfCaller(expectedType: A_Type)
-	{
-		val slots = (1 .. numSlots).map { i ->
-			when (i)
-			{
-				stackp -> boxedConstant(expectedType)
-				else -> readBoxed(semanticSlot(i))
-			}
-		}
-		val frameWrite = boxedWriteTemp(
-			"frame of ${code.methodName.asNativeString()}",
-			restrictionForType(Types.CONTINUATION()))
-		+L2_CREATE_L1_CONTINUATION(
-			currentFunction,
-			L2IntImmediateOperand(pc),
-			L2IntImmediateOperand(stackp),
-			L2ReadBoxedVectorOperand(slots),
-			frameWrite)
-		+L2_ADD_UNDER_FROZEN_FRAME(readBoxed(frameWrite))
-		exitFreeze()
-	}
-
-	/**
-	 * Information about one invocation site, for use by polymorphic calls.
-	 *
-	 * @property block
-	 *   The [L2BasicBlock] where code generation for the call should/did take
-	 *   place.
-	 * @property generateAction
-	 *   The action that will generate code for the invocation.  The [block]
-	 *   should be started before running the action.
-	 */
-	class InvocationSite(
-		val block: L2BasicBlock,
-		val generateAction: InvocationSite.()->Unit)
-	{
-		/** A safety check to ensure the action only runs once. */
-		var ran = 0
-	}
-
-	/**
-	 * Generate code to perform a method invocation.  If a superUnionType other
-	 * than [bottom] is supplied, produce a super-directed multimethod
-	 * invocation.
+	 * The lookup writes the call site's [L2SemanticLookup], which the
+	 * invocation reads.  An ordinary lookup is an [L2_LOOKUP_BY_VALUES], which
+	 * the regeneration of the graph expands into dispatch logic where that is
+	 * useful.  A super lookup is an [L2_LOOKUP_BY_TYPES], which stays a slow
+	 * lookup.
 	 *
 	 * @param bundle
 	 *   The [message bundle][MessageBundleDescriptor] to invoke.
@@ -880,527 +780,214 @@ class L1Translator private constructor(
 		val semanticArguments =
 			(stackp + nArgs - 1 downTo stackp).map(::semanticSlot)
 		// Clear and pop the arguments, but push a slot for the expectedType.
+		// The reification code explicitly puts the expected type in that slot.
 		(stackp until stackp + nArgs).forEach(::nilSlot)
 		stackp += nArgs - 1
-		// At this point we've captured and popped the argument registers, and
-		// nilled their new SSA versions for reification.  The reification
-		// clauses will explicitly ensure the expected type appears in the top
-		// of stack position.
-
-		val argumentRestrictions =
-			semanticArguments.map(currentManifest::restrictionFor)
-
-		// Calculate the union of the types guaranteed to be produced by the
-		// possible definitions, including analysis of primitives.  The phi
-		// combining final results will produce something at least this strict.
-		var tempUnion = bottom
-		val reachableDefinitions =
-			method.definitionsAtOrBelow(argumentRestrictions)
-		for (definition in reachableDefinitions)
-		{
-			if (definition.isMethodDefinition())
-			{
-				val function = definition.bodyBlock()
-				val rawFunction = function.code()
-				val primitive = rawFunction.codePrimitive()
-				val functionType = rawFunction.functionType()
-				val functionResultType = functionType.returnType
-				val returnType: A_Type = if (primitive !== null)
-				{
-					val signatureTupleType = functionType.argsTupleType
-					val intersectedArgumentTypes = argumentRestrictions
-						.mapIndexed { i, restriction ->
-							restriction.intersectionWithType(
-								signatureTupleType.typeAtIndex(i + 1)).type
-						}
-					val failedFunctionType =
-						rawFunction.returnTypeIfPrimitiveFails
-					val primResultType = primitive.guaranteedRestriction(
-						rawFunction, intersectedArgumentTypes).type
-					when (primitive.fallibilityForArgumentTypes(
-						intersectedArgumentTypes))
-					{
-						CallSiteCannotFail -> primResultType
-						CallSiteMustFail -> failedFunctionType
-						else -> primResultType.typeUnion(failedFunctionType)
-					}
-				}
-				else
-				{
-					functionResultType
-				}
-				tempUnion = tempUnion.typeUnion(returnType)
-			}
+		val argumentReads = semanticArguments.map(::readBoxed)
+		val argumentRestrictions = argumentReads.map { it.restriction }
+		// The definitions the lookup could find, by the types it looks up.
+		val lookupRestrictions = argumentRestrictions.mapIndexed { i, it ->
+			restrictionForType(superUnionType.typeAtIndex(i + 1)).union(it)
 		}
-		val callSiteHelper = CallSiteHelper(
-			this,
-			bundle,
-			semanticArguments,
-			superUnionType,
-			expectedType,
-			tempUnion)
-
-		// Special case: If there's only one method definition and the type tree
-		// has not yet been expanded, go ahead and do so.  It takes less space
-		// in L2/JVM to store the simple invocation than a full lookup.
-		if (method.definitionsTuple.tupleSize <= 1)
+		val possibleFunctions = method
+			.definitionsAtOrBelow(lookupRestrictions)
+			.filter { it.isMethodDefinition() }
+			.map { it.bodyBlock() }
+		val quotedName = bundle.message.atomName.asNativeString()
+		val lookupFailed = createBasicBlock(
+			"lookup failed for $quotedName",
+			ZoneType.DEAD_END.createZone("lookup failed"),
+			isCold = true)
+		if (possibleFunctions.isEmpty())
 		{
-			val argTypes = argumentRestrictions.map(TypeRestriction::type)
-			try
-			{
-				val result =
-					method.lookupByTypesFromTuple(tupleFromList(argTypes))
-				assert(result.equals(method.definitionsTuple.tupleAt(1)))
-			}
-			catch (_: MethodDefinitionException)
-			{
-				// Report what was being looked up.  A restriction that is wider
-				// than the sole definition's signature means the manifest lost
-				// track of what an argument is, which is otherwise very hard to
-				// place from the bare assertion.
-				throw AssertionError(
-					"Couldn't look up method by its own signature" +
-						"\n  Bundle: ${bundle.message}" +
-						"\n  Sole definition: " +
-						method.definitionsTuple.tupleAt(1).bodySignature() +
-						"\n  Argument restrictions: $argumentRestrictions" +
-						"\n  Semantic arguments: $semanticArguments")
-			}
-			// The tree is now warmed up for a monomorphic inline.
+			// No method definition can be found, so the lookup always fails.
+			jumpTo(lookupFailed)
+			startBlock(lookupFailed)
+			fallbackToL1AndRedoCall(argumentReads)
+			return
 		}
-		// Visit the expanded parts of the tree and collect the leaves that
-		// indicate a singular answer, keeping only those that are possible at
-		// this call site.
-		val applicableExpandedLeaves = mutableListOf<A_Definition>()
-		val tree = method.testingTree
-		val workList = mutableListOf(tree)
-		while (workList.isNotEmpty())
+		val lookupSucceeded =
+			createBasicBlock("lookup succeeded for $quotedName")
+		val functionWrite = boxedWrite(
+			topFrame.lookup(pc),
+			restrictionForType(
+				enumerationWith(setFromCollection(possibleFunctions))))
+		if (superUnionType.isBottom)
 		{
-			when (val node = workList.removeLast())
-			{
-				is InternalLookupTree ->
-					node.decisionStepOrNull?.simplyAddChildrenTo(workList)
-				is LeafLookupTree ->
-				{
-					val lookupResult = node.solutionOrNull
-					if (lookupResult.tupleSize != 1) continue
-					val definition: A_Definition = lookupResult.tupleAt(1)
-					// Only inline successful lookups.
-					if (!definition.isMethodDefinition()) continue
-					val signature = definition.bodySignature()
-					if (signature.couldEverBeInvokedWith(argumentRestrictions)
-						&& superUnionType.isSubtypeOf(signature.argsTupleType))
-					{
-						applicableExpandedLeaves.add(definition)
-					}
-				}
-			}
-		}
-		if (applicableExpandedLeaves.toSet().size <=
-			maxPolymorphismToInlineDispatch)
-		{
-			// Generate all the branches and corresponding target blocks.
-			val edges = mutableListOf(
-				Triple(
-					null as L2BasicBlock?,
-					tree,
-					emptyList<L2SemanticValue>()))
-			while (edges.isNotEmpty())
-			{
-				val (block, node, extraSemanticArguments) = edges.removeLast()
-				if (block != null) startBlock(block)
-				if (!currentlyReachable()) continue
-				when (node)
-				{
-					is InternalLookupTree ->
-					{
-						when (val step = node.decisionStepOrNull)
-						{
-							null -> jumpTo(callSiteHelper[FallBackToSlowLookup])
-							else -> edges.addAll(
-								step.run {
-									generateEdgesFor(
-										semanticArguments,
-										extraSemanticArguments,
-										callSiteHelper)
-								})
-						}
-					}
-					is LeafLookupTree ->
-						leafVisit(callSiteHelper, node.solutionOrNull)
-				}
-			}
+			// A lookup whose dispatch would be too large to expand does not
+			// count its lookups toward reoptimization, since reoptimizing would
+			// produce the same code.
+			val solutions = L2_LOOKUP_BY_VALUES.reachableSolutions(
+				method, argumentRestrictions)
+			+L2_LOOKUP_BY_VALUES(
+				L2ConstantOperand(bundle),
+				L2ReadBoxedVectorOperand(argumentReads),
+				L2ArbitraryConstantOperand(
+					solutions.size <= maxPolymorphismToInlineDispatch),
+				L2ArbitraryConstantOperand(emptyArray()),
+				L2ArbitraryConstantOperand(false),
+				functionWrite,
+				edgeTo(lookupSucceeded),
+				edgeTo(lookupFailed))
 		}
 		else
 		{
-			// There are too many definitions, so just fall back.  DO NOT
-			// cause (successful) slow lookups to trigger reoptimization.
-			callSiteHelper.tooComplexToInline = true
-			jumpTo(callSiteHelper[FallBackToSlowLookup])
+			generateSuperLookup(
+				bundle,
+				argumentReads,
+				superUnionType,
+				functionWrite,
+				lookupSucceeded,
+				lookupFailed)
 		}
-		assert(!currentlyReachable())
+		startBlock(lookupFailed)
+		fallbackToL1AndRedoCall(argumentReads)
 
-		// At this point, invocationSitesToCreate is fully populated with basic
-		// blocks in which to generate invocations of the corresponding method
-		// definition bodies.  Generate them all now, as they will lead to the
-		// junctions that we'll generate in the next step.
-		callSiteHelper.generateAllInvocationSites()
-
-		// Step through the reachable junctions, generating suitable code for
-		// each.  Note that junctions can lead to downstream junctions that will
-		// have blocks built for them as needed.  They're fully ordered, so
-		// when the downstream one gets its turn, it'll see that it has a block
-		// built for it and that it's reachable.
-		callSiteHelper.generateReachableJunctions()
+		startBlock(lookupSucceeded)
+		val argumentTypes = argumentRestrictions.map(TypeRestriction::type)
+		val unionOfResults = possibleFunctions.fold(bottom) { union, function ->
+			union.typeUnion(
+				L2_INVOKE.guaranteedResultType(function, argumentTypes))
+		}
+		generateInvocation(
+			readBoxed(functionWrite),
+			argumentReads,
+			expectedType,
+			unionOfResults)
 	}
 
 	/**
-	 * A leaf lookup tree was found at this position in the inlined dispatch.
-	 * If it's a singular method definition, embed a call to it, otherwise jump
-	 * to the fallback lookup code to reproduce and handle lookup errors.
+	 * Generate a super-directed lookup.  Extract a tuple type from the runtime
+	 * types of the arguments, take its type union with the superUnionType,
+	 * and look up the method definition by that tuple type.
 	 *
-	 * @param callSiteHelper
-	 *   The [CallSiteHelper] object for this dispatch.
-	 * @param solutions
-	 *   The [A_Tuple] of [A_Definition]s at this leaf of the lookup tree.  If
-	 *   there's exactly one, and it's a method definition, the lookup is
-	 *   considered successful, otherwise it's a failed lookup.
+	 * @param bundle
+	 *   The [A_Bundle] being invoked.
+	 * @param argumentReads
+	 *   The reads of the arguments.
+	 * @param superUnionType
+	 *   The tuple type to combine with the arguments' types.
+	 * @param functionWrite
+	 *   Where to write the function that is found.
+	 * @param lookupSucceeded
+	 *   Where to continue if a function is found.
+	 * @param lookupFailed
+	 *   Where to continue if the lookup fails.
 	 */
-	private fun leafVisit(
-		callSiteHelper: CallSiteHelper,
-		solutions: A_Tuple)
+	private fun generateSuperLookup(
+		bundle: A_Bundle,
+		argumentReads: List<L2ReadBoxedOperand>,
+		superUnionType: A_Type,
+		functionWrite: L2WriteBoxedOperand,
+		lookupSucceeded: L2BasicBlock,
+		lookupFailed: L2BasicBlock)
 	{
-		if (!currentlyReachable())
-		{
-			return
-		}
-		if (solutions.tupleSize == 1)
-		{
-			val solution: A_Definition = solutions.tupleAt(1)
-			if (solution.isMethodDefinition())
+		val argTypeReads = argumentReads.mapIndexed { zeroIndex, argRead ->
+			val argStaticType = argRead.type
+			val superUnionElementType =
+				superUnionType.typeAtIndex(zeroIndex + 1)
+			if (argStaticType.isSubtypeOf(superUnionElementType))
 			{
-				promiseToHandleCallForDefinitionBody(
-					solution.bodyBlock(), callSiteHelper)
-				return
+				// The lookup is entirely determined by the super-union.
+				return@mapIndexed boxedConstant(superUnionElementType)
 			}
-		}
-		// Failed dispatches basically never happen, so jump to the fallback
-		// lookup, which will do its own problem reporting.
-		jumpTo(callSiteHelper[FallBackToSlowLookup])
-	}
-
-	/**
-	 * A leaf lookup tree was found at this position in the inlined dispatch.
-	 * If it's a singular method definition, embed a call to it, otherwise jump
-	 * to the fallback lookup code to reproduce and handle lookup errors.
-	 *
-	 * @param function
-	 *   The [A_Definition] body [A_Function] to be invoked.
-	 * @param callSiteHelper
-	 *   The [CallSiteHelper] object for this dispatch.
-	 */
-	private fun promiseToHandleCallForDefinitionBody(
-		function: A_Function,
-		callSiteHelper: CallSiteHelper)
-	{
-		var invocation = callSiteHelper.invocationSitesToCreate[function]
-		if (invocation === null)
-		{
-			val shortName = function.code().shortMethodName
-			invocation = InvocationSite(
-				createBasicBlock("successful lookup: $shortName"))
+			val typeBound = argStaticType.typeUnion(superUnionElementType)
+			val argTypeWrite = boxedWriteTemp(
+				"lookup arg type",
+				restrictionForType(instanceMeta(typeBound)))
+			if (superUnionElementType.isBottom)
 			{
-				// Safety check.
-				assert(ran++ == 0)
-				assert(!currentlyReachable())
-				if (block.predecessorEdges().isNotEmpty())
-				{
-					startBlock(block)
-					generateGeneralFunctionInvocation(
-						boxedConstant(function),
-						true,
-						callSiteHelper,
-						callSiteHelper.semanticArguments.map(::readBoxed))
-					assert(!currentlyReachable())
-				}
-			}
-			callSiteHelper.invocationSitesToCreate[function] = invocation
-		}
-		jumpTo(invocation.block)
-	}
-
-	/**
-	 * Generate code to invoke a function in a register with arguments in
-	 * registers.  Also branch to the appropriate reification and return clauses
-	 * depending on whether the returned value is guaranteed to satisfy the
-	 * expectedType or not.
-	 *
-	 * The code generation position is never [L2Generator.currentlyReachable]
-	 * after this (Kotlin) method completes.
-	 *
-	 * The final output from the entire polymorphic call will always be fully
-	 * strengthened to the intersection of the VM-guaranteed type and the
-	 * expectedType of the callSiteHelper, although an explicit type check may
-	 * have to be generated along some paths.
-	 *
-	 * @param functionToCallRead
-	 *   The [L2ReadBoxedOperand] containing the function to invoke.
-	 * @param arguments
-	 *   The [List] of [L2ReadBoxedOperand]s that supply arguments to the
-	 *   function.
-	 * @param tryToGenerateSpecialPrimitiveInvocation
-	 *   `true` if an attempt should be made to generate a customized
-	 *   [L2Instruction] sequence for a [Primitive] invocation, `false`
-	 *   otherwise. This should generally be `false` only to prevent recursion
-	 *   from `Primitive` customization.
-	 * @param callSiteHelper
-	 *   Information about the call being generated.
-	 * @param willAlwaysFailPrimitive
-	 *   If `true`, the primitive will definitely fail, and the fallback code of
-	 *   the function will run, so use that information to strengthen the output
-	 *   value.  If `false`, the default, it's not known whether the primitive
-	 *   will succeed or fail, or if there even is a primitive.
-	 */
-	fun generateGeneralFunctionInvocation(
-		functionToCallRead: L2ReadBoxedOperand,
-		tryToGenerateSpecialPrimitiveInvocation: Boolean,
-		callSiteHelper: CallSiteHelper,
-		arguments: List<L2ReadBoxedOperand>,
-		willAlwaysFailPrimitive: Boolean = false)
-	{
-		// Any answer produced in place comes from this function, until the
-		// generation of some nested invocation says otherwise.
-		val outerInvokedFunction = callSiteHelper.invokedFunction
-		callSiteHelper.invokedFunction = functionToCallRead
-		try
-		{
-			generateInvocation(
-				functionToCallRead,
-				tryToGenerateSpecialPrimitiveInvocation,
-				callSiteHelper,
-				arguments,
-				willAlwaysFailPrimitive)
-		}
-		finally
-		{
-			callSiteHelper.invokedFunction = outerInvokedFunction
-		}
-	}
-
-	/**
-	 * Generate the invocation for [generateGeneralFunctionInvocation], once it
-	 * has recorded the [CallSiteHelper.invokedFunction].
-	 *
-	 * @param functionToCallRead
-	 *   The [L2ReadBoxedOperand] containing the function to invoke.
-	 * @param tryToGenerateSpecialPrimitiveInvocation
-	 *   Whether to try generating a customized sequence for a [Primitive].
-	 * @param callSiteHelper
-	 *   Information about the call being generated.
-	 * @param arguments
-	 *   The [L2ReadBoxedOperand]s that supply arguments to the function.
-	 * @param willAlwaysFailPrimitive
-	 *   Whether the primitive is known to fail.
-	 */
-	private fun generateInvocation(
-		functionToCallRead: L2ReadBoxedOperand,
-		tryToGenerateSpecialPrimitiveInvocation: Boolean,
-		callSiteHelper: CallSiteHelper,
-		arguments: List<L2ReadBoxedOperand>,
-		willAlwaysFailPrimitive: Boolean)
-	{
-		assert(functionToCallRead.type.isSubtypeOf(mostGeneralFunctionType))
-
-		// Sanity check the number of arguments against the function.  The
-		// function type's acceptable arguments tuple type may be bottom,
-		// indicating the size is not known.  It may also be a singular integer
-		// range (e.g., [3..3]), indicating exactly how many arguments must be
-		// supplied.  If it's a variable size, then by the argument
-		// contravariance rules, it would require each (not just any) of those
-		// sizes on every call, which is a contradiction, although it's allowed
-		// as a denormalized uninstantiable type.  For now just treat a spread
-		// of sizes like bottom (i.e., the count is not known).
-		val argumentCount = arguments.size
-		val sizeRange = functionToCallRead.type.argsTupleType.sizeRange
-		assert(
-			sizeRange.isBottom
-				|| !sizeRange.lowerBound.equals(sizeRange.upperBound)
-				|| sizeRange.rangeIncludesLong(argumentCount.toLong()))
-		val guaranteedResultType: A_Type
-		val rawFunction = determineRawFunction(functionToCallRead)
-		val primitive = rawFunction?.codePrimitive()
-		if (primitive !== null)
-		{
-			val argsTupleType = rawFunction.functionType().argsTupleType
-			val argumentTypes: List<A_Type>
-			val generated: Boolean
-			if (tryToGenerateSpecialPrimitiveInvocation)
-			{
-				// We are not recursing here from a primitive override of
-				// tryToGenerateSpecialPrimitiveInvocation(), so try to generate
-				// the primitive in place of the call.  Note that this lookup
-				// was monomorphic *in the event of success*, so the arguments
-				// are tightened to conform to the only possible found function.
-				generated = tryToGeneratePrimitiveInPlace(
-					functionToCallRead,
-					rawFunction,
-					primitive,
-					arguments,
-					callSiteHelper)
-				if (generated) return
-				argumentTypes = arguments.map {
-					currentManifest.restrictionFor(it.semanticValue()).type
-				}
+				// Only this argument's actual type matters.
+				+L2_GET_TYPE(argRead, argTypeWrite)
 			}
 			else
 			{
-				// We are recursing here from a primitive override of
-				// tryToGenerateSpecialPrimitiveInvocation(), so do not recurse
-				// again; just generate the best invocation possible given what
-				// we know.
-				argumentTypes = arguments.mapIndexed { zeroIndex, argument ->
-					argument.type.typeIntersection(
-						argsTupleType.typeAtIndex(zeroIndex + 1))
-				}
-				if (primitive.fallibilityForArgumentTypes(argumentTypes)
-					=== CallSiteCannotFail)
-				{
-					// The primitive cannot fail at this site. Output code
-					// to run the primitive as simply as possible, feeding a
-					// register with as strong a type as possible.
-					var resultRestriction = primitive.guaranteedRestriction(
-						rawFunction, argumentTypes)
-					if (resultRestriction.type.isBottom)
-					{
-						// Even though the P_InvokeWithTuple primitive can't
-						// fail, the ultimately called function won't return.
-						// In this case, weaken the result to avoid ⊥, just to
-						// keep the call machinery happy.
-						resultRestriction = restrictionForType(Types.ANY())
-					}
-					// Only a foldable primitive's result can be named by its
-					// invocation; any other result is just a temporary.
-					val resultValue = when (primitive)
-					{
-						is Foldable -> primitiveInvocation(
-							primitive,
-							arguments.map(L2ReadBoxedOperand::semanticValue))
-						else -> newTemp("${primitive.name} result")
-					}
-					val writer = boxedWrite(resultValue, resultRestriction)
-					val invoke = L2_RUN_INFALLIBLE_PRIMITIVE(
-						rawFunction,
-						primitive,
-						L2ReadBoxedVectorOperand(arguments),
-						writer)
-					+invoke
-					if (willAlwaysFailPrimitive &&
-						rawFunction.returnTypeIfPrimitiveFails.isBottom)
-					{
-						// The function will fail the primitive, and the
-						// fallback is bottom-typed, so this is unreachable.
-						addUnreachableCode()
-						return
-					}
-					callSiteHelper.useAnswer(readBoxed(writer))
-					generated = true
-				}
-				else
-				{
-					generated = false
-				}
+				// The lookup is constrained by the actual argument's type
+				// *and* the super-union.  This is possible because this is a
+				// top-level argument, but it's the leaf arguments that
+				// individually specify supercasts.
+				val originalArgTypeWrite = boxedWriteTemp(
+					"original arg type",
+					restrictionForType(instanceMeta(typeBound)))
+				+L2_GET_TYPE(argRead, originalArgTypeWrite)
+				+L2_TYPE_UNION(
+					readBoxed(originalArgTypeWrite),
+					boxedConstant(superUnionElementType),
+					argTypeWrite)
 			}
-			if (generated)
-			{
-				assert(!currentlyReachable())
-				return
-			}
-			// The raw function is known.  Ask the primitive what it guarantees
-			// if successful, and take the union with what the raw function says
-			// it'll produce if the primitive is unsuccessful.  Take into
-			// account whether the primitive will never, always, or sometimes
-			// fail for the given argument types.
-			val fallibility = when
-			{
-				willAlwaysFailPrimitive -> CallSiteMustFail
-				else -> primitive.fallibilityForArgumentTypes(argumentTypes)
-			}
-			val successType by lazy {
-				primitive.guaranteedRestriction(rawFunction, argumentTypes).type
-			}
-			guaranteedResultType = when (fallibility)
-			{
-				CallSiteCannotFail -> successType
-				CallSiteMustFail -> rawFunction.returnTypeIfPrimitiveFails
-				else -> rawFunction.returnTypeIfPrimitiveFails.typeUnion(
-					successType)
-			}
+			readBoxed(argTypeWrite)
 		}
-		else
-		{
-			// Exact function was unknown, or it wasn't a primitive, so call
-			// it.  Callees are not embedded during translation.
-			// TODO: Embedding is to be done by rewriting invocations in a pass
-			//  after code splitting, which can find more of the callees and
-			//  embed them repeatedly.
-			guaranteedResultType = functionToCallRead.type.returnType
-		}
+		+L2_LOOKUP_BY_TYPES(
+			L2ConstantOperand(bundle),
+			L2ReadBoxedVectorOperand(argTypeReads),
+			functionWrite,
+			edgeTo(lookupSucceeded),
+			edgeTo(lookupFailed))
+	}
 
-		// The function isn't known to be a particular primitive function, or
-		// the primitive wasn't able to generate special code for it, so just
-		// invoke it like a non-primitive.
-		val skipCheck =
-			guaranteedResultType.isSubtypeOf(callSiteHelper.expectedType)
-		val constantFunction: A_Function? = functionToCallRead.constantOrNull
-		val canReturn = !guaranteedResultType.isVacuousType
-		val successBlock = createBasicBlock("successful invocation")
-		val targetBlock =
-			when
-			{
-				!canReturn -> callSiteHelper[ReificationUnreturnable]
-				skipCheck -> callSiteHelper[ReificationNoCheck]
-				else -> callSiteHelper[ReificationWithCheck]
-			}
-		val reificationTarget = createBasicBlock(
-			"invoke reification target", targetBlock.zone, isCold = true)
-		val writeResult = writeSlot(
-			stackp,
-			if (skipCheck) pc else pc - 1,
-			restrictionForType(
-				if (guaranteedResultType.isBottom) Types.ANY() // unreachable
-				else guaranteedResultType))
-		val unreachable = L2BasicBlock("unreachable", isCold = true)
+	/**
+	 * Generate a single [L2_INVOKE] of the looked-up function, whose result
+	 * becomes the new top of stack.
+	 *
+	 * A result that returns normally goes to the return-type check, which is
+	 * generated unless every function that may be invoked guarantees a result
+	 * of the expected type.  If the stack is reified during the call, this
+	 * frame is reified too, and when its continuation is resumed, the value
+	 * returned into it rejoins the normal return just before that check.
+	 * Either way the result is in one semantic slot, the top of stack after
+	 * the call.
+	 *
+	 * The regeneration of the graph splits this invoke per function, where
+	 * the lookup's dispatch logic determines it, and the split copies whose
+	 * results statically pass the check then skip it.
+	 *
+	 * @param functionRead
+	 *   The read of the function to invoke.
+	 * @param argumentReads
+	 *   The reads of the arguments.
+	 * @param expectedType
+	 *   The type that the call site expects the call to answer.
+	 * @param unionOfResults
+	 *   The type union of the results guaranteed by the functions that may be
+	 *   invoked (see [L2_INVOKE.guaranteedResultType]).
+	 */
+	private fun generateInvocation(
+		functionRead: L2ReadBoxedOperand,
+		argumentReads: List<L2ReadBoxedOperand>,
+		expectedType: A_Type,
+		unionOfResults: A_Type)
+	{
+		val skipCheck = unionOfResults.isSubtypeOf(expectedType)
+		val canReturn = !unionOfResults.isVacuousType
+		val result = createSemanticSlot(stackp, pc)
+		val resultRestriction = restrictionForType(
+			if (unionOfResults.isBottom) Types.ANY() // unreachable
+			else unionOfResults)
 		// A result that must be checked needs the function that returned it,
 		// to blame if the check fails.
-		val returningFunctionWrite = L2WriteBoxedVectorOperand(
-			when
-			{
-				skipCheck -> emptyList()
-				else -> listOf(
-					boxedWrite(
-						callSiteHelper.returningFunction,
-						restrictionForType(mostGeneralFunctionType)))
-			})
-		if (constantFunction !== null)
-		{
-			+L2_INVOKE_CONSTANT_FUNCTION(
-				L2ConstantOperand(constantFunction),
-				L2ReadBoxedVectorOperand(arguments),
-				writeResult,
-				returningFunctionWrite,
-				edgeTo(if (canReturn) successBlock else unreachable),
-				edgeTo(reificationTarget))
-		}
-		else
-		{
-			+L2_INVOKE(
-				functionToCallRead,
-				L2ReadBoxedVectorOperand(arguments),
-				writeResult,
-				returningFunctionWrite,
-				edgeTo(if (canReturn) successBlock else unreachable),
-				edgeTo(reificationTarget))
-		}
+		val returningFunction = newTemp("returning function")
+		val functionRestriction = restrictionForType(mostGeneralFunctionType)
+		val afterCall = createBasicBlock("after call")
+		val unreachable = L2BasicBlock("unreachable", isCold = true)
+		val reificationTarget = createBasicBlock(
+			"invoke reification target",
+			PROPAGATE_REIFICATION_FOR_INVOKE.createZone(
+				"Continue reification of call"),
+			isCold = true)
+		+L2_INVOKE(
+			functionRead,
+			L2ReadBoxedVectorOperand(argumentReads),
+			L2ArbitraryConstantOperand(true),
+			boxedWrite(result, resultRestriction),
+			L2WriteBoxedVectorOperand(
+				when
+				{
+					skipCheck -> emptyList()
+					else -> listOf(
+						boxedWrite(returningFunction, functionRestriction))
+				}),
+			edgeTo(if (canReturn) afterCall else unreachable),
+			edgeTo(reificationTarget))
 		startBlock(unreachable)
 		+L2_UNREACHABLE_CODE()
 
@@ -1408,64 +995,62 @@ class L1Translator private constructor(
 		+L2_ENTER_L2_CHUNK(
 			L2IntImmediateOperand(DefaultEntryPoint.TRANSIENT.offset),
 			L2CommentOperand("Transient - cannot be invalid."))
-		jumpTo(targetBlock)
-
-		startBlock(successBlock)
+		reify(expectedType, DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL)
 		if (currentlyReachable())
 		{
-			if (skipCheck)
+			if (canReturn)
 			{
-				jumpTo(callSiteHelper[AfterEverything])
+				// Capture the value being returned into the on-ramp.
+				+L2_GET_LATEST_RETURN_VALUE(
+					boxedWrite(result, resultRestriction))
+				if (!skipCheck)
+				{
+					+L2_GET_RETURNING_FUNCTION(
+						boxedWrite(returningFunction, functionRestriction))
+				}
+				jumpTo(afterCall)
 			}
 			else
 			{
-				jumpTo(callSiteHelper[AfterCallWithCheck])
+				addUnreachableCode()
 			}
-			assert(!currentlyReachable())
+		}
+
+		forceSlot(stackp, result)
+		startBlock(afterCall)
+		if (!skipCheck && currentlyReachable())
+		{
+			generateReturnTypeCheck(expectedType, returningFunction)
 		}
 	}
 
 	/**
-	 * Generate code to perform a type check of the top-of-stack register
-	 * against the given expectedType (an [A_Type] that has been strengthened by
-	 * semantic restrictions).
+	 * Generate code to check the call's result in the top-of-stack slot
+	 * against the given expectedType (an [A_Type] that has been strengthened
+	 * by semantic restrictions).
 	 *
 	 * If the check fails, invoke the out-of-line ⊥-valued helper method
-	 * [Interpreter.reportWrongReturnType], passing enough information for it to
-	 * be able to construct a reified continuation if required.
+	 * [Interpreter.reportWrongReturnType], passing enough information for it
+	 * to be able to construct a reified continuation if required.
 	 *
-	 * If the check passes, the value will be strengthened in the top-of-stack
-	 * register.
+	 * If the check passes, the slot's value is strengthened to the
+	 * expectedType.
 	 *
-	 * It's incorrect to call this if the register's type is already strong
-	 * enough to satisfy the expectedType.
+	 * It's incorrect to call this if the slot's type is already strong enough
+	 * to satisfy the expectedType.
 	 *
 	 * @param expectedType
 	 *   The [A_Type] to check the value against.
 	 * @param returningFunction
 	 *   The [L2SemanticValue] of the function that produced the value, for
-	 *   reporting a failed check (see [CallSiteHelper.returningFunction]).
+	 *   reporting a failed check.
 	 */
-	fun generateReturnTypeCheck(
+	private fun generateReturnTypeCheck(
 		expectedType: A_Type,
 		returningFunction: L2SemanticValue)
 	{
-		// The unchecked return value is associated with the nybble just before
-		// the instruction after the call (which takes at least three nybbles).
-		val semanticValue = createSemanticSlot(stackp, pc - 1)
+		val semanticValue = semanticSlot(stackp)
 		val uncheckedValueRead = readBoxed(semanticValue)
-		if (uncheckedValueRead.type.isVacuousType)
-		{
-			// There are no return values possible, so we can't get here.  It
-			// would be wrong to do this based on the expectedType being bottom,
-			// since that's only an erroneous semantic restriction, not a VM
-			// problem.
-			// NOTE that this test terminates a mutual recursion between this
-			// method and generateGeneralFunctionInvocation().
-			addUnreachableCode()
-			return
-		}
-
 		// Check the return value against the expectedType.
 		val passedCheck = createBasicBlock("passed return check")
 		val failedCheck = createBasicBlock(
@@ -1522,157 +1107,8 @@ class L1Translator private constructor(
 		startBlock(passedCheck)
 		if (currentlyReachable())
 		{
-			forceSlotMove(
-				stackp,
-				pc,
-				uncheckedValueRead.semanticValue(),
-				uncheckedValueRead.restriction.intersection(
-					restrictionForType(expectedType)))
+			currentManifest.intersectType(semanticValue, expectedType)
 		}
-	}
-
-	/**
-	 * Generate a slower, but much more compact invocation of a polymorphic
-	 * method call.  The slots have already been adjusted to be consistent with
-	 * having popped the arguments and pushed the expected type.
-	 *
-	 * @param callSiteHelper
-	 *   Information about the method call site.
-	 */
-	fun generateSlowPolymorphicCall(
-		callSiteHelper: CallSiteHelper)
-	{
-		val bundle = callSiteHelper.bundle
-		val method: A_Method = bundle.bundleMethod
-		val nArgs = method.numArgs
-		val lookupSucceeded = createBasicBlock(
-			"lookup succeeded for " + callSiteHelper.quotedBundleName)
-		val lookupFailed = createBasicBlock(
-			"lookup failed for " + callSiteHelper.quotedBundleName,
-			ZoneType.DEAD_END.createZone("lookup failed"),
-			isCold = true)
-		val argumentRestrictions =
-			callSiteHelper.semanticArguments.mapIndexed { i, arg ->
-				restrictionForType(
-					callSiteHelper.superUnionType.typeAtIndex(i + 1)
-				).union(currentManifest.restrictionFor(arg))
-		}
-		val possibleFunctions = bundle.bundleMethod
-			.definitionsAtOrBelow(argumentRestrictions)
-			.filter { it.isMethodDefinition() }
-			.map { it.bodyBlock() }
-		val functionTypeUnion =
-			enumerationWith(setFromCollection(possibleFunctions))
-		val argumentReads =
-			callSiteHelper.semanticArguments.map(::readBoxed)
-
-		// At some point we might want to introduce a SemanticValue for tagging
-		// this register.
-		if (functionTypeUnion.isBottom)
-		{
-			// There were no possible method definitions, so jump immediately to
-			// the lookup failure clause.  Don't generate the success case.
-			// For consistency, generate a jump to the lookupFailed exit point,
-			// then generate it immediately.
-			jumpTo(lookupFailed)
-			startBlock(lookupFailed)
-			fallbackToL1AndRedoCall(argumentReads)
-			return
-		}
-		// It doesn't necessarily always fail, so try a lookup.
-		val functionWrite = boxedWriteTemp(
-			"looked-up function",
-			restrictionForType(functionTypeUnion))
-		if (!callSiteHelper.isSuper)
-		{
-			// Not a super-call.
-			+L2_LOOKUP_BY_VALUES(
-				L2ConstantOperand(bundle),
-				L2ReadBoxedVectorOperand(argumentReads),
-				L2ArbitraryConstantOperand(!callSiteHelper.tooComplexToInline),
-				L2ArbitraryConstantOperand(emptyArray()),
-				functionWrite,
-				edgeTo(lookupSucceeded),
-				edgeTo(lookupFailed))
-		}
-		else
-		{
-			// Extract a tuple type from the runtime types of the arguments,
-			// take the type union with the superUnionType, then perform a
-			// lookup-by-types using that tuple type.
-			val argTypeRegs = mutableListOf<L2ReadBoxedOperand>()
-			for (i in 1 .. nArgs)
-			{
-				val argReg = argumentReads[i - 1]
-				val argStaticType = argReg.type
-				val superUnionElementType =
-					callSiteHelper.superUnionType.typeAtIndex(i)
-				val argTypeReg: L2ReadBoxedOperand =
-					if (argStaticType.isSubtypeOf(superUnionElementType))
-					{
-						// The lookup is entirely determined by the super-union.
-						boxedConstant(superUnionElementType)
-					}
-					else
-					{
-						val typeBound =
-							argStaticType.typeUnion(superUnionElementType)
-						val argTypeWrite = boxedWriteTemp(
-							"lookup arg type",
-							restrictionForType(instanceMeta(typeBound)))
-						if (superUnionElementType.isBottom)
-						{
-							// Only this argument's actual type matters.
-							+L2_GET_TYPE(argReg, argTypeWrite)
-						}
-						else
-						{
-							// The lookup is constrained by the actual
-							// argument's type *and* the super-union.  This is
-							// possible because this is a top-level argument,
-							// but it's the leaf arguments that individually
-							// specify supercasts.
-							val originalArgTypeWrite =
-								boxedWriteTemp(
-									"original arg type",
-									restrictionForType(
-										instanceMeta(typeBound)))
-							+L2_GET_TYPE(argReg, originalArgTypeWrite)
-							+L2_TYPE_UNION(
-								readBoxed(originalArgTypeWrite),
-								boxedConstant(
-									superUnionElementType),
-								argTypeWrite)
-						}
-						readBoxed(argTypeWrite)
-					}
-				argTypeRegs.add(argTypeReg)
-			}
-			+L2_LOOKUP_BY_TYPES(
-				L2ConstantOperand(bundle),
-				L2ReadBoxedVectorOperand(argTypeRegs),
-				functionWrite,
-				edgeTo(lookupSucceeded),
-				edgeTo(lookupFailed))
-		}
-		// At this point, we've attempted to look up the method, and either
-		// jumped to lookupSucceeded with functionWrite set to the body
-		// function, or jumped to lookupFailed with errorCodeWrite set to
-		// the lookup error code.
-
-		// Emit the lookup failure case.
-		startBlock(lookupFailed)
-		fallbackToL1AndRedoCall(argumentReads)
-
-		// Now invoke the method definition's body.  If any of the possible
-		// definition bodies being invoked requires a result check, *always*
-		// perform the result check.
-		startBlock(lookupSucceeded)
-		generateGeneralFunctionInvocation(
-			readBoxed(functionWrite),
-			true,
-			callSiteHelper,
-			argumentReads)
 	}
 
 	/**
@@ -1687,7 +1123,7 @@ class L1Translator private constructor(
 	 * @param argumentReads
 	 *   The source [L2ReadBoxedVectorOperand]s supplying arguments.
 	 */
-	fun fallbackToL1AndRedoCall(
+	private fun fallbackToL1AndRedoCall(
 		argumentReads: List<L2ReadBoxedOperand>)
 	{
 		if (!currentlyReachable()) return
@@ -1709,9 +1145,9 @@ class L1Translator private constructor(
 		if (argumentReads.isEmpty())
 		{
 			// There were no arguments, but we still pushed the expected type
-			// for the call.  There couldn't have been anything in that slot,
-			// so nil it.  Adjust for zero-based index.
-			restoredSemanticSlots[originalStackp - 1] =
+			// for the call, into the slot at stackp.  There couldn't have been
+			// anything in that slot, so nil it.  Adjust for zero-based index.
+			restoredSemanticSlots[stackp - 1] =
 				boxedConstant(nil).semanticValue()
 		}
 		+L2_FALL_BACK_TO_L1(
@@ -1964,6 +1400,7 @@ class L1Translator private constructor(
 				listOf(
 					boxedConstant(assignmentFunction()),
 					readBoxed(variableAndValueTupleReg))),
+			L2ArbitraryConstantOperand(true),
 			// Unreachable:
 			boxedWriteTemp(
 				"unreachable value", anyRestriction),

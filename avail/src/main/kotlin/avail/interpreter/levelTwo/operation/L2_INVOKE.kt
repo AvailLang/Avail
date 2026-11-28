@@ -32,9 +32,17 @@
 package avail.interpreter.levelTwo.operation
 
 import avail.descriptor.representation.A_Function
+import avail.descriptor.representation.A_RawFunction.Companion.returnTypeIfPrimitiveFails
+import avail.descriptor.representation.A_Type
+import avail.descriptor.representation.A_Type.Companion.argsTupleType
+import avail.descriptor.representation.A_Type.Companion.instances
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.returnType
+import avail.descriptor.representation.A_Type.Companion.typeAtIndex
+import avail.descriptor.representation.A_Type.Companion.typeIntersection
+import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.AvailObject
+import avail.descriptor.sets.SetDescriptor.Companion.toSet
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.mostGeneralFunctionType
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.levelTwo.HiddenVariable
@@ -50,14 +58,22 @@ import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.On
 import avail.interpreter.levelTwo.ReadsHiddenVariable
 import avail.interpreter.levelTwo.WritesHiddenVariable
+import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
 import avail.interpreter.levelTwo.operand.L2ConstantOperand
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
+import avail.interpreter.primitive.Primitive
+import avail.interpreter.primitive.Primitive.Flag
+import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
+import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
+import avail.interpreter.primitive.functions.P_CloseFunction
 import avail.optimizer.ExecutableChunk
 import avail.optimizer.L2GeneratorInterface
+import avail.optimizer.L2SplitCondition
 import avail.optimizer.L2SplitCondition.Companion.knownExactlyConditions
 import avail.optimizer.L2SplitCondition.Companion.knownRawFunctionConditions
 import avail.optimizer.PostPhiData
@@ -93,6 +109,12 @@ import org.objectweb.asm.Type
  *   The function to invoke.
  * @property arguments
  *   The arguments to pass to it.
+ * @property mayGenerateInPlace
+ *   Whether the function's [Primitive], if it has one, may generate code in
+ *   place of this call when the graph is regenerated.  It is `false` for the
+ *   call that a primitive generating in place falls back to, since the
+ *   primitive already declined there, and asking it again at each
+ *   regeneration would nest another copy of its code each time.
  * @property result
  *   Where to write the value it returns.
  * @property returningFunction
@@ -121,6 +143,7 @@ import org.objectweb.asm.Type
 class L2_INVOKE(
 	var calledFunction: L2ReadBoxedOperand,
 	var arguments: L2ReadBoxedVectorOperand,
+	var mayGenerateInPlace: L2ArbitraryConstantOperand<Boolean>,
 	@On(SUCCESS) var result: L2WriteBoxedOperand,
 	@On(SUCCESS) var returningFunction: L2WriteBoxedVectorOperand,
 	@On(SUCCESS) var ifReturn: L2PcOperand,
@@ -130,11 +153,10 @@ class L2_INVOKE(
 	override val hasSideEffect get() = true
 
 	/**
-	 * If the function is bottom-valued, treat the block as cold, and don't
-	 * bother splitting paths that lead only to it and other cold blocks.
-	 * The called function will definitely have to raise an exception, exit
-	 * or restart a continuation, loop forever, or terminate the fiber, so
-	 * splitting the code is not likely to have a big impact.
+	 * If every function that may be called makes a cold call (see
+	 * [isColdCallOf]), treat the block as cold, and don't bother splitting
+	 * paths that lead only to it and other cold blocks.  If the functions are
+	 * not known, the call is cold if the function type is bottom-valued.
 	 */
 	override val isCold: Boolean
 		get()
@@ -143,7 +165,32 @@ class L2_INVOKE(
 				calledFunction.restriction.type
 			}
 			assert(functionType.isSubtypeOf(mostGeneralFunctionType))
-			return functionType.returnType.isBottom
+			return when
+			{
+				functionType.isEnumeration ->
+					toSet(functionType.instances).all { function: A_Function ->
+						isColdCallOf(function)
+					}
+				else -> functionType.returnType.isBottom
+			}
+		}
+
+	/**
+	 * If some function that may be called switches continuations instead of
+	 * returning, as a restart does to continue a loop (see
+	 * [isContinuingCallOf]), treat the block as warm, although its return
+	 * edge is unreachable.
+	 */
+	override val isWarm: Boolean
+		get()
+		{
+			val functionType = basicBlock().postPhiData!!.run {
+				calledFunction.restriction.type
+			}
+			return functionType.isEnumeration
+				&& toSet(functionType.instances).any { function: A_Function ->
+					isContinuingCallOf(function)
+				}
 		}
 
 	/**
@@ -159,6 +206,55 @@ class L2_INVOKE(
 		addAll(knownRawFunctionConditions(register))
 	}
 
+	/**
+	 * Along the [ifReturn] edge, claim a wish that the [result] meets a
+	 * restriction if some function that may be called guarantees a result
+	 * that meets it.  The wish then survives up to wherever the called
+	 * function becomes known, and splits the paths between there and here,
+	 * along which this invoke becomes an [L2_INVOKE_CONSTANT_FUNCTION]
+	 * guaranteeing that narrower result.  The functions that may be called
+	 * are known only if the [calledFunction]'s type is an enumeration, as it
+	 * is after a method lookup.
+	 */
+	override fun conditionsSatisfiableByExpansion(
+		edge: L2PcOperand,
+		conditions: Set<L2SplitCondition>
+	): Set<L2SplitCondition> = basicBlock().postPhiData!!.run {
+		if (edge !== ifReturn) return emptySet()
+		val functionType = calledFunction.type
+		if (!functionType.isEnumeration) return emptySet()
+		val argumentTypes = arguments.elements.map { it.type }
+		val resultRestrictions = toSet(functionType.instances).map {
+			function: A_Function ->
+			restrictionForType(guaranteedResultType(function, argumentTypes))
+		}
+		val resultValues = result.semanticValues()
+		conditions.filterTo(mutableSetOf()) { condition ->
+			val required = condition.restrictionRequiredOf(resultValues)
+			required !== null
+				&& resultRestrictions.any { it.isStrongerThan(required) }
+		}
+	}
+
+	/**
+	 * This is rewritten whenever its function is known exactly, or is known
+	 * to run code with a [Primitive] (see [emitTransformedInstruction]).
+	 */
+	override fun PostPhiData.rewritesWhenRegenerated(): Boolean =
+		calledFunction.constantOrNull !== null
+			|| (mayGenerateInPlace.constant
+				&& P_CloseFunction.rawFunctionIn(
+					ifReturn.manifest(), calledFunction.semanticValue()
+				)?.codePrimitive() !== null)
+
+	/**
+	 * If the function is known exactly, rewrite this as an
+	 * [L2_INVOKE_CONSTANT_FUNCTION], which does its own further rewriting.
+	 * Otherwise, if the function is known to run code with a [Primitive], as
+	 * when it was closed in this chunk (see [P_CloseFunction.rawFunctionIn]),
+	 * and [mayGenerateInPlace], let the primitive generate code in place of
+	 * the call, through a [RewrittenCallSite].  Otherwise keep the call.
+	 */
 	override fun L2GeneratorInterface.emitTransformedInstruction()
 	{
 		calledFunction.constantOrNull?.let { constantFunction ->
@@ -167,6 +263,7 @@ class L2_INVOKE(
 			L2_INVOKE_CONSTANT_FUNCTION(
 				L2ConstantOperand(constantFunction),
 				arguments,
+				mayGenerateInPlace,
 				result,
 				returningFunction,
 				ifReturn,
@@ -175,6 +272,27 @@ class L2_INVOKE(
 				emitTransformedInstruction()
 			}
 			return
+		}
+		val rawFunction = determineRawFunction(calledFunction)
+		val primitive = rawFunction?.codePrimitive()
+		if (primitive !== null && mayGenerateInPlace.constant)
+		{
+			val callSite = RewrittenCallSite(
+				this,
+				calledFunction,
+				result,
+				returningFunction,
+				ifReturn,
+				ifReification)
+			if (tryToGeneratePrimitiveInPlace(
+					calledFunction,
+					rawFunction,
+					primitive,
+					arguments.elements,
+					callSite))
+			{
+				return
+			}
 		}
 		+this@L2_INVOKE
 	}
@@ -225,6 +343,91 @@ class L2_INVOKE(
 
 	companion object
 	{
+		/**
+		 * Answer whether a call of the given function is one that code
+		 * splitting should treat as cold.  A bottom-valued function never
+		 * returns: it must raise an exception, loop forever, terminate the
+		 * fiber, or exit or restart a continuation.  All of those are rare
+		 * except the last, which a primitive that [can&#32;switch
+		 * continuations][Flag.CanSwitchContinuations] and
+		 * [can&#32;be&#32;inlined][Flag.CanInline] generates as a jump, such as
+		 * the restart that makes a loop.  So the call is cold if the function
+		 * is bottom-valued and is not such a primitive.
+		 *
+		 * @param function
+		 *   The [A_Function] to be called.
+		 * @return
+		 *   Whether the call is cold.
+		 */
+		fun isColdCallOf(function: A_Function): Boolean
+		{
+			val rawFunction = function.code()
+			if (!rawFunction.functionType().returnType.isBottom) return false
+			val primitive = rawFunction.codePrimitive() ?: return true
+			return !primitive.hasFlag(Flag.CanSwitchContinuations)
+				|| !primitive.hasFlag(Flag.CanInline)
+		}
+
+		/**
+		 * Answer whether a call of the given function never returns, but
+		 * continues by switching continuations in a way that is not cold
+		 * (see [isColdCallOf]), as the restart that makes a loop does.  Such
+		 * a call is warm although its return edge is unreachable.
+		 *
+		 * @param function
+		 *   The [A_Function] to be called.
+		 * @return
+		 *   Whether the call continues by switching continuations.
+		 */
+		fun isContinuingCallOf(function: A_Function): Boolean =
+			function.code().functionType().returnType.isBottom
+				&& !isColdCallOf(function)
+
+		/**
+		 * Answer the type of value that the VM guarantees an invocation of
+		 * the given function answers, if it returns, when its arguments have
+		 * the given types.  For a function with a [Primitive], this is what
+		 * the primitive guarantees for those types, combined with what the
+		 * function's fallback code answers, according to whether the
+		 * primitive can fail for them.
+		 *
+		 * @param function
+		 *   The [A_Function] to be invoked.
+		 * @param argumentTypes
+		 *   The types of the arguments it is to be invoked with.
+		 * @return
+		 *   The guaranteed type of the invocation's result.
+		 */
+		fun guaranteedResultType(
+			function: A_Function,
+			argumentTypes: List<A_Type>
+		): A_Type
+		{
+			val rawFunction = function.code()
+			val functionType = rawFunction.functionType()
+			val primitive = rawFunction.codePrimitive()
+				?: return functionType.returnType
+			val signatureTupleType = functionType.argsTupleType
+			val intersectedArgumentTypes =
+				argumentTypes.mapIndexed { zeroIndex, type ->
+					type.typeIntersection(
+						signatureTupleType.typeAtIndex(zeroIndex + 1))
+				}
+			val failedType = rawFunction.returnTypeIfPrimitiveFails
+			val successType by lazy {
+				primitive.guaranteedRestriction(
+					rawFunction, intersectedArgumentTypes
+				).type
+			}
+			return when (
+				primitive.fallibilityForArgumentTypes(intersectedArgumentTypes))
+			{
+				CallSiteCannotFail -> successType
+				CallSiteMustFail -> failedType
+				else -> successType.typeUnion(failedType)
+			}
+		}
+
 		/**
 		 * An array of [Interpreter.preinvokeMethod] variants, where the
 		 * index in the array is the number of arguments.

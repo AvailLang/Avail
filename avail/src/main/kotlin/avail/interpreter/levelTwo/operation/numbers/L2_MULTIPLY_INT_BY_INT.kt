@@ -32,17 +32,25 @@
 
 package avail.interpreter.levelTwo.operation.numbers
 
-import avail.descriptor.representation.A_Number.Companion.extractInt
+import avail.descriptor.numbers.IntegerDescriptor.Companion.one
+import avail.descriptor.numbers.IntegerDescriptor.Companion.zero
+import avail.descriptor.representation.A_Number
+import avail.descriptor.representation.A_Number.Companion.divideCanDestroy
 import avail.descriptor.representation.A_Number.Companion.extractLong
+import avail.descriptor.representation.A_Number.Companion.greaterThan
 import avail.descriptor.representation.A_Number.Companion.isLong
+import avail.descriptor.representation.A_Number.Companion.minusCanDestroy
+import avail.descriptor.representation.A_Number.Companion.plusCanDestroy
 import avail.descriptor.representation.A_Number.Companion.timesCanDestroy
+import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.lowerBound
 import avail.descriptor.representation.A_Type.Companion.typeIntersection
 import avail.descriptor.representation.A_Type.Companion.upperBound
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i31
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.naturalNumbers
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.wholeNumbers
 import avail.interpreter.JavaLibrary.longMultiplyHighMethod
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.FAILURE
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.SUCCESS
@@ -158,37 +166,12 @@ class L2_MULTIPLY_INT_BY_INT(
 					currentManifest.restrictionFor(numerator).type
 				val denominatorType =
 					currentManifest.restrictionFor(denominator).type
-				if (numeratorType.isSubtypeOf(i31)
-					&& denominatorType.isSubtypeOf(inclusive(1, Int.MAX_VALUE)))
+				if (numeratorType.isSubtypeOf(wholeNumbers)
+					&& denominatorType.isSubtypeOf(naturalNumbers))
 				{
-					val minNum = numeratorType.lowerBound.extractInt
-					val maxNum = numeratorType.upperBound.extractInt
-					if (denominatorType.lowerBound.equals(
-							denominatorType.upperBound))
-					{
-						// We can easily compute the exact bound.
-						val den = denominatorType.lowerBound.extractInt
-						val lower = (minNum / den) * den
-						val upper = (maxNum / den) * den
-						range = range.typeIntersection(inclusive(lower, upper))
-						break
-					}
-					else
-					{
-						//TODO Implement a general form that accepts a
-						// non-constant denominator.
-						// It has the form (n / d) * d, where n is non-negative
-						// and d is positive.  The lower bound is n's lower
-						// bound, but rounded down to the nearest lower multiple
-						// of any possible d.
-						// The upper bound is equally tricky, using the highest
-						// rounded down upper bound of n for any possible d.
-
-						// For now, just use 0 for the lower bound, and the
-						// numerator's upper bound.
-						range = range.typeIntersection(inclusive(0, maxNum))
-						break
-					}
+					range = range.typeIntersection(
+						roundedDownBound(numeratorType, denominatorType))
+					break
 				}
 			}
 		}
@@ -281,5 +264,54 @@ class L2_MULTIPLY_INT_BY_INT(
 		jump(inRange)
 		method.visitLabel(longProductEnd)
 		endLocal(longProductLocal, Type.LONG_TYPE)
+	}
+
+	companion object
+	{
+		/**
+		 * Answer the range of `(n ÷ d) × d`, which is `n` rounded down to a
+		 * multiple of `d`, for a non-negative `n` and a positive `d` of the
+		 * given types.  Rounding down loses at most `d - 1`, and never goes
+		 * below zero, so the product is in `[max(0, n - (d - 1)) .. n]`,
+		 * whatever the size of `n`.  If `d` is a constant, the bounds of `n`
+		 * themselves round down exactly.
+		 *
+		 * @param numeratorType
+		 *   The type of `n`, a subtype of the whole numbers.
+		 * @param denominatorType
+		 *   The type of `d`, a subtype of the natural numbers.
+		 * @return
+		 *   The integer range type that the product is in.
+		 */
+		fun roundedDownBound(
+			numeratorType: A_Type,
+			denominatorType: A_Type
+		): A_Type
+		{
+			val minNumerator = numeratorType.lowerBound
+			val maxNumerator = numeratorType.upperBound
+			val maxDenominator = denominatorType.upperBound
+			if (!maxNumerator.isFinite) return wholeNumbers
+			if (denominatorType.lowerBound.equals(maxDenominator))
+			{
+				// The denominator is a constant, so round each bound down.
+				val roundedDown = { n: A_Number ->
+					n.divideCanDestroy(maxDenominator, false)
+						.timesCanDestroy(maxDenominator, false)
+				}
+				return inclusive(
+					roundedDown(minNumerator), roundedDown(maxNumerator))
+			}
+			if (!maxDenominator.isFinite)
+			{
+				return inclusive(zero, maxNumerator)
+			}
+			val lowest = minNumerator
+				.minusCanDestroy(maxDenominator, false)
+				.plusCanDestroy(one, false)
+			return inclusive(
+				if (lowest.greaterThan(zero)) lowest else zero,
+				maxNumerator)
+		}
 	}
 }

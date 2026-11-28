@@ -353,10 +353,25 @@ class L2Optimizer internal constructor(
 	 * take advantage of the stronger condition along that path... at the
 	 * expense of producing more code.
 	 *
+	 * A wish may also be satisfiable where it does not yet hold, by an
+	 * instruction that would make it hold along one of its edges if it were
+	 * expanded during the regeneration (see
+	 * [L2Instruction.conditionsSatisfiableByExpansion]).  A slow method
+	 * lookup, for example, can expand into dispatch logic that determines the
+	 * looked-up function along each of its paths.  Such a wish is kept, and
+	 * the instruction is [expanded][L2Instruction.emitExpandedInstruction] in
+	 * the same regeneration that splits for it.
+	 *
+	 * The graph is regenerated even when there is nothing to split, if some
+	 * instruction would be rewritten by regenerating it (see
+	 * [L2Instruction.rewritesWhenRegenerated]).
+	 *
 	 * The graph starts and ends in SSA form.
 	 */
 	fun doCodeSplitting()
 	{
+		// Whether some instruction would be rewritten by any regeneration.
+		var hasRewrites = false
 		val startingRequests =
 			mutableMapOf<L2BasicBlock, MutableSet<L2SplitCondition>>()
 		val allConditions = mutableSetOf<L2SplitCondition>()
@@ -369,6 +384,12 @@ class L2Optimizer internal constructor(
 		// a call, which resumes after the call.
 		controlFlowGraph.backwardVisit { block ->
 			val lastInstruction = block.instructions().last()
+			if (lastInstruction.isWarm)
+			{
+				// Such as a loop's back edge, which runs the loop again.
+				block.isCold = false
+				return@backwardVisit
+			}
 			if (lastInstruction.isCold)
 			{
 				block.isCold = true
@@ -394,9 +415,12 @@ class L2Optimizer internal constructor(
 			}
 		}
 		controlFlowGraph.forwardVisit { block ->
+			val postPhiData = block.postPhiData!!
+			hasRewrites = hasRewrites || block.instructions().any {
+				it.run { postPhiData.rewritesWhenRegenerated() }
+			}
 			// Cold code raises no wishes.
 			if (block.isCold) return@forwardVisit
-			val postPhiData = block.postPhiData!!
 			val newConditions = block.instructions()
 				.flatMap { instruction ->
 					instruction.run { postPhiData.interestingConditions() }
@@ -417,6 +441,30 @@ class L2Optimizer internal constructor(
 				allConditions.addAll(notAlreadyTrue)
 			}
 		}
+		// Ask the last instruction of each block which of the wishes it could
+		// make true along each of its forward edges, by expanding during the
+		// regeneration.
+		val claimsByEdge =
+			mutableMapOf<L2PcOperand, Set<L2SplitCondition>>()
+		if (allConditions.isNotEmpty())
+		{
+			blocks.forEach { block ->
+				val last = block.instructions().last()
+				block.successorEdges().forEach { edge ->
+					if (!edge.isBackward)
+					{
+						val claims = last.conditionsSatisfiableByExpansion(
+							edge, allConditions)
+						if (claims.isNotEmpty()) claimsByEdge[edge] = claims
+					}
+				}
+			}
+		}
+		// Answer whether the condition holds along the edge, or would after
+		// the edge's instruction expands.
+		fun satisfiable(condition: L2SplitCondition, edge: L2PcOperand) =
+			condition.holdsFor(edge.manifest())
+				|| claimsByEdge[edge].notNullAnd { contains(condition) }
 		// We now know which blocks wished which conditions were true, with
 		// deduplication for multiple instructions that reported equal
 		// conditions within the same block.  Figure out which of these
@@ -425,13 +473,14 @@ class L2Optimizer internal constructor(
 				condition ->
 			blocks.any { block ->
 				block.predecessorEdges().any { edge ->
-					!edge.isBackward && condition.holdsFor(edge.manifest())
+					!edge.isBackward && satisfiable(condition, edge)
 				}
 			}
 		}
 		if (everSatisfied.isEmpty())
 		{
 			// All wishes are either already fulfilled or impossible.
+			if (hasRewrites) regenerateForSplitting(emptyMap(), emptySet())
 			return
 		}
 		// Remove wishes that aren't satisfied anywhere.
@@ -506,7 +555,7 @@ class L2Optimizer internal constructor(
 					val wishes = edgeWishes[successorEdge]!!
 					val newWishes = wishes.filter { condition ->
 						condition in possible ||
-							condition.holdsFor(successorEdge.manifest())
+							satisfiable(condition, successorEdge)
 					}.toSet()
 					edgeWishes[successorEdge] = newWishes
 					edgePossibilities[successorEdge] = newWishes
@@ -526,15 +575,22 @@ class L2Optimizer internal constructor(
 		// apart, such as the reification paths of a dispatch's arms, would
 		// converge in cold code, and resume into the warm code knowing nothing.
 		splitConditions.values.removeAll { it.isEmpty() }
-		if (splitConditions.isEmpty())
-		{
-			// Nothing to split.
-			return
-		}
 		// We can't do loop splitting yet (2026.03.17), so make sure any targets
 		// of backwards edges have their split conditions removed.
 		splitConditions.keys.removeIf { block ->
 			block.predecessorEdges().any { edge -> edge.isBackward }
+		}
+		// The instructions to expand are those whose claims are still wished
+		// for along their edges.
+		val expansions = claimsByEdge.entries
+			.filter { (edge, claims) ->
+				edgeWishes[edge]!!.any(claims::contains)
+			}
+			.mapTo(mutableSetOf()) { (edge, _) -> edge.instruction }
+		if (splitConditions.isEmpty() && expansions.isEmpty() && !hasRewrites)
+		{
+			// Nothing to split, expand, or rewrite.
+			return
 		}
 		if (debugAvailableSplits)
 		{
@@ -562,6 +618,25 @@ class L2Optimizer internal constructor(
 		// Here's a good place to breakpoint to see the condition-labeled graph
 		// prior to regeneration.
 
+		regenerateForSplitting(splitConditions, expansions)
+	}
+
+	/**
+	 * Regenerate the graph for [doCodeSplitting], splitting the given blocks
+	 * for their conditions, expanding the given instructions, and letting
+	 * every other instruction transform itself.
+	 *
+	 * @param splitConditions
+	 *   The conditions to preserve through splitting of each original block
+	 *   that should be split.
+	 * @param expansions
+	 *   The original instructions to
+	 *   [expand][L2Instruction.emitExpandedInstruction].
+	 */
+	private fun regenerateForSplitting(
+		splitConditions: Map<L2BasicBlock, Set<L2SplitCondition>>,
+		expansions: Set<L2Instruction>)
+	{
 		regenerateGraph(
 			mode = BySemanticValue,
 			collapseUnconditionalJumps = true,
@@ -576,7 +651,11 @@ class L2Optimizer internal constructor(
 			basicTransformInstruction(sourceInstruction)
 				.cloneFor(generator)
 				.run {
-					emitTransformedInstruction()
+					when (sourceInstruction)
+					{
+						in expansions -> emitExpandedInstruction()
+						else -> emitTransformedInstruction()
+					}
 				}
 		}
 	}
@@ -2168,6 +2247,7 @@ class L2Optimizer internal constructor(
 				var isFirst = true
 				controlFlowGraph.basicBlockOrder.forEach { block ->
 					append("// Block #${block.blockNumber}: ")
+					if (block.isCold) append("❄ ")
 					append(block.name())
 					if (isFirst)
 					{

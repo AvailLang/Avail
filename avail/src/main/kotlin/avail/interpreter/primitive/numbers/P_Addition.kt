@@ -181,12 +181,13 @@ object P_Addition : PrimitiveIsolated2(CanInline), Foldable
 			+L2_BIT_LOGIC_OP(Add, intA, intB, intWrite)
 		},
 		ifOutputIsPossiblyInt = {
-			+L2_ADD_INT_TO_INT(
+			L2_ADD_INT_TO_INT(
 				augend = intA,
 				addend = intB,
 				sum = intWrite,
 				inRange = edgeTo(intSuccess),
-				outOfRange = edgeTo(intFailure))
+				outOfRange = edgeTo(outputOutOfRange)
+			).run { emitTransformedInstruction() }
 		},
 		range = i64)
 

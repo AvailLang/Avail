@@ -168,12 +168,13 @@ object P_Subtraction : PrimitiveIsolated2(CanInline), Foldable
 			+L2_BIT_LOGIC_OP(Sub, intA, intB, intWrite)
 		},
 		ifOutputIsPossiblyInt = {
-			+L2_SUBTRACT_INT_MINUS_INT(
+			L2_SUBTRACT_INT_MINUS_INT(
 				intA,
 				intB,
 				intWrite,
-				edgeTo(intFailure),
-				edgeTo(intSuccess))
+				edgeTo(outputOutOfRange),
+				edgeTo(intSuccess)
+			).run { emitTransformedInstruction() }
 		},
 		range = i64)
 
