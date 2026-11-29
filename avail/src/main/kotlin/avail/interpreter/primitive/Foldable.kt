@@ -32,19 +32,21 @@
 
 package avail.interpreter.primitive
 
+import avail.descriptor.numbers.IntegerDescriptor.Companion.fromInt
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.typeIntersection
+import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
-import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForTypes
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.anyRestriction
 import avail.interpreter.levelTwo.register.INTEGER_KIND
 import avail.interpreter.primitive.Primitive.BinaryIntGeneratorHelper
 import avail.interpreter.primitive.Primitive.BinaryNonIntGeneratorHelper
 import avail.interpreter.primitive.Primitive.Flag.CanFold
+import avail.interpreter.primitive.types.P_Satisfactions
 import avail.optimizer.L2CallSite
 import avail.optimizer.values.L2SemanticPrimitiveInvocation
 import avail.optimizer.values.L2SemanticValue
@@ -166,15 +168,16 @@ interface Foldable
 			// fallback path of an overflow, so the unboxed code is pointless.
 			return false
 		}
-		// Name the pair of arguments.  Where the unboxing below fails, the
-		// pair's restriction records that the arguments are not both in the
-		// range, which survives the merge into the fallback even though each
-		// argument's own exclusion does not.  When the fallback is regenerated,
-		// the pair says the unboxed code is pointless there.  Nothing builds
-		// the pair unless something reads it.
-		val pair = createTuple(arguments)
-		if (!currentManifest.restrictionFor(pair.semanticValue())
-				.intersectsType(tupleTypeForTypes(range, range)))
+		// Name the count of arguments in the range.  Where the unboxing below
+		// fails, the count is at most one, and the merge into the fallback
+		// keeps that, even though what each path knew about the separate
+		// arguments is lost (see P_Satisfactions).  When the fallback is
+		// regenerated, the count says the unboxed code is pointless there.
+		val inRange = P_Satisfactions.run {
+			nameSatisfactions(listOf(range, range), arguments)
+		}
+		if (!currentManifest.restrictionFor(inRange)
+				.intersectsType(instanceType(fromInt(2))))
 		{
 			// The arguments are known not to be both in the range.
 			return false

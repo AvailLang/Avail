@@ -64,12 +64,10 @@ import avail.descriptor.tuples.TwentyOneBitStringDescriptor.Companion.createUnin
 import avail.descriptor.tuples.TwoByteStringDescriptor.Companion.createUninitializedTwoByteStringMethod
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionTypeFromArgumentTupleType
-import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.u4
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.u8
-import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.CHARACTER
 import avail.descriptor.types.TupleTypeDescriptor.Companion.mostGeneralTupleType
 import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForTypesList
@@ -101,17 +99,11 @@ import org.objectweb.asm.Type
  * both as the [L2_RUN_INFALLIBLE_PRIMITIVE] that builds it and as the
  * [L2SemanticPrimitiveInvocation] that names the result, written
  * `⟨e₁, …, eₙ⟩`.  Because the tuple is named by its elements, the manifest
- * relates the tuple and its elements in both directions.  What is known or
- * excluded about an element is known or excluded about the tuple at that
- * element's index (see [guaranteedRestrictionFromArguments]), and what is
- * known about the tuple is known about each element (see
- * [propagateManifestRestrictions]).  A fact about several values at once,
- * such as "these two integers are not both in [i64]", can therefore be
- * recorded as a single exclusion on the tuple of those values, which a
- * control flow merge preserves even where it must forget each element's own
- * exclusion.  An element of a tuple assembled here is read directly from the
- * value that supplied it (see [elementIn]), so the tuple may never have to be
- * built at all.
+ * relates the tuple and its elements in both directions: the tuple's type
+ * is made of the elements' types, and what is known about the tuple is known
+ * about each element (see [propagateManifestRestrictions]).  An element of
+ * a tuple assembled here is read directly from the value that supplied it
+ * (see [elementIn]), so the tuple may never have to be built at all.
  *
  * Like [P_CloseFunction], it is not available to Avail code; only the
  * optimizer produces it.  It keeps the default [canDestroyArguments], since
@@ -141,47 +133,6 @@ object P_CreateTuple
 		argumentTypes: List<A_Type>
 	): TypeRestriction =
 		restrictionForType(tupleTypeForTypesList(argumentTypes))
-
-	/**
-	 * Every type or value excluded from an element is excluded from the tuple
-	 * at that element's index: for an element at index `i` that excludes `T`,
-	 * the tuple excludes the tuple type with `T` at `i` and [any][ANY]
-	 * everywhere else.  An excluded value becomes its instance type there,
-	 * except an excluded value that is itself a type: its only one-value
-	 * type is its instance meta, which also admits every subtype of it, so
-	 * excluding that meta would exclude far more than the one value.  These
-	 * exclusions are not bounded in number, but [TypeRestriction] drops any
-	 * excluded type that is a subtype of another, which keeps the growth
-	 * modest in practice.
-	 */
-	override fun guaranteedRestrictionFromArguments(
-		rawFunction: A_RawFunction?,
-		argumentRestrictions: List<TypeRestriction>
-	): TypeRestriction
-	{
-		val guaranteed = super.guaranteedRestrictionFromArguments(
-			rawFunction, argumentRestrictions)
-		val size = argumentRestrictions.size
-		val exclusions = mutableSetOf<A_Type>()
-		argumentRestrictions.forEachIndexed { zeroIndex, restriction ->
-			val excluded = restriction.excludedTypes +
-				restriction.excludedValues
-					.filterNot { it.isType }
-					.map(::instanceType)
-			excluded.forEach { excludedType ->
-				exclusions.add(
-					tupleTypeForTypesList(
-						List(size) { i ->
-							if (i == zeroIndex) excludedType else ANY()
-						}))
-			}
-		}
-		return when
-		{
-			exclusions.isEmpty() -> guaranteed
-			else -> guaranteed.minusTypes(exclusions)
-		}
-	}
 
 	/**
 	 * Each element is an instance of the tuple's type at its index.

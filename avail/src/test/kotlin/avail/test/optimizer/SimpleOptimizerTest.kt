@@ -235,7 +235,6 @@ import avail.interpreter.primitive.sets.P_SetIsSubset
 import avail.interpreter.primitive.sets.P_SetSize
 import avail.interpreter.primitive.sets.P_SetToTuple
 import avail.interpreter.primitive.sets.P_TupleToSet
-import avail.interpreter.primitive.tuples.P_CreateTuple
 import avail.interpreter.primitive.tuples.P_ExtractSubtuple
 import avail.interpreter.primitive.tuples.P_IntegerIntervalTuple
 import avail.interpreter.primitive.tuples.P_TupleAt
@@ -250,6 +249,7 @@ import avail.interpreter.primitive.types.P_InstanceCount
 import avail.interpreter.primitive.types.P_Instances
 import avail.interpreter.primitive.types.P_IsInstanceOf
 import avail.interpreter.primitive.types.P_IsSubtypeOf
+import avail.interpreter.primitive.types.P_Satisfactions
 import avail.interpreter.primitive.types.P_Type
 import avail.interpreter.primitive.variables.P_GetClearing
 import avail.interpreter.primitive.variables.P_GetValue
@@ -1595,9 +1595,9 @@ class SimpleOptimizerTest
 	/**
 	 * Adding two extended integers unboxes them only when both are i64s, so
 	 * the two paths on which either test fails merge into one fallback.  The
-	 * merge cannot keep either argument's own exclusion of i64, but the pair
-	 * of arguments, named by its assembly (see [P_CreateTuple]), keeps the
-	 * exclusion of both being i64s.  Each later regeneration of the fallback
+	 * merge cannot keep either argument's own exclusion of i64, but the count
+	 * of arguments in i64 (see [P_Satisfactions]) is at most one on both
+	 * paths, and so after the merge.  Each later regeneration of the fallback
 	 * therefore declines to generate the unboxed code again, so the sum
 	 * tests each argument and adds unboxed once.  The fallback is the one
 	 * call, since adding infinities can fail; after an overflow the
@@ -1606,11 +1606,56 @@ class SimpleOptimizerTest
 	@Test
 	fun testMergedPrimitiveFallbackIsNotExpandedAgain()
 	{
-		val rawFunction = helper.rawFunction(extendedIntegers) {
-			argumentTypes(extendedIntegers, extendedIntegers)
+		val rawFunction = checkMergedAdditionFallback(
+			extendedIntegers, extendedIntegers, 1)
+		assertEquals(
+			positiveInfinity,
+			helper.executeRawFunction(
+				rawFunction, listOf(positiveInfinity, fromInt(5))))
+	}
+
+	/**
+	 * Adding an integer to a whole number merges into one fallback the path
+	 * where the integer is not an i64, which excludes i64 from it, and the
+	 * path where the whole number is not, which narrows its type instead.
+	 * Either way, the count of arguments in i64 (see [P_Satisfactions]) is
+	 * at most one, and the union of those counts at the merge is too, so the
+	 * fallback is not expanded again.  No call remains, since adding integers
+	 * cannot fail.
+	 */
+	@Test
+	fun testFallbackMergedWithNarrowedPathIsNotExpandedAgain()
+	{
+		checkMergedAdditionFallback(integers, wholeNumbers, 0)
+	}
+
+	/**
+	 * Optimize a function that adds its two arguments, of the given types,
+	 * and check that it tests each argument for i64 once, adds unboxed once,
+	 * and makes the given number of calls, all from the fallback.  Then check
+	 * that it adds small values, and values whose sum overflows an i64.
+	 *
+	 * @param aType
+	 *   The type of the first argument.
+	 * @param bType
+	 *   The type of the second argument.
+	 * @param expectedCalls
+	 *   How many calls should remain.
+	 * @return
+	 *   The optimized raw function, for further checks.
+	 */
+	private fun checkMergedAdditionFallback(
+		aType: A_Type,
+		bType: A_Type,
+		expectedCalls: Int
+	): A_RawFunction
+	{
+		val sumType = extendedIntegers
+		val rawFunction = helper.rawFunction(sumType) {
+			argumentTypes(aType, bType)
 			L1_doPushLocal(1)
 			L1_doPushLocal(2)
-			call("_+_", extendedIntegers)
+			call("_+_", sumType)
 		}
 		helper.testOptimize(rawFunction)
 		val instructions = rawFunction.l2Instructions
@@ -1623,11 +1668,11 @@ class SimpleOptimizerTest
 			instructions.count { it is L2_JUMP_IF_KIND_OF_OBJECT },
 			"Expected one i64 test per argument: $instructions")
 		assertEquals(
-			1,
+			expectedCalls,
 			instructions.count {
 				it is L2_INVOKE || it is L2_INVOKE_CONSTANT_FUNCTION
 			},
-			"Expected one call, on the fallback: $instructions")
+			"Expected $expectedCalls call(s), on the fallback: $instructions")
 		assertEquals(
 			fromInt(7),
 			helper.executeRawFunction(
@@ -1636,10 +1681,7 @@ class SimpleOptimizerTest
 			fromLong(Long.MAX_VALUE).plusCanDestroy(one, false),
 			helper.executeRawFunction(
 				rawFunction, listOf(fromLong(Long.MAX_VALUE), one)))
-		assertEquals(
-			positiveInfinity,
-			helper.executeRawFunction(
-				rawFunction, listOf(positiveInfinity, fromInt(5))))
+		return rawFunction
 	}
 
 	/**

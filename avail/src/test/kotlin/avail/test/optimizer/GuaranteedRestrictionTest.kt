@@ -34,25 +34,35 @@ package avail.test.optimizer
 
 import avail.AvailThread
 import avail.descriptor.numbers.DoubleDescriptor.Companion.fromDouble
+import avail.descriptor.numbers.InfinityDescriptor.Companion.positiveInfinity
 import avail.descriptor.numbers.IntegerDescriptor.Companion.fromInt
 import avail.descriptor.numbers.IntegerDescriptor.Companion.fromLong
 import avail.descriptor.numbers.IntegerDescriptor.Companion.one
+import avail.descriptor.representation.A_Number.Companion.extractInt
 import avail.descriptor.representation.A_Number.Companion.lessThan
 import avail.descriptor.representation.A_Number.Companion.plusCanDestroy
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.instanceCount
+import avail.descriptor.representation.A_Type.Companion.lowerBound
+import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.sets.SetDescriptor.Companion.set
 import avail.descriptor.sets.SetDescriptor.Companion.setFromCollection
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
+import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tupleFromList
 import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.InstanceMetaDescriptor.Companion.instanceMeta
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeType
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.TOP
 import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForTypes
 import avail.descriptor.types.TypeTag.BOTTOM_TYPE_TAG
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelTwo.operand.TypeRestriction
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForConstant
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.doubles.P_DoubleToLongBits
 import avail.interpreter.primitive.functions.P_ParamsType
@@ -60,6 +70,9 @@ import avail.interpreter.primitive.general.P_ExtractTagOrdinal
 import avail.interpreter.primitive.integers.P_BitShiftWithTruncation
 import avail.interpreter.primitive.numbers.P_Addition
 import avail.interpreter.primitive.numbers.P_Division
+import avail.interpreter.primitive.types.P_Satisfactions
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -68,8 +81,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInfo
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.ExecutionException
 
 /**
  * Tests of [Primitive.guaranteedRestriction], which narrows a foldable
@@ -282,5 +293,44 @@ class GuaranteedRestrictionTest
 		val nonTypeTags = P_ExtractTagOrdinal.guaranteedRestriction(
 			null, listOf(i64))
 		assertFalse(nonTypeTags.containsValue(bottomTag))
+	}
+
+	/**
+	 * The count of values satisfying their types (see [P_Satisfactions]) is
+	 * the range of the sum of each value's contribution: one for a value
+	 * contained in its type, zero for one that cannot intersect it, by its
+	 * type or by an exclusion, and zero or one otherwise.  The union of the
+	 * counts of paths that each fail a test never reaches the number of
+	 * values, which is what lets a merge of failing paths know that not all
+	 * of them satisfy their types.
+	 */
+	@Test
+	fun satisfactionsCountWhatTheRestrictionsSay()
+	{
+		val types = restrictionForConstant(
+			tupleFromList(listOf(i64, i64)).makeShared())
+		val unknown = restrictionForType(integers)
+		val inI64 = restrictionForType(i64)
+		val notI64 = unknown.minusType(i64)
+		val beyondI64 = restrictionForType(
+			integerRangeType(
+				i64.upperBound.plusCanDestroy(one, false),
+				true,
+				positiveInfinity,
+				false))
+		fun count(a: TypeRestriction, b: TypeRestriction) =
+			P_Satisfactions.guaranteedRestrictionFromArguments(
+				null, listOf(types, a, b))
+		fun assertCount(least: Int, most: Int, count: TypeRestriction) =
+			assertEquals(
+				least to most,
+				count.type.lowerBound.extractInt
+					to count.type.upperBound.extractInt)
+		assertCount(2, 2, count(inI64, inI64))
+		assertCount(0, 2, count(unknown, unknown))
+		assertCount(0, 1, count(notI64, unknown))
+		assertCount(1, 1, count(inI64, beyondI64))
+		assertCount(
+			0, 1, count(notI64, unknown).union(count(inI64, beyondI64)))
 	}
 }
