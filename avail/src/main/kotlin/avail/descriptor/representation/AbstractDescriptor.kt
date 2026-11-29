@@ -2216,7 +2216,9 @@ abstract class AbstractDescriptor protected constructor (
 		self: AvailObject,
 		delta: Long)
 
-	abstract fun o_EncounteredFallbackLookup(self: AvailObject)
+	abstract fun o_AddReoptimizationPressure(
+		self: AvailObject,
+		pressure: Long)
 
 	abstract fun o_IsAbstract (self: AvailObject): Boolean
 

@@ -79,6 +79,7 @@ import avail.optimizer.L2Optimizer.GenerationMode.WithFixedRegisterMap
 import avail.optimizer.jvm.CodeLoggingPathData
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
+import avail.optimizer.reoptimizer.EmbeddableCallSite
 import avail.optimizer.reoptimizer.L2Inliner
 import avail.optimizer.reoptimizer.L2Regenerator
 import avail.optimizer.values.L2SemanticValue
@@ -820,6 +821,54 @@ class L2Optimizer internal constructor(
 		regenerator.processSourceGraph(
 			oldGraph, interestingConditionsByOldBlock)
 		return oldGraph
+	}
+
+	/**
+	 * Embed callees in place of the calls that invoke them, wherever the
+	 * callee is known and can be embedded (see [EmbeddableCallSite]), at an
+	 * [OptimizationLevel] that
+	 * [inlines&#32;callees][OptimizationLevel.inlinesCallees].  A call in
+	 * cold code is not embedded, since it runs too rarely to pay for the
+	 * code.  Code splitting before this pass makes the functions known along
+	 * the paths that dispatch to them, and code splitting after it
+	 * specializes the embedded code for what the caller knows.
+	 *
+	 * Each pass embeds one level of callees.  A callee's own calls, which
+	 * were not embedded when its chunk was built, are calls in the embedded
+	 * code, and a later pass can embed them in turn.
+	 *
+	 * The graph is regenerated only if some call can be embedded.  It starts
+	 * and ends in SSA form.
+	 */
+	fun embedCallees()
+	{
+		if (!generator.optimizationLevel.inlinesCallees) return
+		val callSites = mutableMapOf<L2Instruction, EmbeddableCallSite>()
+		blocks.forEach { block ->
+			if (block.isCold) return@forEach
+			val last = block.instructions().last()
+			EmbeddableCallSite.ofOrNull(last)?.let { callSites[last] = it }
+		}
+		if (callSites.isEmpty()) return
+		regenerateGraph(
+			mode = BySemanticValue,
+			collapseUnconditionalJumps = true)
+		{ sourceInstruction ->
+			val callSite = callSites[sourceInstruction]
+			if (callSite !== null && callSite.embed(this, generator))
+			{
+				return@regenerateGraph
+			}
+			with(sourceInstruction) {
+				if (populateFromSourceInstructionIfPossible())
+					return@regenerateGraph
+			}
+			basicTransformInstruction(sourceInstruction)
+				.cloneFor(generator)
+				.run {
+					emitTransformedInstruction()
+				}
+		}
 	}
 
 	/**

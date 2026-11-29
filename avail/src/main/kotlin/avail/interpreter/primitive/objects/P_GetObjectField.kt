@@ -66,6 +66,7 @@ import avail.interpreter.levelTwo.operation.L2_GET_OBJECT_FIELD
 import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
+import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
@@ -128,9 +129,15 @@ object P_GetObjectField : PrimitiveIsolated2(CanInline), Foldable
 		: Fallibility
 	{
 		val (objectType, fieldType) = argumentTypes
-		val fieldTypeMap = objectType.fieldTypeMap
+		if (objectType.isBottom)
+		{
+			// No object can be supplied, as along a path that code splitting
+			// has proven impossible, so the call cannot succeed.
+			return CallSiteMustFail
+		}
 		if (fieldType.isEnumeration)
 		{
+			val fieldTypeMap = objectType.fieldTypeMap
 			for (possibleField in fieldType.instances)
 			{
 				if (!fieldTypeMap.hasKey(possibleField))

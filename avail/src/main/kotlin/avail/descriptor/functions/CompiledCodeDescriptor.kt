@@ -62,6 +62,7 @@ import avail.descriptor.representation.A_Phrase
 import avail.descriptor.representation.A_Phrase.Companion.primitive
 import avail.descriptor.representation.A_Phrase.Companion.startingLineNumber
 import avail.descriptor.representation.A_RawFunction
+import avail.descriptor.representation.A_RawFunction.Companion.addReoptimizationPressure
 import avail.descriptor.representation.A_RawFunction.Companion.codeStartingLineNumber
 import avail.descriptor.representation.A_RawFunction.Companion.constantTypeAt
 import avail.descriptor.representation.A_RawFunction.Companion.literalAt
@@ -126,7 +127,6 @@ import avail.interpreter.levelOne.L1Operation.Ordinals.L1_doPushLastOuter_ord
 import avail.interpreter.levelOne.L1Operation.Ordinals.L1_doPushLiteral_ord
 import avail.interpreter.levelTwo.L2Chunk
 import avail.interpreter.levelTwo.L2Chunk.InvalidationReason.CODE_COVERAGE
-import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.bootstrap.lexing.P_BootstrapLexerStringBody
 import avail.interpreter.primitive.privatehelpers.P_GetGlobalVariableValue
@@ -138,8 +138,8 @@ import avail.interpreter.primitive.privatehelpers.P_PushLastOuter
 import avail.optimizer.DefaultL1ExecutableChunk
 import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import avail.optimizer.OptimizationLevel
-import avail.optimizer.OptimizationLevel.Companion.countdownResetAfterEnoughFallbackLookups
-import avail.optimizer.OptimizationLevel.Companion.maxSlowLookupsBeforeReoptimization
+import avail.optimizer.OptimizationLevel.Companion.countdownResetAfterEnoughPressure
+import avail.optimizer.OptimizationLevel.Companion.reoptimizationPressureThreshold
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.instanceMethod
 import avail.performance.Statistic
@@ -371,10 +371,12 @@ open class CompiledCodeDescriptor protected constructor(
 			AtomicLong(OptimizationLevel.UNOPTIMIZED.countdown)
 
 		/**
-		 * A count of the number of [L2_LOOKUP_BY_VALUES] instructions in L2
-		 * code that have run for this chunk.
+		 * The reoptimization pressure accumulated since this code was last
+		 * optimized: a weighted count of the slow lookups that ran for its
+		 * chunk, and of the calls of callees that were not yet optimized
+		 * enough to embed (see [addReoptimizationPressure]).
 		 */
-		val fallbackLookupsSinceOptimization = AtomicLong(0L)
+		val reoptimizationPressure = AtomicLong(0L)
 
 		/** A statistic for all functions that return. */
 		@Volatile
@@ -694,19 +696,23 @@ open class CompiledCodeDescriptor protected constructor(
 		}
 	}
 
-	override fun o_EncounteredFallbackLookup(self: AvailObject)
+	override fun o_AddReoptimizationPressure(
+		self: AvailObject,
+		pressure: Long)
 	{
-		val lookupsCount = invocationStatistic.fallbackLookupsSinceOptimization
-			.incrementAndGet()
-		// After many fallback lookups, we should always reoptimize the chunk,
+		val after = invocationStatistic.reoptimizationPressure
+			.addAndGet(pressure)
+		// After enough pressure, we should always reoptimize the chunk,
 		// whether its countdown is Long.MAX_VALUE or any other positive value.
-		if (lookupsCount == maxSlowLookupsBeforeReoptimization)
+		// Only the addition that crosses the threshold resets the countdown.
+		if (after >= reoptimizationPressureThreshold
+			&& after - pressure < reoptimizationPressureThreshold)
 		{
-			// Reset the countdown to 1, but only if it was already positive.
-			// If it was negative, it's already being reoptimized (which will
-			// also zero this counter).
+			// Reset the countdown, but only if it was already positive.  If
+			// it was negative, it's already being reoptimized (which will
+			// also zero the pressure).
 			invocationStatistic.countdownToReoptimize.updateAndGet {
-				if (it > 0) countdownResetAfterEnoughFallbackLookups
+				if (it > 0) countdownResetAfterEnoughPressure
 				else it
 			}
 		}
@@ -1073,10 +1079,10 @@ open class CompiledCodeDescriptor protected constructor(
 		// Now update the countdown to a positive value, allowing some future
 		// decrement to reach exactly zero.
 		invocationStatistic.countdownToReoptimize.set(countdown)
-		// This races with code encountering fallback lookups in other threads,
-		// failing to distinguish between fallbacks in the new chunk and
-		// fallbacks in the old chunk.  It's almost certainly benign.
-		invocationStatistic.fallbackLookupsSinceOptimization.set(0)
+		// This races with code adding reoptimization pressure in other threads,
+		// failing to distinguish between pressure from the new chunk and
+		// pressure from the old chunk.  It's almost certainly benign.
+		invocationStatistic.reoptimizationPressure.set(0)
 	}
 
 	override fun o_ShowValueInNameForDebugger(self: AvailObject) = false

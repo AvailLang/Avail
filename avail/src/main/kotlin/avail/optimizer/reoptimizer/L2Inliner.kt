@@ -32,13 +32,8 @@
 package avail.optimizer.reoptimizer
 
 import avail.descriptor.representation.A_RawFunction
-import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
-import avail.descriptor.representation.A_String.Companion.asNativeString
-import avail.descriptor.representation.A_Type.Companion.argsTupleType
-import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.returnType
-import avail.descriptor.representation.A_Type.Companion.typeAtIndex
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types
 import avail.interpreter.levelTwo.HiddenVariable
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
@@ -100,12 +95,11 @@ import avail.interpreter.levelTwo.operation.L2_TRY_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_UPDATE_SLOTS
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
 import avail.interpreter.primitive.Primitive.Flag
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
-import avail.optimizer.L1Translator
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2ControlFlowGraph
 import avail.optimizer.L2Generator
 import avail.optimizer.L2Generator.Companion.edgeTo
+import avail.optimizer.L2Optimizer
 import avail.optimizer.L2Optimizer.GenerationMode.BySemanticValue
 import avail.optimizer.OptimizationLevel
 import avail.optimizer.OptimizationPhase
@@ -119,7 +113,6 @@ import avail.optimizer.values.L2SemanticValue
 import avail.utility.cast
 import avail.utility.mapToSet
 import java.util.IdentityHashMap
-import kotlin.math.max
 
 /**
  * An [L2Regenerator] that embeds a callee's [L2JVMChunk.inlinableGraph] at a
@@ -133,9 +126,10 @@ import kotlin.math.max
  * chunk being generated has fewer than [maxBlocksForEmbedding] blocks.  The
  * callee's graph was kept when its own chunk was built, at
  * [OptimizationPhase.CAPTURE_INLINABLE_GRAPH], in SSA form and keyed by
- * semantic value.  The call site supplies the block where the caller's frame
- * is reified, and generates the [freezeBlock] and the [returnBlock] after
- * [inline] embeds the graph.
+ * semantic value.  Callees are embedded by [L2Optimizer.embedCallees], which
+ * rewrites each [EmbeddableCallSite]'s invoke into an embedding.  The call
+ * site supplies its invoke's reification target, and generates the
+ * [freezeBlock] and the [returnBlock] after [inline] embeds the graph.
  *
  * Every [L2SemanticValue] of the callee's graph belongs to the callee's
  * [Frame]s.  The inliner moves them into [inlinedFrame], a new frame whose
@@ -195,9 +189,12 @@ import kotlin.math.max
  *   The function being invoked, as read in the caller.
  * @property arguments
  *   The arguments of the call, as read in the caller.
- * @property reificationJunction
- *   The block of the call site where the caller's frame is reified for this
- *   call, as it would be if a real call of the callee reified.
+ * @property reificationTarget
+ *   The target of the reification edge of the invoke being replaced, where
+ *   the caller's frame is reified for this call, as it would be if a real
+ *   call of the callee reified.  It begins with the entry point at which
+ *   the caller's frame resumes, and regeneration gives each edge to it a
+ *   copy of its own.
  *
  * @constructor
  * Create an inliner that embeds the [calleeGraph] at the current position of
@@ -212,46 +209,12 @@ class L2Inliner internal constructor(
 	private val inlinedFrame: Frame,
 	private val function: L2ReadBoxedOperand,
 	private val arguments: List<L2ReadBoxedOperand>,
-	private val reificationJunction: L2BasicBlock
+	private val reificationTarget: L2BasicBlock
 ) : L2Regenerator(targetGenerator, BySemanticValue)
 {
 	/** The callee's [L2JVMChunk.inlinableGraph], which is embedded. */
 	private val calleeGraph: L2ControlFlowGraph =
 		calleeChunk.inlinableGraph!!
-
-	/**
-	 * Answer a new cold block from which the caller's frame is reified for
-	 * this call, after the callee's frame has been stacked for reification
-	 * some other way.  Each use gets its own block, since an entry point
-	 * must be the target of a single edge.  Generate its content with
-	 * [generateReificationEntry] once the edge to it exists.
-	 *
-	 * @return
-	 *   The new, empty [L2BasicBlock].
-	 */
-	private fun newReificationEntry(): L2BasicBlock = createBasicBlock(
-		"reify caller of inlined ${inlinedFrame.codeName}",
-		reificationJunction.zone,
-		isCold = true)
-
-	/**
-	 * Generate the content of a block made by [newReificationEntry]: the
-	 * entry point that the reifying frame is resumed at, then a jump to the
-	 * [reificationJunction], exactly as after a real call of the callee
-	 * reified.
-	 *
-	 * @param block
-	 *   The block to start and fill.
-	 */
-	private fun generateReificationEntry(block: L2BasicBlock)
-	{
-		startBlock(block)
-		if (!currentlyReachable()) return
-		+L2_ENTER_L2_CHUNK(
-			L2IntImmediateOperand(DefaultEntryPoint.TRANSIENT.offset),
-			L2CommentOperand("Transient - cannot be invalid."))
-		jumpTo(reificationJunction)
-	}
 
 	/**
 	 * Each [Frame] of the callee's graph, mapped to the frame that replaces
@@ -503,7 +466,6 @@ class L2Inliner internal constructor(
 						operandMapper.map(it)
 					}.cast())
 				val resultType = inlinedFrame.code.functionType().returnType
-				val reificationEntry = newReificationEntry()
 				+L2_INLINED_FALL_BACK_TO_L1(
 					fallBack.function,
 					fallBack.pc,
@@ -515,8 +477,7 @@ class L2Inliner internal constructor(
 							if (resultType.isBottom) Types.ANY()
 							else resultType)),
 					edgeTo(returnBlock),
-					edgeTo(reificationEntry))
-				generateReificationEntry(reificationEntry)
+					edgeTo(reificationTarget))
 			}
 			is L2_EXIT_FREEZE -> exitFreeze()
 			// A lookup that falls back is charged to the callee's chunk as
@@ -534,7 +495,6 @@ class L2Inliner internal constructor(
 						sourceInstruction.sourceCopyWithOperands {
 							operandMapper.map(it)
 						}.cast())
-				val reificationEntry = newReificationEntry()
 				+L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION(
 					report.function,
 					report.returningFunction,
@@ -543,8 +503,7 @@ class L2Inliner internal constructor(
 					report.pc,
 					report.stackp,
 					report.frameValues,
-					L2PcVectorOperand(listOf(edgeTo(reificationEntry))))
-				generateReificationEntry(reificationEntry)
+					L2PcVectorOperand(listOf(edgeTo(reificationTarget))))
 			}
 			else -> embed(sourceInstruction)
 		}
@@ -726,9 +685,10 @@ class L2Inliner internal constructor(
 		 * from the given frame, or `null` if it should not be embedded.  The
 		 * function must not be a primitive, must have a valid
 		 * [L2JVMChunk] that kept its [L2JVMChunk.inlinableGraph], and must
-		 * not already be running in an enclosing frame.  Its chunk must
-		 * embed callees fewer than [maxEmbeddingDepth] deep, so that
-		 * embedding it stays within that depth.  Every instruction
+		 * not already be running in an enclosing frame.  The callees its
+		 * chunk embeds, one inside another, together with the frames that
+		 * the call is already embedded in, must be at most
+		 * [maxEmbeddingDepth] deep once it is embedded.  Every instruction
 		 * reachable without an interrupt must be [embeddable][canEmbed], no
 		 * edge may lead backward (so the callee has no loop), and there may
 		 * be at most [maxInlinedInstructions] of them.
@@ -753,7 +713,12 @@ class L2Inliner internal constructor(
 			val chunk = rawFunction.startingChunk as? L2JVMChunk ?: return null
 			if (!chunk.isValid) return null
 			val graph = chunk.inlinableGraph ?: return null
-			if (chunk.embeddingDepth >= maxEmbeddingDepth) return null
+			// The caller's frame is embedded one less than its depth, and the
+			// callee one more than that, with its own embeddings inside it.
+			if (callerFrame.depth() + chunk.embeddingDepth > maxEmbeddingDepth)
+			{
+				return null
+			}
 			var frame: Frame? = callerFrame
 			while (frame !== null)
 			{
@@ -788,5 +753,25 @@ class L2Inliner internal constructor(
 			return chunk
 		}
 
+		/**
+		 * Answer whether a call of the given raw function could not be
+		 * embedded only because the raw function has not yet been optimized
+		 * enough: it has no primitive, but also no valid [L2JVMChunk] that
+		 * kept its [L2JVMChunk.inlinableGraph] (see [inlinableChunkFor]).
+		 * Such a call may be embedded by a later optimization of its caller,
+		 * once the callee has been optimized itself, so running it adds
+		 * reoptimization pressure to the caller.
+		 *
+		 * @param rawFunction
+		 *   The [A_RawFunction] being called.
+		 * @return
+		 *   Whether the call awaits the callee's optimization.
+		 */
+		internal fun awaitsOptimization(rawFunction: A_RawFunction): Boolean
+		{
+			if (rawFunction.codePrimitive() !== null) return false
+			val chunk = rawFunction.startingChunk as? L2JVMChunk ?: return true
+			return !chunk.isValid || chunk.inlinableGraph === null
+		}
 	}
 }

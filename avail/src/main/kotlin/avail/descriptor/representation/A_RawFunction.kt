@@ -49,6 +49,7 @@ import avail.interpreter.levelTwo.L2Chunk
 import avail.interpreter.primitive.Primitive
 import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import avail.optimizer.L2Generator
+import avail.optimizer.OptimizationLevel
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.instanceMethod
 import avail.optimizer.jvm.ReferencedInGeneratedCode
@@ -144,14 +145,21 @@ interface A_RawFunction : A_BasicObject {
 			get() = dispatch { o_ReoptimizationCountdown(it) }
 
 		/**
-		 * A chunk associated with this [A_RawFunction] had to fall back to a
-		 * dynamic lookup. If this happens enough times, the raw function will
-		 * be reoptimized to include any cases that have fallen back – possibly
-		 * more, if we're not tracking per-caller statistics of which method
-		 * definitions were retrieved.
+		 * A chunk associated with this [A_RawFunction] ran code that a
+		 * reoptimization could improve: a fallback to a dynamic lookup
+		 * ([OptimizationLevel.slowLookupPressure]), which reoptimization can
+		 * expand into dispatch for the cases that fell back, or a call of a
+		 * callee that was not yet optimized enough to be embedded
+		 * ([OptimizationLevel.pendingEmbeddingPressure]).  Once the pressure
+		 * accumulated since the last optimization reaches
+		 * [OptimizationLevel.reoptimizationPressureThreshold], the raw
+		 * function is reoptimized soon, whatever its countdown was.
+		 *
+		 * @param pressure
+		 *   The amount of pressure to add.
 		 */
-		fun A_RawFunction.encounteredFallbackLookup() =
-			dispatch { o_EncounteredFallbackLookup(it) }
+		fun A_RawFunction.addReoptimizationPressure(pressure: Long) =
+			dispatch { o_AddReoptimizationPressure(it, pressure) }
 
 		/**
 		 * This raw function was found to be running in an interpreter during a

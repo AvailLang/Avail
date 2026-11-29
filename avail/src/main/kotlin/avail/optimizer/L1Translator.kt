@@ -219,11 +219,13 @@ import java.util.logging.Level
  * The translation is naive.  A send becomes a slow [L2_LOOKUP_BY_VALUES] of
  * the method definition, a single [L2_INVOKE] of the function it finds, and a
  * check of the result's type where the definitions do not guarantee it.
- * Dispatch logic, the code that primitives generate in place of their calls,
- * and the embedding of callees are all rewrites that instructions make of
- * themselves when the graph is regenerated, notably by code splitting, which
- * keeps apart the paths along which each rewrite pays (see
- * [L2Optimizer.doCodeSplitting]).
+ * Dispatch logic and the code that primitives generate in place of their
+ * calls are rewrites that instructions make of themselves when the graph is
+ * regenerated, notably by code splitting, which keeps apart the paths along
+ * which each rewrite pays (see [L2Optimizer.doCodeSplitting]).  Callees are
+ * embedded in place of the invokes that call them by passes after code
+ * splitting, once it has made the invoked functions known (see
+ * [L2Optimizer.embedCallees]).
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  * @author Todd L Smith &lt;todd@availlang.org&gt;

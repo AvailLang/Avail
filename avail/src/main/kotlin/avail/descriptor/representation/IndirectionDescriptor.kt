@@ -373,12 +373,12 @@ import avail.descriptor.representation.A_Phrase.Companion.tokens
 import avail.descriptor.representation.A_Phrase.Companion.typeExpression
 import avail.descriptor.representation.A_Phrase.Companion.validateLocally
 import avail.descriptor.representation.A_Phrase.Companion.variable
+import avail.descriptor.representation.A_RawFunction.Companion.addReoptimizationPressure
 import avail.descriptor.representation.A_RawFunction.Companion.codeStartingLineNumber
 import avail.descriptor.representation.A_RawFunction.Companion.constantTypeAt
 import avail.descriptor.representation.A_RawFunction.Companion.countdownToReoptimize
 import avail.descriptor.representation.A_RawFunction.Companion.declarationNames
 import avail.descriptor.representation.A_RawFunction.Companion.decreaseCountdownToReoptimizeFromPoll
-import avail.descriptor.representation.A_RawFunction.Companion.encounteredFallbackLookup
 import avail.descriptor.representation.A_RawFunction.Companion.lineNumberEncodedDeltas
 import avail.descriptor.representation.A_RawFunction.Companion.literalAt
 import avail.descriptor.representation.A_RawFunction.Companion.localTypeAt
@@ -2167,8 +2167,10 @@ class IndirectionDescriptor private constructor(
 		delta: Long
 	) = self { decreaseCountdownToReoptimizeFromPoll(delta) }
 
-	override fun o_EncounteredFallbackLookup(self: AvailObject) =
-		self { encounteredFallbackLookup() }
+	override fun o_AddReoptimizationPressure(
+		self: AvailObject,
+		pressure: Long
+	) = self { addReoptimizationPressure(pressure) }
 
 	override fun o_IsAbstractDefinition(self: AvailObject): Boolean =
 		self { isAbstractDefinition() }

@@ -108,12 +108,42 @@ internal enum class OptimizationPhase constructor(
 		{ removeDeadCode(FOLLOW_SEMANTIC_VALUES_AND_REGISTERS) }),
 
 	/**
-	 * The first splitting may have exposed new opportunities for useful
-	 * splitting.  For example, variable elision can allow i32 values to stay
-	 * in int registers longer without needing to be boxed as often.
+	 * Embed the callees that the first splitting made known, along the paths
+	 * that dispatch to them, in place of the calls that invoke them (see
+	 * [L2Optimizer.embedCallees]).
+	 */
+	@Requires(IS_SSA::class)
+	EMBED_CALLEES_1(L2Optimizer::embedCallees),
+
+	/**
+	 * The first splitting, and the callees embedded since, may have exposed
+	 * new opportunities for useful splitting.  For example, variable elision
+	 * can allow i32 values to stay in int registers longer without needing to
+	 * be boxed as often, and an embedded callee's code can be specialized for
+	 * what its caller knows, such as which closure the caller passed it.
 	 */
 	@Requires(IS_SSA::class)
 	DO_CODE_SPLITTING_2(L2Optimizer::doCodeSplitting),
+
+	/**
+	 * Remove what the second splitting left dead, as after the first.
+	 */
+	REMOVE_DEAD_CODE_AFTER_SPLITTING_2(
+		{ removeDeadCode(FOLLOW_SEMANTIC_VALUES_AND_REGISTERS) }),
+
+	/**
+	 * Embed the callees made known since the first embedding, including the
+	 * callees of callees embedded then, whose calls are now in this graph.
+	 */
+	@Requires(IS_SSA::class)
+	EMBED_CALLEES_2(L2Optimizer::embedCallees),
+
+	/**
+	 * Embedding regenerates the graph, which can leave the caller's code that
+	 * only fed the replaced calls dead.  Remove it before keeping the graph.
+	 */
+	REMOVE_DEAD_CODE_AFTER_EMBEDDING(
+		{ removeDeadCode(FOLLOW_SEMANTIC_VALUES_AND_REGISTERS) }),
 
 	/**
 	 * Keep the graph as it stands here, in SSA form and keyed by semantic

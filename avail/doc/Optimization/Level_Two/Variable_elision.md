@@ -314,7 +314,7 @@ is missing, so the continuation can keep resuming in L2.
 ### Embedded frames
 
 When the optimizer embeds a callee's graph in its caller's chunk
-(`L2Inliner`), the callee's frame exists only as registers of that chunk.  A
+(`L2Optimizer.embedCallees`, `L2Inliner`), the callee's frame exists only as registers of that chunk.  A
 reification inside the embedded code builds one continuation for the whole
 chunk.  It is the frame of the innermost embedded call, its dump holds every
 register live there, including those of the frames around it, and its caller
@@ -326,25 +326,39 @@ While a callee's graph is being embedded, every `CreateContinuation` gets a
 freeze subgraph, even one with nothing postponed there
 (`L2GeneratorInterface.freezesBuildEnclosingFrames`).  The callee's
 `ExitFreeze` does not end the freeze: it becomes a jump to the freeze block
-of the call site (`L2Inliner.exitFreeze`, `L2Inliner.freezeBlock`), which
-the call site fills with:
+of the call site (`L2Inliner.exitFreeze`, `L2Inliner.freezeBlock`).  The
+call site is the invoke that the embedding replaces, and the
+`CreateContinuation` on that invoke's reification path, which reifies the
+caller's frame stopped at the call, describes the frame to build
+(`EmbeddableCallSite`).  The call site fills its freeze block with:
 
+- the creations of the caller's elided locals from that
+  `CreateContinuation`'s freeze subgraph, the instructions before its
+  `UpdateSlots`;
 - a `CreateL1Continuation`, which builds the caller's frame as level one would
-  have reified it during the call: its slots, with the call's expected type
-  at its stack pointer, resuming in the [DefaultL1Chunk] at
-  `REENTRY_FROM_REIFIED_CALL`, with no dump and no caller;
+  have reified it during the call: the `CreateContinuation`'s slots, with the
+  variables that its `UpdateSlots` writes in place of their nils, and the
+  call's expected type at its stack pointer, resuming in the
+  [DefaultL1Chunk] at `REENTRY_FROM_REIFIED_CALL`, with no dump and no
+  caller;
 - an `AddUnderFrozenFrame`, which slides that frame beneath the outermost
   frame built so far;
-- an `ExitFreeze`, which, when the caller is itself embedded in another
-  chunk, becomes a jump to the freeze block of the caller's own call site in
-  turn.
+- the rest of that freeze subgraph after its `UpdateSlots`.  That is only an
+  `ExitFreeze` when the caller is the chunk's own function.  When the caller
+  is itself an embedded frame, it builds the frames around the caller, the
+  same way, before its `ExitFreeze`.  An `ExitFreeze` reached while a
+  callee's graph is being embedded becomes a jump to the freeze block of
+  that embedding's call site in turn.
 
 The frames are therefore built innermost first.  Each one slides between the
 frame built before it and that frame's caller, so the last one, the frame of
 the chunk's own function, takes the frozen continuation's original caller.
-Reading a caller's slots for its `CreateL1Continuation` forces the postponed
-`Create`s and `Set`s of the caller's elided locals, so they are emitted in
-that freeze block, just as the frozen frame's own are emitted before its
+The creations of the caller's elided locals are replayed from the
+`CreateContinuation`'s freeze subgraph, rather than forced from the
+manifest, because that subgraph may be the only place they remain: a
+regeneration that postponed them past the `CreateContinuation` left them
+nowhere else along the paths through the call.  They are emitted in the
+freeze block just as the frozen frame's own are emitted before its
 `UpdateSlots`.
 
 ```mermaid

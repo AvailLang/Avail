@@ -44,7 +44,7 @@ import avail.descriptor.representation.A_Method.Companion.lookupByTypesFromTuple
 import avail.descriptor.representation.A_Method.Companion.lookupByValuesFromList
 import avail.descriptor.representation.A_Method.Companion.testingTree
 import avail.descriptor.representation.A_RawFunction
-import avail.descriptor.representation.A_RawFunction.Companion.encounteredFallbackLookup
+import avail.descriptor.representation.A_RawFunction.Companion.addReoptimizationPressure
 import avail.descriptor.representation.A_RawFunction.Companion.lookupStat
 import avail.descriptor.representation.A_RawFunction.Companion.reoptimizationCountdown
 import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
@@ -95,6 +95,7 @@ import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2Generator.Companion.maxPolymorphismToInlineDispatch
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition
+import avail.optimizer.OptimizationLevel.Companion.slowLookupPressure
 import avail.optimizer.PostPhiData
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.jvm.CheckedMethod
@@ -137,7 +138,7 @@ import java.util.logging.Level
  * @property arguments
  *   The arguments supplied ot the lookup site.
  * @property trackForReoptimization
- *   If true, generate code that calls [encounteredFallbackLookup] for the
+ *   If true, generate code that calls [addReoptimizationPressure] for the
  *   calling raw function, eventually leading to reoptimization of the chunk.
  *   This is set to false when the complexity of the call indicates the dispatch
  *   should not be inlined, and any attempt to track it would be wasted effort,
@@ -716,13 +717,14 @@ constructor(
 				listOf(*values),
 				interpreter.function?.code()?.lookupStat)
 			if (!definitionToCall.isMethodDefinition()) return null
-			interpreter.chunk!!.code!!.encounteredFallbackLookup()
+			interpreter.chunk!!.code!!
+				.addReoptimizationPressure(slowLookupPressure)
 			for (reference in inlinedChunksPath)
 			{
 				val chunk = reference.get() as L2JVMChunk? ?: continue
 				val code = chunk.code!!
 				if (!chunk.isValid || code.startingChunk !== chunk) continue
-				code.encounteredFallbackLookup()
+				code.addReoptimizationPressure(slowLookupPressure)
 				if (decrementCountdownToReoptimize(
 						code.reoptimizationCountdown))
 				{

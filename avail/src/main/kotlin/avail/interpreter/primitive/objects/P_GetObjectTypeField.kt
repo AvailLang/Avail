@@ -61,6 +61,7 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionF
 import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
+import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
@@ -95,8 +96,10 @@ object P_GetObjectTypeField : PrimitiveIsolated2(CanInline), Foldable
 		argumentTypes: List<A_Type>): TypeRestriction
 	{
 		val (objectMeta, fieldType) = argumentTypes
-		if (objectMeta.isBottom)
+		if (objectMeta.isBottom || objectMeta.instance.isBottom)
 		{
+			// No object type can be supplied, as along a path that code
+			// splitting has proven impossible, so no field type can result.
 			return restrictionForType(bottom)
 		}
 		if (fieldType.isEnumeration)
@@ -121,6 +124,11 @@ object P_GetObjectTypeField : PrimitiveIsolated2(CanInline), Foldable
 		: Fallibility
 	{
 		val (objectMeta, fieldType) = argumentTypes
+		if (objectMeta.isBottom || objectMeta.instance.isBottom)
+		{
+			// No object type can be supplied, so the call cannot succeed.
+			return CallSiteMustFail
+		}
 		if (fieldType.isEnumeration)
 		{
 			val objectType = objectMeta.instance

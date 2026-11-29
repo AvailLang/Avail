@@ -33,6 +33,7 @@
 package avail.optimizer
 
 import avail.descriptor.representation.A_RawFunction
+import avail.descriptor.representation.A_RawFunction.Companion.addReoptimizationPressure
 import avail.descriptor.representation.A_RawFunction.Companion.countdownToReoptimize
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.levelTwo.L2SimpleChunk
@@ -50,8 +51,8 @@ import avail.optimizer.reoptimizer.L2Inliner
  *   taken place (i.e., how many calls to endure before the next level of
  *   optimization is attempted).
  * @property inlinesCallees
- *   Whether translation at this level embeds suitable callees' graphs at
- *   their call sites, through [L2Inliner].
+ *   Whether optimization at this level embeds suitable callees' graphs at
+ *   their call sites (see [L2Optimizer.embedCallees]).
  *
  * @constructor
  * Construct the enum value.
@@ -113,16 +114,29 @@ constructor(
 	},
 
 	/**
-	 * The initial translation into Level Two instructions customized to a
-	 * particular raw function.  This at least should avoid the cost of fetching
-	 * nybblecodes.  It also avoids looking up monomorphic methods at execution
-	 * time, and can inline or even fold calls to suitable primitives.  The
-	 * inlined calls to infallible primitives are simpler than the calls to
-	 * fallible ones or non-primitives or polymorphic methods.  Inlined
-	 * primitive attempts avoid having to reify the calling continuation in the
-	 * case that they're successful, but have to reify if the primitive fails.
+	 * A second translation into Level Two instructions, made once the function
+	 * has run many more times.  By then more of its callees have been
+	 * optimized themselves, so more of them can be embedded (see
+	 * [L2Optimizer.embedCallees]), and the callees embedded at the first
+	 * translation may since have embedded callees of their own.
 	 */
-	SECOND_JVM_TRANSLATION(Long.MAX_VALUE, inlinesCallees = true)
+	SECOND_JVM_TRANSLATION(200_000_000L, inlinesCallees = true)
+	{
+		override fun optimize(code: A_RawFunction, interpreter: Interpreter)
+		{
+			code.countdownToReoptimize(countdown)
+			L1Translator.`🌼translateToLevelTwo`(
+				code, THIRD_JVM_TRANSLATION, interpreter)
+		}
+	},
+
+	/**
+	 * A third and final translation into Level Two instructions, made once the
+	 * function has run far more often still, giving it one more opportunity to
+	 * embed callees that have been optimized since, and to embed them more
+	 * deeply.
+	 */
+	THIRD_JVM_TRANSLATION(Long.MAX_VALUE, inlinesCallees = true)
 	{
 		override fun optimize(code: A_RawFunction, interpreter: Interpreter)
 		{
@@ -132,7 +146,7 @@ constructor(
 			// Fallback lookups might trigger additional reoptimization, but it
 			// stays at this level.
 			L1Translator.`🌼translateToLevelTwo`(
-				code, SECOND_JVM_TRANSLATION, interpreter)
+				code, THIRD_JVM_TRANSLATION, interpreter)
 		}
 	},
 
@@ -179,15 +193,36 @@ constructor(
 			entries[currentOptimizationLevel]
 
 		/**
-		 * If a chunk performs this many slow lookups (that weren't excluded due
-		 * to complexity), trigger reoptimization on the next invocation.
+		 * The reoptimization pressure (see [addReoptimizationPressure]) added
+		 * each time a chunk performs a slow lookup that was not excluded due
+		 * to complexity.  Reoptimization can expand it into dispatch logic for
+		 * the cases that fell back.
 		 */
-		const val maxSlowLookupsBeforeReoptimization = 1_000L
+		const val slowLookupPressure = 10L
 
 		/**
-		 * After enough slow lookups have been encountered in the current chunk,
-		 * set the call countdown to this value.
+		 * The reoptimization pressure (see [addReoptimizationPressure]) added
+		 * each time a chunk calls a callee that could not be embedded only
+		 * because it was not yet optimized enough (see
+		 * [L2Inliner.awaitsOptimization]).  It is a tenth of the
+		 * [slowLookupPressure], since a call costs far less than a slow
+		 * lookup, and the callee may never become embeddable.
 		 */
-		const val countdownResetAfterEnoughFallbackLookups = 100L
+		const val pendingEmbeddingPressure = 1L
+
+		/**
+		 * Once a chunk's raw function accumulates this much reoptimization
+		 * pressure since it was last optimized, it is reoptimized soon, by
+		 * setting its countdown to [countdownResetAfterEnoughPressure].  This
+		 * is a thousand slow lookups, or ten thousand calls awaiting
+		 * embedding.
+		 */
+		const val reoptimizationPressureThreshold = 10_000L
+
+		/**
+		 * After enough reoptimization pressure has accumulated, set the call
+		 * countdown to this value.
+		 */
+		const val countdownResetAfterEnoughPressure = 100L
 	}
 }

@@ -123,6 +123,7 @@ import avail.interpreter.primitive.numbers.P_Addition
 import avail.interpreter.primitive.numbers.P_Subtraction
 import avail.interpreter.primitive.rawfunctions.P_PrivateForceOptimizationForTests
 import avail.interpreter.primitive.tuples.P_TupleAt
+import avail.interpreter.primitive.types.P_CastInto
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.reoptimizer.L2Inliner
 import java.util.concurrent.CompletableFuture
@@ -139,14 +140,6 @@ import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInfo
 import org.junit.jupiter.api.assertThrows
-
-/**
- * Why a test that asserts that a callee was embedded is disabled.
- */
-// TODO: These tests run again once invocations are rewritten into embedded
-//  callees by an optimization pass.
-private const val NOT_EMBEDDED =
-	"callees are not embedded during L1 translation"
 
 /**
  * Tests of [L2Inliner], which embeds a suitable callee's graph at a call site
@@ -211,7 +204,6 @@ class InliningTest
 	 * which calls it instead.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testEmbeddingIsAtMostTwentyDeep()
 	{
 		val names = (0 .. 21).map { "level ${it}_" }
@@ -255,7 +247,6 @@ class InliningTest
 	 * the callee's chunk depends on, and computes the same results.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testCalleeWithoutCallsIsEmbedded()
 	{
 		helper.defineMethod("twice_", integers) {
@@ -309,7 +300,6 @@ class InliningTest
 	 * records the returning function it was given, then crashes the fiber.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testEmbeddedCalleeIsBlamedForWrongResult()
 	{
 		helper.defineMethod("loose_", Types.ANY()) {
@@ -362,7 +352,6 @@ class InliningTest
 	 * the whole stack, records it, then crashes the fiber.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testEmbeddedFallbackReifiesCallerBeneathCallee()
 	{
 		val global = newVariableWithContentType(integers)
@@ -429,7 +418,6 @@ class InliningTest
 	 * stack, records it, then crashes the fiber.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testEmbeddedWrongResultReifiesCallerBeneathCallee()
 	{
 		helper.definePrimitives("_[_]" to P_TupleAt)
@@ -495,7 +483,6 @@ class InliningTest
 	 * and the caller computes the right result.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testCalleeThatCallsIsEmbedded()
 	{
 		helper.defineMethod("identity_", integers) {
@@ -542,7 +529,6 @@ class InliningTest
 	 * are taken.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testCongruentEmbeddedInvocationsAreOneValue()
 	{
 		helper.definePrimitives(
@@ -597,7 +583,6 @@ class InliningTest
 	 * apart through the call.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testVariantDispatchedByCallerIsKnownInCallee()
 	{
 		val dispatch = helper.defineVariantDispatch()
@@ -632,7 +617,6 @@ class InliningTest
 	 * apart through the return from the callee.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testVariantDispatchedByCalleeIsKnownInCaller()
 	{
 		val dispatch = helper.defineVariantDispatch()
@@ -668,7 +652,6 @@ class InliningTest
 	 * reached only by its own closing.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testClosingsOfDifferentBlocksAreInvokedApart()
 	{
 		helper.definePrimitives("Invoke_with tuple_" to P_InvokeWithTuple)
@@ -783,7 +766,6 @@ class InliningTest
 	 * exactly once.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testFreezeBuildsCallerBeneathEmbeddedCallee()
 	{
 		val shared = newVariableWithContentType(mostGeneralLabelType)
@@ -827,7 +809,6 @@ class InliningTest
 	 * own frame, holding the values assigned before the call.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testFreezeCreatesElidedLocalsOfCalleeAndCaller()
 	{
 		val shared = newVariableWithContentType(mostGeneralLabelType)
@@ -890,7 +871,6 @@ class InliningTest
 	 * enclosing calls, innermost first.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testFreezeBuildsFramesOfNestedEmbeddings()
 	{
 		val shared = newVariableWithContentType(mostGeneralLabelType)
@@ -943,7 +923,6 @@ class InliningTest
 	 * chunk at a safe point and unparks the fiber.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testInvalidReentryResumesEmbeddedCalleeInL1()
 	{
 		helper.definePrimitives(
@@ -1033,7 +1012,6 @@ class InliningTest
 	 * variable, holding the value the creator assigned.
 	 */
 	@Test
-	@Disabled(NOT_EMBEDDED)
 	fun testCapturedLocalIsSharedWithEmbeddedBlock()
 	{
 		val shared = newVariableWithContentType(mostGeneralLabelType)
@@ -1057,6 +1035,97 @@ class InliningTest
 			captured.equals(local),
 			"Expected the block to capture the caller's own variable")
 		assertEquals(fromInt(5), local.getValue())
+	}
+
+	/**
+	 * A block that its caller creates, capturing one of the caller's values,
+	 * and passes to `Cast_into_`, is embedded.  The cast generates its type
+	 * test in place, and an invocation of the block that is neither a method
+	 * lookup's nor a constant's, but whose raw function is known from where
+	 * the caller closed it.  Embedding the block reads its outer straight from
+	 * the caller's value, so the caller's chunk invokes nothing.
+	 */
+	@Test
+	fun testBlockPassedToCastIsEmbedded()
+	{
+		helper.definePrimitives("Cast_into_" to P_CastInto)
+		val block = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			val delta = createOuter(integers)
+			// :: n + delta
+			L1_doPushLocal(1)
+			L1_doPushOuter(delta)
+			call("_+_", integers)
+		}
+		helper.testOptimize(block)
+		assertNotNull((block.startingChunk as L2JVMChunk).inlinableGraph)
+		val caller = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			// :: cast x into [n : integer | n + x]
+			L1_doPushLocal(1)
+			L1_doPushLocal(1)
+			L1_doClose(1, addLiteral(block))
+			call("Cast_into_", integers)
+		}
+		helper.testOptimize(caller)
+		// Building the caller names the block after it.
+		assertEmbedded(caller, block.methodName.asNativeString())
+		assertTrue(
+			!caller.invokesAFunction,
+			"Expected the cast's invocation of the block to be embedded")
+		for (value in listOf(0, 5, -7))
+		{
+			val result =
+				helper.executeRawFunction(caller, listOf(fromInt(value)))
+			assertEquals(2L * value, result.extractLong)
+		}
+	}
+
+	/**
+	 * A callee whose chunk was built when its own callee had none, and so
+	 * calls it, is embedded by one embedding pass, and the call that comes
+	 * with it is embedded by the next.  The caller's chunk invokes nothing,
+	 * and embeds callees two deep.
+	 */
+	@Test
+	fun testCalleeOfEmbeddedCalleeIsEmbeddedByLaterPass()
+	{
+		helper.defineMethod("inner_", integers) {
+			argumentTypes(integers)
+			L1_doPushLocal(1)
+			pushLiteral(fromInt(1))
+			call("_+_", integers)
+		}
+		helper.defineMethod("outer_", integers) {
+			argumentTypes(integers)
+			L1_doPushLocal(1)
+			call("inner_", integers)
+		}
+		val inner = soleBodyOf("inner_")
+		val outer = soleBodyOf("outer_")
+		// Optimize outer_ first, while inner_ has no chunk to embed.
+		helper.testOptimize(outer)
+		assertNotNull((outer.startingChunk as L2JVMChunk).inlinableGraph)
+		assertTrue(
+			outer.invokesAFunction,
+			"Expected outer_ to call inner_, which had not been optimized")
+		helper.testOptimize(inner)
+		assertNotNull((inner.startingChunk as L2JVMChunk).inlinableGraph)
+		val caller = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			L1_doPushLocal(1)
+			call("outer_", integers)
+		}
+		helper.testOptimize(caller)
+		assertEmbedded(caller, "outer_")
+		assertEmbedded(caller, "inner_")
+		assertTrue(
+			!caller.invokesAFunction,
+			"Expected both outer_ and the inner_ it calls to be embedded")
+		assertEquals(2, (caller.startingChunk as L2JVMChunk).embeddingDepth)
+		assertEquals(
+			fromInt(43),
+			helper.executeRawFunction(caller, listOf(fromInt(42))))
 	}
 
 	/**

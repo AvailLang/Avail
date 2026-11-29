@@ -31,6 +31,7 @@
  */
 package avail.interpreter.levelTwo.operation
 
+import avail.descriptor.representation.A_RawFunction.Companion.addReoptimizationPressure
 import avail.descriptor.representation.A_RawFunction.Companion.declarationNames
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RawFunction.Companion.numArgs
@@ -58,9 +59,14 @@ import avail.interpreter.primitive.Primitive.Flag.Invokes
 import avail.interpreter.primitive.Primitive.Flag.Unknown
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition
+import avail.optimizer.OptimizationLevel.Companion.pendingEmbeddingPressure
 import avail.optimizer.PostPhiData
 import avail.optimizer.StackReifier
+import avail.optimizer.jvm.CheckedMethod
+import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.JVMTranslator
+import avail.optimizer.jvm.ReferencedInGeneratedCode
+import avail.optimizer.reoptimizer.L2Inliner
 import avail.utility.Strings.increaseIndentation
 
 /**
@@ -247,8 +253,25 @@ class L2_INVOKE_CONSTANT_FUNCTION(
 			&& constantFunction.constant.code().codePrimitive() !== null
 
 
+	/**
+	 * Translate the call.  If it is in warm code, and its function could not
+	 * be embedded only because the function had not yet been optimized
+	 * enough (see [L2Inliner.awaitsOptimization]), first add
+	 * [pendingEmbeddingPressure] to the running code, since a later
+	 * optimization of it may embed the function.
+	 */
 	override fun JVMTranslator.translateToJVM()
 	{
+		val rawFunction = constantFunction.constant.code()
+		if (!basicBlock().isCold
+			&& !rawFunction.equals(code)
+			&& L2Inliner.awaitsOptimization(rawFunction))
+		{
+			loadInterpreter()
+			// :: interpreter
+			generateCall(addPendingEmbeddingPressureMethod)
+			// ::
+		}
 		loadInterpreter()
 		// :: interpreter
 		loadInterpreter()
@@ -271,5 +294,30 @@ class L2_INVOKE_CONSTANT_FUNCTION(
 				ifReturn,
 				ifReification)
 		}
+	}
+
+	companion object
+	{
+		/**
+		 * Add [pendingEmbeddingPressure] to the code of the running chunk,
+		 * which is about to call a function that it could not embed only
+		 * because the function had not yet been optimized enough.  This is
+		 * invoked by the code generated for such a call.
+		 *
+		 * @param interpreter
+		 *   The [Interpreter] running the chunk.
+		 */
+		@ReferencedInGeneratedCode
+		@JvmStatic
+		fun addPendingEmbeddingPressure(interpreter: Interpreter)
+		{
+			interpreter.chunk!!.code!!
+				.addReoptimizationPressure(pendingEmbeddingPressure)
+		}
+
+		/** The [CheckedMethod] for [addPendingEmbeddingPressure]. */
+		private val addPendingEmbeddingPressureMethod = staticMethod(
+			::addPendingEmbeddingPressure,
+			Interpreter::class.java)
 	}
 }

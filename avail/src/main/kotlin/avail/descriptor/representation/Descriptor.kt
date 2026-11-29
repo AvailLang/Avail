@@ -1036,8 +1036,10 @@ protected constructor (
 		delta: Long
 	): Unit = unsupported
 
-	override fun o_EncounteredFallbackLookup(self: AvailObject): Unit =
-		unsupported
+	override fun o_AddReoptimizationPressure(
+		self: AvailObject,
+		pressure: Long
+	): Unit = unsupported
 
 	override fun o_IsAbstract (self: AvailObject): Boolean = unsupported
 
