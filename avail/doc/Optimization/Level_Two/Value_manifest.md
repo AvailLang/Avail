@@ -532,13 +532,42 @@ In `BySemanticValue` mode:
    where a class is split, and the information lost here is what code
    splitting exists to recover.
 5. A group containing a constant is the same constant on every edge, and is
-   kept as is.  Any other group is populated in one register kind, chosen
-   to avoid phis and reboxing where possible, and gets a phi if the edges
-   hold it in different registers.  Its restriction is the union of the
-   edges' restrictions.
+   kept as is.  A group that is [implicit](#implicit-values) on every edge
+   is carried past the merge without registers.  Any other group is
+   populated in one register kind, chosen to avoid phis and reboxing where
+   possible, and gets a phi if the edges hold it in different registers.
+   Its restriction is the union of the edges' restrictions.
 
 Binding each new class's members rebuilds the index of users, so it never
 needs to be carried across a merge separately.
+
+### Implicit values
+
+A group is implicit on an edge when that edge holds it in no register of
+any kind and has no postponed instruction for it, but can produce it by an
+invocation of an `Isolated` primitive in its class, as after its
+postponement was [elided](#elided-postponement).  When a group is implicit
+on every edge, the same invocation produces it on every edge, so nothing
+needs to be produced before the merge, and no phi is needed to combine
+what the edges produced.  The group becomes a class of the new manifest
+with no registers and no postponed instruction, restricted to the union of
+the edges' restrictions, and is produced once, after the merge, wherever it
+is first read.
+
+Populating it in a register kind instead would produce it on every incoming
+edge, each copy computing the same thing, and add a phi merely to rejoin
+them; were the edges' copies postponed again in a later regeneration, they
+would still not be recognized as one computation, since nothing records
+them.
+
+The group can be carried only if the new manifest can produce it, which
+needs every argument of one of its invocations to be producible there.  An
+argument may itself be an implicit group, so the implicit groups are
+carried in rounds, each carrying those whose invocations' arguments are
+now producible.  A group whose arguments never become producible, because
+one did not survive the merge, is populated in a register kind like any
+other.  At a loop head, where phis are forced, nothing is carried
+implicitly.
 
 In the register-connected modes, there are no postponed instructions, and
 the merge is computed from the registers common to the incoming edges.

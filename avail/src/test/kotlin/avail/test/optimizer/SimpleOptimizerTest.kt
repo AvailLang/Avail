@@ -70,6 +70,7 @@ import avail.descriptor.representation.A_Variable
 import avail.descriptor.representation.A_Variable.Companion.clearValue
 import avail.descriptor.representation.A_Variable.Companion.getValue
 import avail.descriptor.representation.A_Variable.Companion.hasValue
+import avail.descriptor.representation.A_Variable.Companion.setValue
 import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.descriptor.sets.SetDescriptor.Companion.emptySet
 import avail.descriptor.sets.SetDescriptor.Companion.set
@@ -1590,6 +1591,75 @@ class SimpleOptimizerTest
 				(1812433253L * (5L xor (5L shr 30)) + 7L) and 4294967295L),
 			helper.executeRawFunction(
 				rawFunction, listOf(tuple(fromInt(5)), fromInt(7))))
+	}
+
+	/**
+	 * A Mersenne Twister's seeding computes an element from the last one and
+	 * stores it into the state variable through an embedded method that
+	 * ejects the variable's tuple and writes back a new one.  Ejecting can
+	 * fall back to a call, so the element reaches the merge of that call's
+	 * return and its re-entry after reification, where neither edge has
+	 * computed it yet, but each can compute it by the same invocations.  It
+	 * is carried past the merge and computed once on ints, rather than
+	 * computed on each edge through boxed primitives and rejoined by phis.
+	 */
+	@Test
+	fun testElementStoredThroughEmbeddedEjectIsComputedUnboxed()
+	{
+		val stateType = zeroOrMoreOf(u32)
+		helper.defineMethod("_↑[1]:=_", TOP()) {
+			argumentTypes(variableTypeFor(stateType), u32)
+			// :: var ?= (eject var)[1]→element
+			L1_doPushLocal(1)
+			L1_doPushLocal(1)
+			call("eject_↑", stateType)
+			pushLiteral(one)
+			L1_doPushLocal(2)
+			call("_[_]→_", stateType)
+			call("_`?=_", TOP())
+		}
+		val store = helper.lookupOrCreate("_↑[1]:=_").bundleMethod
+			.definitionsTuple.single().bodyBlock().code()
+		helper.testOptimize(store)
+		val rawFunction = helper.rawFunction(TOP()) {
+			argumentTypes(variableTypeFor(stateType), inclusive(1, 623))
+			// :: x ::= (↓state)[1];
+			// :: state↑[1] :=
+			// ::     (1812433253 × (x bit⊕ (x >> 30)) + i) bit∧ 4294967295
+			L1_doPushLocal(1)
+			pushLiteral(fromLong(1812433253L))
+			L1_doPushLocal(1)
+			call("↓_", stateType)
+			pushLiteral(one)
+			call("_[_]", u32)
+			L1_doPushLocal(1)
+			call("↓_", stateType)
+			pushLiteral(one)
+			call("_[_]", u32)
+			pushLiteral(fromInt(30))
+			call("_>>_", inclusive(0, 3))
+			call("_bit⊕_", wholeNumbers)
+			call("_×_", wholeNumbers)
+			L1_doPushLocal(2)
+			call("_+_", naturalNumbers)
+			pushLiteral(fromLong(4294967295L))
+			call("_bit∧_", u32)
+			call("_↑[1]:=_", TOP())
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertTrue(
+			instructions.none { it is L2_RUN_INFALLIBLE_PRIMITIVE },
+			"Expected unboxed arithmetic: $instructions")
+		val state = newVariableWithContentType(stateType)
+		state.setValue(tuple(fromInt(5)))
+		helper.executeRawFunction(rawFunction, listOf(state, fromInt(7)))
+		assertEquals(
+			tuple(
+				fromLong(
+					(1812433253L * (5L xor (5L shr 30)) + 7L)
+						and 4294967295L)),
+			state.getValue())
 	}
 
 	/**

@@ -3247,7 +3247,12 @@ class L2ValueManifest
 				}
 			}
 
-			// Create and populate each output synonym group.
+			// Create and populate each output synonym group.  A group that no
+			// incoming edge holds in a register or postponed instruction, and
+			// that each edge can produce by the same invocation, is carried
+			// past the merge as it is, to be produced once wherever it is
+			// first needed.
+			val implicitGroups = mutableListOf<List<L2SemanticValue>>()
 			phiMap.values.forEach { relatedSemanticValues ->
 				if (relatedSemanticValues.any(L2SemanticValue::isConstant))
 				{
@@ -3260,47 +3265,16 @@ class L2ValueManifest
 							.reduce(TypeRestriction::intersection))
 					return@forEach
 				}
-				val pick = relatedSemanticValues[0]
-
-				val unionType = manifests
-					.map { it.restrictionFor(pick).type }
-					.reduce { a, b -> a.typeUnion(b) }
-				// If forcing phis (loop heads), use BOXED. Otherwise, prefer
-				// any kind that has common registers in all input edges to
-				// avoid phi creation.  If the result is int and *some* edges
-				// have it already unboxed, force the other edges to unbox.
-				val kind = when {
-					forcePhis -> BOXED_KIND
-					// It's in int registers in all edges.
-					manifests.all {
-						it.hasLiveSemanticValue(pick, INTEGER_KIND)
-					} -> INTEGER_KIND
-					// It's in float registers in all edges.
-					manifests.all {
-						it.hasLiveSemanticValue(pick, FLOAT_KIND)
-					} -> FLOAT_KIND
-					// It's int, and available in int registers in some edges,
-					// so force the remaining edges to unbox to int.  This
-					// reduces occurrences of unnecessary reboxing.
-					unionType.isSubtypeOf(i64) && manifests.any {
-						it.hasLiveSemanticValue(pick, INTEGER_KIND)
-					} -> INTEGER_KIND
-					// It's in boxed registers in all edges.
-					manifests.all {
-						it.hasLiveSemanticValue(pick, BOXED_KIND)
-					} -> BOXED_KIND
-					// No common registers; choose based on union type.
-					unionType.isSubtypeOf(i64) -> INTEGER_KIND
-					unionType.isSubtypeOf(DOUBLE()) -> FLOAT_KIND
-					else -> BOXED_KIND
+				if (!forcePhis
+					&& isImplicitOnEveryEdge(relatedSemanticValues, manifests))
+				{
+					implicitGroups.add(relatedSemanticValues)
+					return@forEach
 				}
-				populateOneSynonym(
-					kind.cast(),
-					relatedSemanticValues,
-					manifests,
-					generator,
-					forcePhis)
+				populateMergedGroup(
+					relatedSemanticValues, manifests, generator, forcePhis)
 			}
+			carryImplicitGroups(implicitGroups, manifests, generator)
 			if (manifests.size > 1)
 			{
 				generator.run {
@@ -3451,6 +3425,163 @@ class L2ValueManifest
 		// constants with the same value, equivalent outer references).
 		mergeAllEquivalentSynonyms()
 		check()
+	}
+
+	/**
+	 * Answer whether the group of [L2SemanticValue]s, which are synonymous on
+	 * each of the incoming [manifests], has no register and no postponed
+	 * instruction on any of them, and is named by an invocation of an
+	 * [Isolated] primitive, which each manifest can therefore produce.  Such
+	 * a group needs no phi: the same invocation produces it after the merge
+	 * (doc/Optimization/Level_Two/Value_manifest.md §Control flow
+	 * merges.Implicit values).
+	 *
+	 * @param group
+	 *   The semantic values common to corresponding synonyms of the
+	 *   [manifests].
+	 * @param manifests
+	 *   The [L2ValueManifest]s of the incoming edges.
+	 * @return
+	 *   Whether the group is implicit on every edge.
+	 */
+	private fun isImplicitOnEveryEdge(
+		group: List<L2SemanticValue>,
+		manifests: List<L2ValueManifest>
+	): Boolean
+	{
+		if (group.none(::isIsolatedInvocation)) return false
+		val pick = group[0]
+		return manifests.all { manifest ->
+			!manifest.hasLiveSemanticValueInAnyKind(pick)
+				&& !manifest.hasPostponedInstructionInAnyKind(pick)
+		}
+	}
+
+	/**
+	 * Answer whether the [L2SemanticValue] is an invocation of an [Isolated]
+	 * primitive, which can be produced from its arguments anywhere (see
+	 * [producibleInvocationFor]).
+	 *
+	 * @param semanticValue
+	 *   The [L2SemanticValue] to test.
+	 * @return
+	 *   Whether it is such an invocation.
+	 */
+	private fun isIsolatedInvocation(semanticValue: L2SemanticValue) =
+		semanticValue is L2SemanticPrimitiveInvocation
+			&& semanticValue.primitive is Isolated
+
+	/**
+	 * Carry each group that is [implicit][isImplicitOnEveryEdge] on every
+	 * incoming edge past the merge as a synonym with neither registers nor
+	 * postponed instructions, restricted to the union of its incoming
+	 * restrictions.  A group can be carried once one of its invocations has
+	 * every argument producible in the receiver, which may depend on another
+	 * implicit group being carried first.  A group that never becomes
+	 * producible here, because some argument did not survive the merge, is
+	 * populated with registers as any other group is.
+	 *
+	 * @param groups
+	 *   The implicit groups, each a list of semantic values common to
+	 *   corresponding synonyms of the [manifests].
+	 * @param manifests
+	 *   The [L2ValueManifest]s of the incoming edges.
+	 * @param generator
+	 *   The [L2GeneratorInterface] on which to populate a group that cannot
+	 *   be carried.
+	 */
+	private fun carryImplicitGroups(
+		groups: List<List<L2SemanticValue>>,
+		manifests: List<L2ValueManifest>,
+		generator: L2GeneratorInterface)
+	{
+		var pending = groups
+		while (pending.isNotEmpty())
+		{
+			val (ready, notReady) = pending.partition { group ->
+				group.any { value ->
+					isIsolatedInvocation(value)
+						&& (value as L2SemanticPrimitiveInvocation)
+							.argumentSemanticValues.all(::isProducible)
+				}
+			}
+			if (ready.isEmpty()) break
+			ready.forEach { group ->
+				agglomerateSynonym(
+					group,
+					manifests
+						.map { it.restrictionFor(group[0]) }
+						.reduce(TypeRestriction::union))
+			}
+			pending = notReady
+		}
+		pending.forEach { group ->
+			populateMergedGroup(group, manifests, generator, false)
+		}
+	}
+
+	/**
+	 * Populate the receiver with one group of [L2SemanticValue]s that are
+	 * synonymous on each of the incoming [manifests], choosing the
+	 * [RegisterKind] in which to merge them, and creating a phi if the
+	 * incoming registers differ.
+	 *
+	 * @param relatedSemanticValues
+	 *   The semantic values common to corresponding synonyms of the
+	 *   [manifests].
+	 * @param manifests
+	 *   The [L2ValueManifest]s of the incoming edges.
+	 * @param generator
+	 *   The [L2GeneratorInterface] on which to write any phi.
+	 * @param forcePhis
+	 *   Whether to force a phi, as at a loop head.
+	 */
+	private fun populateMergedGroup(
+		relatedSemanticValues: List<L2SemanticValue>,
+		manifests: List<L2ValueManifest>,
+		generator: L2GeneratorInterface,
+		forcePhis: Boolean)
+	{
+		val pick = relatedSemanticValues[0]
+
+		val unionType = manifests
+			.map { it.restrictionFor(pick).type }
+			.reduce { a, b -> a.typeUnion(b) }
+		// If forcing phis (loop heads), use BOXED. Otherwise, prefer
+		// any kind that has common registers in all input edges to
+		// avoid phi creation.  If the result is int and *some* edges
+		// have it already unboxed, force the other edges to unbox.
+		val kind = when {
+			forcePhis -> BOXED_KIND
+			// It's in int registers in all edges.
+			manifests.all {
+				it.hasLiveSemanticValue(pick, INTEGER_KIND)
+			} -> INTEGER_KIND
+			// It's in float registers in all edges.
+			manifests.all {
+				it.hasLiveSemanticValue(pick, FLOAT_KIND)
+			} -> FLOAT_KIND
+			// It's int, and available in int registers in some edges,
+			// so force the remaining edges to unbox to int.  This
+			// reduces occurrences of unnecessary reboxing.
+			unionType.isSubtypeOf(i64) && manifests.any {
+				it.hasLiveSemanticValue(pick, INTEGER_KIND)
+			} -> INTEGER_KIND
+			// It's in boxed registers in all edges.
+			manifests.all {
+				it.hasLiveSemanticValue(pick, BOXED_KIND)
+			} -> BOXED_KIND
+			// No common registers; choose based on union type.
+			unionType.isSubtypeOf(i64) -> INTEGER_KIND
+			unionType.isSubtypeOf(DOUBLE()) -> FLOAT_KIND
+			else -> BOXED_KIND
+		}
+		populateOneSynonym(
+			kind.cast(),
+			relatedSemanticValues,
+			manifests,
+			generator,
+			forcePhis)
 	}
 
 	/**
