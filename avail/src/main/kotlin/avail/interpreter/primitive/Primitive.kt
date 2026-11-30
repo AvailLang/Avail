@@ -103,7 +103,6 @@ import avail.interpreter.primitive.controlflow.P_CatchException
 import avail.interpreter.primitive.hooks.P_SetImplicitObserveFunction
 import avail.interpreter.primitive.privatehelpers.P_PushConstant
 import avail.optimizer.ExecutableChunk
-import avail.optimizer.L1Translator
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2Generator
@@ -162,9 +161,10 @@ import org.objectweb.asm.Opcodes.POP
  * statements in the containing function will be invoked, as though the
  * primitive had never been attempted.
  *
- * In addition, the `Primitive` subclasses collaborate with the [L1Translator]
- * and [L2Generator] to produce appropriate [L2Instruction]s and ultimately JVM
- * bytecode instructions within a calling [ExecutableChunk].  Again, the [Flag]s
+ * In addition, the `Primitive` subclasses collaborate with the
+ * [L2GeneratorInterface], whether translating or regenerating, to produce
+ * appropriate [L2Instruction]s and ultimately JVM bytecode instructions within
+ * a calling [ExecutableChunk].  Again, the [Flag]s
  * and some `Primitive` methods indicate general properties of the primitive,
  * like whether it can be applied ahead of time ([Flag.CanFold]) to constant
  * arguments, whether it could fail, given particular types of arguments, and
@@ -1145,13 +1145,13 @@ constructor(
 	 * to be infallible (and does not affect the continuation stack) at this
 	 * site, generate an [L2_RUN_INFALLIBLE_PRIMITIVE] for it and answer `true`,
 	 * ensuring control flow will go to the appropriate [L2CallSite] exit
-	 * point, and leave the translator NOT at a currentReachable() point.
+	 * point, and leave the generator unreachable.
 	 *
 	 * If the primitive might fail for this site, do not generate anything,
 	 * answer `false`, and generate nothing.
 	 *
 	 * @receiver
-	 *   The [L1Translator] on which to emit code, if possible.
+	 *   The [L2GeneratorInterface] on which to emit code, if possible.
 	 * @param rawFunction
 	 *   The primitive raw function whose invocation is being generated.
 	 * @param arguments

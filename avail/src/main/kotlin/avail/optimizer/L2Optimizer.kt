@@ -428,12 +428,22 @@ class L2Optimizer internal constructor(
 				}
 				.filterNotNull()
 			// Ignore ones that were already true along all incoming edges
-			// of the block holding that instruction.
+			// of the block holding that instruction, and that the edges
+			// agree about.  A wish to know a value exactly holds along an
+			// edge that knows it is true and along one that knows it is
+			// false, but the merge loses both, so it is only already true
+			// if every edge knows the same thing (see
+			// [L2SplitCondition.specializedFor]).
 			val notAlreadyTrue = newConditions.filterNot { condition ->
-				block.predecessorEdges().all { edge ->
+				val edges = block.predecessorEdges()
+				edges.all { edge ->
 					condition.excludeIfAlreadyHolds(edge.manifest())
 						&& condition.holdsFor(edge.manifest())
 				}
+					&& edges
+						.map { condition.specializedFor(it.manifest()) }
+						.distinct()
+						.size <= 1
 			}
 			if (notAlreadyTrue.isNotEmpty())
 			{

@@ -192,6 +192,7 @@ import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
 import avail.optimizer.L2ControlFlowGraph.ZoneType
 import avail.optimizer.L2ControlFlowGraph.ZoneType.PROPAGATE_REIFICATION_FOR_INVOKE
 import avail.optimizer.L2Generator.Companion.edgeTo
+import avail.optimizer.L2Generator.Companion.enableVariableElision
 import avail.optimizer.L2Generator.Companion.maxPolymorphismToInlineDispatch
 import avail.optimizer.L2GeneratorInterface.SpecialBlock.AFTER_OPTIONAL_PRIMITIVE
 import avail.optimizer.L2GeneratorInterface.SpecialBlock.RESTART_LOOP_HEAD
@@ -1944,9 +1945,6 @@ class L1Translator private constructor(
 
 	companion object
 	{
-		/** Feature flag to enable/disable variable elision optimization. */
-		const val enableVariableElision = true
-
 		/**
 		 * Determine if the given [A_RawFunction]'s instantiations as
 		 * [A_Function]s must be mutually equal.

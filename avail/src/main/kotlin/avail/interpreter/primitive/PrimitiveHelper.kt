@@ -105,6 +105,12 @@ object PrimitiveHelper
 		errorOut: Mutable<AvailErrorCode?>
 	): Method?
 	{
+		if (pojoType.isBottom)
+		{
+			// ⊥ is an instance of every metatype, but names no Java class.
+			errorOut.value = E_JAVA_METHOD_NOT_AVAILABLE
+			return null
+		}
 		if (!pojoType.isPojoType || !pojoType.isPojoFusedType)
 		{
 			// It's not a fused type, so it has an immediate class that should
@@ -169,6 +175,12 @@ object PrimitiveHelper
 		errorOut: Mutable<AvailErrorCode?>
 	): Field?
 	{
+		if (pojoType.isBottom)
+		{
+			// ⊥ is an instance of every metatype, but names no Java class.
+			errorOut.value = E_JAVA_FIELD_NOT_AVAILABLE
+			return null
+		}
 		if (!pojoType.isPojoType || !pojoType.isPojoFusedType)
 		{
 			// The pojoType is not a fused type, so it has an immediate class

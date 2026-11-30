@@ -36,7 +36,6 @@ import avail.descriptor.functions.FunctionDescriptor
 import avail.descriptor.numbers.AbstractNumberDescriptor.Companion.numericComparator
 import avail.descriptor.numbers.DoubleDescriptor.Companion.fromDouble
 import avail.descriptor.numbers.IntegerDescriptor.Companion.fromLong
-import avail.descriptor.numbers.IntegerDescriptor.Companion.one
 import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_Character.Companion.codePoint
 import avail.descriptor.representation.A_Character.Companion.isCharacter
@@ -48,15 +47,14 @@ import avail.descriptor.representation.A_Number.Companion.extractLong
 import avail.descriptor.representation.A_Number.Companion.isDouble
 import avail.descriptor.representation.A_Number.Companion.isInt
 import avail.descriptor.representation.A_Number.Companion.isLong
+import avail.descriptor.representation.A_Number.Companion.lessThan
 import avail.descriptor.representation.A_Number.Companion.minusCanDestroy
-import avail.descriptor.representation.A_Number.Companion.plusCanDestroy
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.setStartingChunkAndReoptimizationCountdown
 import avail.descriptor.representation.A_Set.Companion.setSize
 import avail.descriptor.representation.A_Set.Companion.setWithElementCanDestroy
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.argsTupleType
-import avail.descriptor.representation.A_Type.Companion.instanceCount
 import avail.descriptor.representation.A_Type.Companion.instances
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.lowerBound
@@ -1400,42 +1398,11 @@ constructor(
 				return
 			}
 		}
-		val equivalentUnboxed = currentManifest
-			.equivalentLiveSemanticValue(semanticValue, BOXED_KIND)
-		if (equivalentUnboxed != null
-			&& currentManifest.restrictionFor(semanticValue)
-				.containedByType(i64))
+		if (restriction.containedByType(i64)
+			&& jumpIfKindOfConstantByIntBounds(
+				semanticValue, expectedType, passedCheck, failedCheck))
 		{
-			// The value is definitely an i64, and we have the value in an
-			// equivalent int.  Use it.
-			val constantIntType = expectedType.typeIntersection(i64)
-			val low = constantIntType.lowerBound.extractLong
-			val high = constantIntType.upperBound.extractLong
-			// Count the range's values exactly, since high - low + 1 can
-			// overflow a long.
-			val isContiguous = !constantIntType.isEnumeration
-				|| constantIntType.instanceCount.equals(
-					constantIntType.upperBound
-						.minusCanDestroy(constantIntType.lowerBound, false)
-						.plusCanDestroy(one, false))
-			if (isContiguous)
-			{
-				val firstSuccess = L2BasicBlock("low bound ok")
-				compareAndBranchInt(
-					NumericComparator.GreaterOrEqual,
-					readIntNoFail(equivalentUnboxed),
-					unboxedIntConstant(low),
-					edgeTo(firstSuccess),
-					edgeTo(failedCheck))
-				startBlock(firstSuccess)
-				compareAndBranchInt(
-					NumericComparator.LessOrEqual,
-					readIntNoFail(equivalentUnboxed),
-					unboxedIntConstant(high),
-					edgeTo(passedCheck),
-					edgeTo(failedCheck))
-				return
-			}
+			return
 		}
 		// We can't pin it down statically, so do the dynamic check.
 		+L2_JUMP_IF_KIND_OF_OBJECT(
@@ -1443,6 +1410,96 @@ constructor(
 			boxedConstant(expectedType),
 			edgeTo(passedCheck),
 			edgeTo(failedCheck))
+	}
+
+	/**
+	 * The value of the given [L2SemanticValue] is known to be an [i64].  If
+	 * its membership in the [expectedType] can be decided by comparing it
+	 * with the bounds of an integer range, generate at most two such
+	 * comparisons of its unboxed form, which are far cheaper than a type test
+	 * of the boxed value, and answer `true`.  Otherwise generate nothing and
+	 * answer `false`.
+	 *
+	 * The range is the span of the values that pass, which is the intersection
+	 * of the [expectedType] with the value's restriction.  Comparing with its
+	 * bounds decides membership exactly when every value within them that
+	 * the restriction allows passes.  That holds when the passing values are
+	 * contiguous, but also when the restriction is an enumeration whose
+	 * passing values are not, so long as no failing value lies between them.
+	 * A bound that the restriction already guarantees is not compared.
+	 *
+	 * Along the passing path, the value is narrowed to the [expectedType]
+	 * itself, which may be stronger than the range: an enumeration of
+	 * contiguous integers has the same instances as their range, but is a
+	 * different, narrower type.
+	 *
+	 * @param semanticValue
+	 *   The [L2SemanticValue] being tested, known to be an [i64].
+	 * @param expectedType
+	 *   The [A_Type] it is being tested against.
+	 * @param passedCheck
+	 *   Where to jump if the value is an instance of the [expectedType].
+	 * @param failedCheck
+	 *   Where to jump if it is not.
+	 * @return
+	 *   Whether the comparisons were generated, leaving the generator
+	 *   unreachable.
+	 */
+	private fun jumpIfKindOfConstantByIntBounds(
+		semanticValue: L2SemanticValue,
+		expectedType: A_Type,
+		passedCheck: L2BasicBlock,
+		failedCheck: L2BasicBlock
+	): Boolean
+	{
+		val knownType = currentManifest.restrictionFor(semanticValue).type
+		val passingType = expectedType.typeIntersection(knownType)
+		if (passingType.isBottom) return false
+		val low = passingType.lowerBound
+		val high = passingType.upperBound
+		val span = inclusive(low, high)
+		if (!knownType.typeIntersection(span).isSubtypeOf(passingType))
+		{
+			// Some value between the bounds would fail the test.
+			return false
+		}
+		val passedBounds = L2BasicBlock("passed kind check by bounds")
+		val needsLowCheck = knownType.lowerBound.lessThan(low)
+		val needsHighCheck = high.lessThan(knownType.upperBound)
+		if (needsLowCheck)
+		{
+			val lowBoundPassed =
+				if (needsHighCheck) L2BasicBlock("low bound passed")
+				else passedBounds
+			compareAndBranchInt(
+				NumericComparator.GreaterOrEqual,
+				readIntNoFail(semanticValue),
+				unboxedIntConstant(low.extractLong),
+				edgeTo(lowBoundPassed),
+				edgeTo(failedCheck))
+			if (needsHighCheck) startBlock(lowBoundPassed)
+		}
+		if (needsHighCheck)
+		{
+			compareAndBranchInt(
+				NumericComparator.LessOrEqual,
+				readIntNoFail(semanticValue),
+				unboxedIntConstant(high.extractLong),
+				edgeTo(passedBounds),
+				edgeTo(failedCheck))
+		}
+		if (!needsLowCheck && !needsHighCheck)
+		{
+			// The restriction is within the bounds, so every value passes.
+			jumpTo(passedBounds)
+		}
+		startBlock(passedBounds)
+		if (currentlyReachable())
+		{
+			currentManifest.intersectType(semanticValue, expectedType)
+			jumpTo(passedCheck)
+		}
+		return true
 	}
 
 	/**
@@ -1814,6 +1871,14 @@ constructor(
 		 * at most this number of instances.  Otherwise do a type test.
 		 */
 		const val maxExpandedEqualityChecks = 3
+
+		/**
+		 * Whether variable elision is enabled, which lets a local variable
+		 * that nothing else can access live in its frame slot rather than in
+		 * a variable, so that the variable's creation can be postponed and
+		 * frozen (see `doc/Optimization/Level_Two/Variable_elision.md`).
+		 */
+		const val enableVariableElision = true
 
 		/**
 		 * Create an [L2PcOperand] leading to the given [L2BasicBlock].

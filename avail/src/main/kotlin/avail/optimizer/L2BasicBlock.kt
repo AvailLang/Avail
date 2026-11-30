@@ -323,14 +323,13 @@ constructor(
 	 * Having completed code generation in each of its predecessors, prepare
 	 * this block for its own code generation.
 	 *
-	 * Examine the [predecessorEdges] to determine if phi operations need to be
-	 * created to merge differences in the slot-to-register arrays. These will
-	 * eventually turn into move instructions along the incoming edges, which
-	 * will usually end up with the same register color on both ends of the
-	 * move, allowing it to be eliminated.
-	 *
-	 * If phi operations are added, their target registers will be written to
-	 * the appropriate slotRegisters of the provided [L1Translator].
+	 * Clear the generator's manifest.  Unless this block is an entry point,
+	 * populate it with what is common to the manifests of the
+	 * [predecessorEdges], creating phi operations where they hold a semantic
+	 * value in different registers (see [L2ValueManifest.populateForMerge]).
+	 * These will eventually turn into move instructions along the incoming
+	 * edges, which will usually end up with the same register color on both
+	 * ends of the move, allowing it to be eliminated.
 	 *
 	 * @param generator
 	 *   The [L2GeneratorInterface] generating instructions.

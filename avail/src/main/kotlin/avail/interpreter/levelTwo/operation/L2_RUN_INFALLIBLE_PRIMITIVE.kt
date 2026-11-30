@@ -50,7 +50,6 @@ import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Isolated
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Primitive.Flag.CanFold
-import avail.optimizer.L1Translator
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition.Companion.ancestralConstants
 import avail.optimizer.L2SplitCondition.Companion.knownExactlyConditions
@@ -235,12 +234,14 @@ private constructor(
 	 * particular constant, evaluate the primitive and answer its result,
 	 * otherwise answer `null`.
 	 *
-	 * [L1Translator] already folds a call whose arguments are constants at the
-	 * moment the call is first translated.  This is the same thing for an
-	 * invocation that was *postponed* while its arguments were still unknown,
-	 * and only became constant afterwards - typically because it was sunk past
-	 * a branch that narrowed one of them.  Without this, such an invocation is
-	 * emitted as a real call even though its answer is already determined.
+	 * A call whose arguments are constants is already folded when its
+	 * primitive is generated in place of the call (see
+	 * [L2GeneratorInterface.tryToGeneratePrimitiveInPlace]).  This is the same
+	 * thing for an invocation that was *postponed* while its arguments were
+	 * still unknown, and only became constant afterwards - typically because
+	 * it was sunk past a branch that narrowed one of them.  Without this, such
+	 * an invocation is emitted as a real call even though its answer is
+	 * already determined.
 	 *
 	 * Answers `null` rather than folding when there is no [Interpreter] on this
 	 * thread, since a foldable primitive is evaluated by running it.

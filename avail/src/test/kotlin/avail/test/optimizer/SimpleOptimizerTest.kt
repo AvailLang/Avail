@@ -1516,6 +1516,119 @@ class SimpleOptimizerTest
 	}
 
 	/**
+	 * A function that answers the boolean produced by an equality test
+	 * generated in place answers `true` along one path and `false` along the
+	 * other.  The return's wish to know its value exactly holds along both
+	 * paths into the merge, but the paths know different values, so the wish
+	 * survives and code splitting gives each path a return of its own
+	 * constant.
+	 */
+	@Test
+	fun testReturnOfBranchedBooleanIsSplitIntoConstantReturns()
+	{
+		val rawFunction = helper.rawFunction(booleanType) {
+			argumentTypes(integers)
+			// :: x = 0
+			L1_doPushLocal(1)
+			pushLiteral(zero)
+			call("_=_", booleanType)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		val returns = instructions.filterIsInstance<L2_RETURN>()
+		assertTrue(
+			returns.size >= 2,
+			"Expected a return for each answer: $instructions")
+		assertTrue(
+			returns.all {
+				it.returnValue.register().constant !== null
+			},
+			"Expected each return to answer a constant: $instructions")
+		assertEquals(
+			trueObject, helper.executeRawFunction(rawFunction, listOf(zero)))
+		assertEquals(
+			falseObject, helper.executeRawFunction(rawFunction, listOf(one)))
+	}
+
+	/**
+	 * The arithmetic that seeds a Mersenne Twister's state,
+	 * `(1812433253 × (x bit⊕ (x >> 30)) + i) bit∧ 4294967295`, where `x` is
+	 * a u32 read from a tuple and checked as such, has every intermediate
+	 * result within an i64.  So the shift, the exclusive or, the
+	 * multiplication, the addition, and the masking are all generated as
+	 * operations on ints, and no primitive is run on boxed values.
+	 */
+	@Test
+	fun testMersenneSeedArithmeticOnU32IsUnboxed()
+	{
+		val rawFunction = helper.rawFunction(u32) {
+			argumentTypes(mostGeneralTupleType, inclusive(1, 623))
+			// :: (1812433253 × (t[1] bit⊕ (t[1] >> 30)) + i) bit∧ 4294967295
+			pushLiteral(fromLong(1812433253L))
+			L1_doPushLocal(1)
+			pushLiteral(one)
+			call("_[_]", u32)
+			L1_doPushLocal(1)
+			pushLiteral(one)
+			call("_[_]", u32)
+			pushLiteral(fromInt(30))
+			call("_>>_", inclusive(0, 3))
+			call("_bit⊕_", wholeNumbers)
+			call("_×_", wholeNumbers)
+			L1_doPushLocal(2)
+			call("_+_", naturalNumbers)
+			pushLiteral(fromLong(4294967295L))
+			call("_bit∧_", u32)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertTrue(
+			instructions.none { it is L2_RUN_INFALLIBLE_PRIMITIVE },
+			"Expected unboxed arithmetic: $instructions")
+		assertEquals(
+			fromLong(
+				(1812433253L * (5L xor (5L shr 30)) + 7L) and 4294967295L),
+			helper.executeRawFunction(
+				rawFunction, listOf(tuple(fromInt(5)), fromInt(7))))
+	}
+
+	/**
+	 * Checking that a sum in `[-9..11]`, held in an int register, is a
+	 * natural number needs only to compare it with `1`, since the sum is
+	 * already known not to exceed any natural number's upper bound.  The
+	 * check is made on the int, without boxing it for a type test.
+	 */
+	@Test
+	fun testKindCheckOfIntComparesOnlyTheBoundItNeeds()
+	{
+		val rawFunction = helper.rawFunction(naturalNumbers) {
+			argumentTypes(inclusive(-10, 10))
+			// :: x + 1, expected to be a natural number
+			L1_doPushLocal(1)
+			pushLiteral(one)
+			call("_+_", naturalNumbers)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertTrue(
+			instructions.none { it is L2_JUMP_IF_KIND_OF_OBJECT },
+			"Expected no type test of a boxed value: $instructions")
+		val comparisons = instructions
+			.filterIsInstance<L2_JUMP_IF_COMPARE_INT>()
+		assertEquals(
+			listOf(NumericComparator.GreaterOrEqual),
+			comparisons.map { it.numericComparator.constant },
+			"Expected only a lower bound comparison: $instructions")
+		assertEquals(
+			one,
+			comparisons.single().int2.register().constant,
+			"Expected the comparison to be with 1: $instructions")
+		assertEquals(
+			fromInt(6),
+			helper.executeRawFunction(rawFunction, listOf(fromInt(5))))
+	}
+
+	/**
 	 * Rounding a non-negative number down to a multiple of a positive one,
 	 * as `(a ÷ d) × d`, cannot exceed the number, so the multiplication
 	 * cannot overflow an i64 when the number is an i64, even though the

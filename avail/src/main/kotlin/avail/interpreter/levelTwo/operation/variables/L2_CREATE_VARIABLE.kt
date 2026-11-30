@@ -45,6 +45,7 @@ import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
 import avail.optimizer.L1Translator
+import avail.optimizer.L2Generator.Companion.enableVariableElision
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
 import avail.utility.isNullOr
@@ -116,7 +117,7 @@ constructor(
 	 * since other code may access it.
 	 */
 	override fun canBePostponed(manifest: L2ValueManifest): Boolean =
-		L1Translator.enableVariableElision && isElidable.constant
+		enableVariableElision && isElidable.constant
 
 	override fun JVMTranslator.translateToJVM()
 	{
