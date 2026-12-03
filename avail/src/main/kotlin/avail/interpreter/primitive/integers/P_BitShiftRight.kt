@@ -208,16 +208,12 @@ object P_BitShiftRight : PrimitiveIsolated2(CanInline), Foldable
 			integerRangeType(min, min.isFinite, max, max.isFinite))
 	}
 
-	override fun L2GeneratorInterface.tryToGenerateSpecialPrimitiveInvocation(
-		functionToCallReg: L2ReadBoxedOperand,
-		rawFunction: A_RawFunction,
+	override fun L2GeneratorInterface.tryToGenerateInPlace(
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		callSite: L2CallSite
 	): Boolean = attemptToGenerateTwoIntToIntPrimitive(
 		callSite,
-		functionToCallReg,
-		rawFunction,
 		arguments,
 		argumentTypes,
 		ifOutputIsInt = {

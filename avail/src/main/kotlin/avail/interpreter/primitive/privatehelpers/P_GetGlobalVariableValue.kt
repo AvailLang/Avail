@@ -117,10 +117,11 @@ object P_GetGlobalVariableValue : Primitive1(
 		callSite: L2CallSite
 	): Boolean
 	{
-		// We have to know the specific function to know what variable to read
-		// from, since it's the first literal.
-		val function = functionToCallReg.constantOrNull ?: return false
-		val variable = function.code().literalAt(1)
+		// The variable is the raw function's first literal, so every closure
+		// of it reads the same variable, and the function itself need not be
+		// known.  The primitive must never become an infallible run, which
+		// would not supply the function it reads the variable from.
+		val variable = rawFunction.literalAt(1)
 		// Avoid generating a constant move if the value wasn't stably computed.
 		// While it would be the correct value, it wouldn't trigger the fast
 		// loader suppression necessary to indicate that an unstable global
@@ -144,8 +145,7 @@ object P_GetGlobalVariableValue : Primitive1(
 		// The function itself reports the unassigned variable, when its
 		// primitive fails.
 		startBlock(unassigned)
-		callSite.generateGeneralFunctionInvocation(
-			functionToCallReg, false, arguments)
+		callSite.generateFallback(arguments)
 		startBlock(success)
 		callSite.useAnswer(readBoxed(temp))
 		return true

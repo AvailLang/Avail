@@ -37,7 +37,6 @@ import avail.interpreter.levelOne.L1Operation
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operation.L2_INVOKE
-import avail.interpreter.levelTwo.operation.L2_INVOKE_CONSTANT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.register.L2Register
 import avail.optimizer.L2ControlFlowGraph.StateFlag.IS_SSA
@@ -192,10 +191,10 @@ class L2ControlFlowGraph : L2Visualizable
 		BEGIN_REIFICATION_FOR_LABEL("#e0d090/604010", "#ffe0b0/302010"),
 
 		/**
-		 * The target of an on-reification branch from an [L2_INVOKE] or
-		 * [L2_INVOKE_CONSTANT_FUNCTION].  A reification is already in progress
-		 * when this zone is entered, and the invoke logic ensures the callers
-		 * have already been reified by the time this zone runs.
+		 * The target of an on-reification branch from an [L2_INVOKE].  A
+		 * reification is already in progress when this zone is entered, and
+		 * the invoke logic ensures the callers have already been reified by
+		 * the time this zone runs.
 		 */
 		PROPAGATE_REIFICATION_FOR_INVOKE("#80e0b0/10a010", "#80f0c0/103010"),
 

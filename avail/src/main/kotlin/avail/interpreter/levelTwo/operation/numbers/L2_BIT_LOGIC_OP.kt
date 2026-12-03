@@ -32,6 +32,7 @@
 
 package avail.interpreter.levelTwo.operation.numbers
 
+import avail.descriptor.numbers.IntegerDescriptor.Companion.fromInt
 import avail.descriptor.numbers.IntegerDescriptor.Companion.fromLong
 import avail.descriptor.numbers.IntegerDescriptor.Companion.one
 import avail.descriptor.numbers.IntegerDescriptor.Companion.zero
@@ -44,8 +45,10 @@ import avail.descriptor.representation.A_Type.Companion.typeIntersection
 import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.sets.SetDescriptor.Companion.set
 import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
+import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i63
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.interpreter.JavaLibrary.long
 import avail.interpreter.JavaLibrary.longMaxMethod
@@ -82,6 +85,7 @@ import avail.interpreter.primitive.numbers.P_Division
 import avail.interpreter.primitive.numbers.P_Division.positiveI63
 import avail.interpreter.primitive.numbers.P_Multiplication
 import avail.interpreter.primitive.numbers.P_Subtraction
+import avail.interpreter.primitive.types.P_Satisfactions
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2ControlFlowGraph
 import avail.optimizer.L2GeneratorInterface
@@ -714,13 +718,13 @@ constructor(
 		 *   call site.
 		 * @param typeGuaranteeFunction
 		 *   A lambda that produces an output type bound, given two input types.
-		 * @param fallbackBody
-		 *   How to generate the boxed form of this call along a path where the
-		 *   inputs could not both be unboxed to values in the [range].
-		 * @param range
-		 *   The range of integers to unbox the inputs into.  This operation
-		 *   must always produce a result in the range when given inputs in the
-		 *   range, as bitwise and, or, and xor do.
+		 *   Along a path where the inputs could not both be unboxed to values
+		 *   in [i64], the call falls back to the primitive's own general
+		 *   invocation (see [L2CallSite.generateFallback]), which is not asked
+		 *   to generate code in place again; the count of arguments in [i64],
+		 *   named before the unboxing (see [P_Satisfactions]), records why it
+		 *   fell back.  The operation must always produce a result in [i64]
+		 *   when given inputs in [i64], as bitwise and, or, and xor do.
 		 * @return
 		 *   Whether any code was output.  If no code was output, the caller is
 		 *   responsible for producing a more general primitive invocation or
@@ -731,18 +735,31 @@ constructor(
 			arguments: List<L2ReadBoxedOperand>,
 			argumentTypes: List<A_Type>,
 			callSite: L2CallSite,
-			typeGuaranteeFunction: (List<A_Type>) -> A_Type,
-			fallbackBody: L2GeneratorInterface.() -> Unit,
-			range: A_Type = i32
+			typeGuaranteeFunction: (List<A_Type>) -> A_Type
 		): Boolean
 		{
 			val (a, b) = arguments
 			val (aType, bType) = argumentTypes
+			val range = i64
 			// If either of the argument types does not intersect with the
 			// range, then fall back to the primitive invocation.
 			if (aType.typeIntersection(range).isBottom
 				|| bType.typeIntersection(range).isBottom)
 			{
+				return false
+			}
+			// Name the count of arguments in the range.  Where the unboxing
+			// below fails, the count is at most one, and the merge into the
+			// fallback keeps that, even though what each path knew about the
+			// separate arguments is lost.  When the fallback is regenerated,
+			// the count says the unboxed code is pointless there.
+			val inRange = P_Satisfactions.run {
+				nameSatisfactions(tupleOfTwoI64, arguments)
+			}
+			if (!currentManifest.restrictionFor(inRange)
+					.intersectsType(instanceType(fromInt(2))))
+			{
+				// The arguments are known not to be both in the range.
 				return false
 			}
 
@@ -824,7 +841,7 @@ constructor(
 					// The fallback block is reachable, so generate the slow
 					// case within it.
 					startBlock(fallback)
-					callSite.generator.fallbackBody()
+					callSite.generateFallback(arguments)
 				}
 			}
 		}

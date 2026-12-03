@@ -142,8 +142,7 @@ object P_GetClearing : PrimitiveIsolated1(
 		startBlock(failure)
 		if (currentlyReachable())
 		{
-			callSite.generateGeneralFunctionInvocation(
-				functionToCallReg, false, arguments)
+			callSite.generateFallback(arguments)
 		}
 		// End with the success block.  Note that the failure path could have
 		// also made it to the callSite's after-everything block if the

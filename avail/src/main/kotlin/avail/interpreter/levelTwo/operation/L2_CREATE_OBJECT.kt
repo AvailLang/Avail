@@ -33,6 +33,8 @@ package avail.interpreter.levelTwo.operation
 
 import avail.descriptor.objects.ObjectDescriptor
 import avail.descriptor.objects.ObjectLayoutVariant
+import avail.descriptor.representation.A_Atom.Companion.atomName
+import avail.descriptor.representation.A_String.Companion.asNativeString
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
@@ -63,13 +65,15 @@ class L2_CREATE_OBJECT(
 		renderPreamble()
 		append(' ')
 		append(newObject.registerString())
-		append(" ← {")
+		append(" ← new object")
 		val realSlots = variant.constant.realSlots
 		val fieldSources = fieldValues.elements
 		assert(realSlots.size == fieldSources.size)
-		var i = 0
-		realSlots.joinTo(this, ",") { key ->
-			"$key: ${fieldSources[i++].registerString()}"
+		realSlots.forEachIndexed { i, field ->
+			append("\n\t")
+			append(field.atomName.asNativeString())
+			append(" ← ")
+			append(fieldSources[i].registerString())
 		}
 	}
 

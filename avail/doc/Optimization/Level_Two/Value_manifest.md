@@ -509,50 +509,86 @@ those of values with no writer at all (see
 predecessors.  A block with one predecessor simply adopts that edge's
 manifest, unless phis are being forced at a loop head.
 
-In `BySemanticValue` mode:
+In `BySemanticValue` mode, each incoming manifest first simplifies its
+postponed instructions, and the merge then proceeds in two phases.
 
-1. Each incoming manifest first simplifies its postponed instructions.
-2. The live semantic values are those known on every incoming edge, and
-   [producible](#producible) on every incoming edge.  A value whose
-   postponement was elided survives the merge this way, carried by the
-   invocation in its class.
-3. Postponed instructions are reconciled across the edges
-   (`mergeIncomingPostponedInstructions`).  Each edge's postponed
-   instructions are paired with the synonyms they would populate, as
-   [InstructionEquivalence]s, which compare instructions with
-   `equivalentTo` rather than identity.  An instruction present on every
-   edge is carried past the merge, still postponed.  An instruction present
-   on only some edges is emitted in its predecessor, after splitting the
-   edge if necessary.  Emitting one can change the manifests, so this
-   repeats until the edges agree, and the live values are recomputed.
-4. The live values are grouped by the list of synonyms they belong to on
-   each incoming edge.  Each group becomes one class of the new manifest:
-   values that were synonymous on every edge stay synonymous, and values
-   that were synonymous on only some edges are split.  This is the one place
-   where a class is split, and the information lost here is what code
-   splitting exists to recover.
-5. A group containing a constant is the same constant on every edge, and is
-   kept as is.  A group that is [implicit](#implicit-values) on every edge
-   is carried past the merge without registers.  Any other group is
-   populated in one register kind, chosen to avoid phis and reboxing where
-   possible, and gets a phi if the edges hold it in different registers.
-   Its restriction is the union of the edges' restrictions.
+**Slicing.**  The values that survive the merge are those known on every
+incoming edge and [producible](#producible) on every incoming edge.  A
+value whose postponement was elided survives this way, carried by the
+invocation in its class.  The survivors are grouped by the list of synonyms
+they belong to on each incoming edge, and each group, a *slice*, becomes
+one class of the new manifest: values that were synonymous on every edge
+stay synonymous, and values that were synonymous on only some edges are
+split.  This is the one place where a class is split, and the information
+lost here is what code splitting exists to recover.  Each slice is supplied
+in one of four ways:
+
+- **Constant.**  The slice holds a semantic constant, or the union of its
+  restrictions is a single value.  It needs no register.  At a loop head,
+  only a semantic constant counts, since a back-edge may bring another
+  value.
+- **Registers.**  Some edge holds the slice in a register of some kind.
+  Every edge must then hold it in a register of one kind, chosen to avoid
+  producing it anew and to avoid reboxing where possible, and always boxed
+  at a loop head.
+- **Postponed.**  No edge holds it in a register, and every edge has a
+  postponed instruction for it in some kind, all `equivalentTo` one
+  another, reading only values that survive the merge.
+- **Implicit.**  No edge holds it in a register, no edge has a postponed
+  instruction for it that is better than running its invocation, and it is
+  named by an invocation of an `Isolated` primitive whose arguments survive
+  the merge (see [Implicit values](#implicit-values)).  Never at a loop
+  head.
+
+A slice that is none of the last three is supplied in registers.
+
+**Phase one: agreement.**  Each edge lacking a register of the chosen kind
+for a slice supplied in registers has the value produced there, by code
+generated retroactively before the edge, after splitting it if necessary.
+Producing one value can change how the edges supply another, by emitting a
+postponed instruction or making a register live, so the slicing is redone
+and the phase repeats until a pass produces nothing.  It terminates because
+each repetition leaves more values live in registers.
+
+Producing a value can also uncover a contradiction latent in an edge's
+manifest: some restriction becomes impossible, showing that the edge can
+never be taken.  The predecessor block is then reduced to a lone
+`L2_IMPOSSIBLE_CODE`, or merely ended with one if it is an entry point or a
+loop head, which removes the edge from the merge, and the phase starts over
+with the edges that remain.  If none remains, the merge block is left
+unreachable, with no code generated in it, and is removed as dead code.  If
+one remains and phis are not forced, the new manifest simply adopts its
+manifest.
+
+**Phase two: construction.**  The edges now agree on how each slice is
+supplied, so building the new manifest generates nothing but phis.  Each
+slice becomes a class restricted to the union of the edges' restrictions,
+or for a semantic constant, to that constant.  A slice supplied in
+registers keeps every register that holds it on every edge, of any kind,
+and gets a phi of its chosen kind unless one of those registers is of that
+kind.  At a loop head no registers are kept, and the phi is always
+created.  A postponed slice gets an instruction merged from the edges',
+still postponed.  These are recorded after every class exists, so each is
+indexed under the classes it reads.
 
 Binding each new class's members rebuilds the index of users, so it never
 needs to be carried across a merge separately.
 
 ### Implicit values
 
-A group is implicit on an edge when that edge holds it in no register of
-any kind and has no postponed instruction for it, but can produce it by an
-invocation of an `Isolated` primitive in its class, as after its
-postponement was [elided](#elided-postponement).  When a group is implicit
-on every edge, the same invocation produces it on every edge, so nothing
-needs to be produced before the merge, and no phi is needed to combine
-what the edges produced.  The group becomes a class of the new manifest
-with no registers and no postponed instruction, restricted to the union of
-the edges' restrictions, and is produced once, after the merge, wherever it
-is first read.
+A group is implicit at a merge when no edge holds it in a register of any
+kind, the edges do not all have equivalent postponed instructions for it,
+and it can be produced by an invocation of an `Isolated` primitive in its
+class, as after its postponement was [elided](#elided-postponement).  An
+edge may have a postponed instruction for it only if that instruction
+merely runs the same invocation (`canBeLeftBehindAtMerge`), which the edge
+then leaves behind, since running the invocation after the merge does the
+same thing.  The same invocation produces the group on every edge,
+so nothing needs to be produced before the merge, and no phi is needed to
+combine what the edges produced.  The group becomes a class of the new
+manifest with no registers and no postponed instruction, restricted to the
+union of the edges' restrictions, and is produced once, after the merge,
+wherever it is first read.
 
 Populating it in a register kind instead would produce it on every incoming
 edge, each copy computing the same thing, and add a phi merely to rejoin
@@ -560,14 +596,23 @@ them; were the edges' copies postponed again in a later regeneration, they
 would still not be recognized as one computation, since nothing records
 them.
 
+Any other postponed instruction is better than the invocation, and is never
+left behind.  A primitive that generates code in place of its invocation,
+such as unboxed division, typically ends one path with a postponed
+`L2_BIT_LOGIC_OP` and another with a fallback to the invocation itself,
+whose postponement is elided.  Carrying the group past the merge where those
+paths meet would discard the unboxed arithmetic in favor of the general
+invocation, and the same would happen to any later expansion of that
+invocation, at its own merge.  Such a group is supplied in registers
+instead, each edge producing it in its own way.
+
 The group can be carried only if the new manifest can produce it, which
-needs every argument of one of its invocations to be producible there.  An
-argument may itself be an implicit group, so the implicit groups are
-carried in rounds, each carrying those whose invocations' arguments are
-now producible.  A group whose arguments never become producible, because
-one did not survive the merge, is populated in a register kind like any
-other.  At a loop head, where phis are forced, nothing is carried
-implicitly.
+needs every argument of one of its invocations to be producible there.
+Every slice that survives the merge is producible in the new manifest,
+whichever way it is supplied, so it suffices that each argument survives,
+or is a semantic constant.  A group with an argument that does not survive
+is supplied in registers like any other.  At a loop head, where phis are
+forced, nothing is carried implicitly.
 
 In the register-connected modes, there are no postponed instructions, and
 the merge is computed from the registers common to the incoming edges.

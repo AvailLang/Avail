@@ -132,8 +132,7 @@ object P_SetValue : PrimitiveIsolated2(
 
 		// Emit the failure path.  Simply invoke the primitive function.
 		startBlock(failure)
-		callSite.generateGeneralFunctionInvocation(
-			functionToCallReg, false, arguments)
+		callSite.generateFallback(arguments)
 
 		// End with the success block.  Note that the failure path could have
 		// also made it to the callSite's after-everything block if the

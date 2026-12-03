@@ -559,8 +559,7 @@ constructor(
 		val splitter = ShiftedHashSplitter(
 			rightShift = bestShift,
 			lowMask = mask,
-			splitPoints = (1 .. mask).toList(),
-			activeInts = (0 .. mask).toList())
+			splitPoints = (1 .. mask).toList())
 		val newEdges = (0 .. mask).map { index ->
 			val pair = targetsByShiftedHash[index]
 			L2PcOperand(

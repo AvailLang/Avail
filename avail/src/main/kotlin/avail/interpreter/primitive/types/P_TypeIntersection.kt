@@ -105,7 +105,6 @@ object P_TypeIntersection : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 	}
 
 	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand)
 	{
@@ -133,6 +132,6 @@ object P_TypeIntersection : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 		moveSource?.let { source ->
 			move(source.semanticValue(), result.semanticValues())
 		}
-		emitBasicInfalliblePrimitive(rawFunction, arguments, result)
+		emitBasicInfalliblePrimitive(arguments, result)
 	}
 }

@@ -39,7 +39,6 @@ import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types
 import avail.descriptor.types.TypeTag
-import avail.descriptor.types.TypeTag.BOTTOM_TYPE_TAG
 import avail.descriptor.types.TypeTag.Companion.tagFromOrdinal
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadIntOperand
@@ -48,30 +47,24 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionF
 import avail.optimizer.PostPhiData
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.L2SplitCondition.Companion.typeRestrictionConditions
-import avail.optimizer.manifest.L2ValueManifest
-import kotlin.math.max
-import kotlin.math.min
 
 /**
- * Used for splitting control flow based on some value's tag.
+ * Used for splitting control flow based on some value's [TypeTag] ordinal.
+ *
+ * Each outbound edge learns only the range of ordinals that leads along it
+ * (see [AbstractMultiWaySplitter.populateEdgeManifests]), from which the
+ * manifest narrows the value whose tag it is.  A span of ordinals already
+ * covers a tag and its descendants, so the range says all that the tag would.
  *
  * @constructor
- *   Create a [TagSplitter] with the given N-1 split points and N optional
- *   [TypeTag]s used to re-strengthen the outbound edges on regeneration.
+ *   Create a [TagSplitter] with the given split points.
  * @param splitPoints
- *   The ascending [Int]s used to look up the tag ordinal.
- * @param edgeTags The edge tags.
+ *   The ascending tag ordinals at which the dispatch tests "≥".
  */
 class TagSplitter(
-	splitPoints: List<Int>,
-	private val edgeTags: List<TypeTag?>
+	splitPoints: List<Int>
 ) : AbstractMultiWaySplitter(splitPoints)
 {
-	init
-	{
-		assert(splitPoints.size == edgeTags.size - 1)
-	}
-
 	override fun toString(): String = "tag splits: $splitPoints"
 
 	/**
@@ -127,50 +120,9 @@ class TagSplitter(
 		}
 	}
 
-	/**
-	 * Also update the [edgeTags] in the new instance to have the same structure
-	 * as [newEdges].
-	 */
-	override fun cloneForReducedEdges(
-		oldEdges: List<L2PcOperand>,
-		newEdges: List<L2PcOperand>,
+	override fun cloneWithSplitPoints(
 		newSplitPoints: List<Int>
-	): TagSplitter
-	{
-		assert(oldEdges.size == edgeTags.size)
-		val newTags = (oldEdges zip edgeTags)
-			.filter { (edge, _) -> edge in newEdges }
-			.map(Pair<*, TypeTag?>::second)
-		return TagSplitter(newSplitPoints, newTags)
-	}
-
-	/**
-	 * Adjust the original value that the tag was extracted from.
-	 */
-	override fun populateEdgeManifests(
-		readInt: L2ReadIntOperand,
-		edges: List<L2PcOperand>,
-		manifest: L2ValueManifest)
-	{
-		val intValue = readInt.semanticValue()
-		val bottomOrdinal = BOTTOM_TYPE_TAG.ordinal
-		(edges zip edgeTags).forEachIndexed { i, (edge, tag) ->
-			val edgeManifest = edge.manifest()
-			var low = if (i > 0) splitPoints[i - 1] else 0
-			var high =
-				if (i < splitPoints.size) splitPoints[i] - 1 else bottomOrdinal
-			tag?.let {
-				low = max(low, tag.ordinal)
-				high = min(high, tag.highOrdinal)
-			}
-			edgeManifest.updateRestriction(intValue) {
-				intersectionWithType(inclusive(low, high))
-			}
-		}
-		// The semantic value for the int tag and the semantic value for the
-		// value that's the source of that tag are already automatically updated
-		// in lockstep by the manifest, so there's nothing more to do here.
-	}
+	): TagSplitter = TagSplitter(newSplitPoints)
 
 	override fun leftAndRightTargetNames(
 		restriction: TypeRestriction,

@@ -35,10 +35,8 @@ import avail.descriptor.numbers.AbstractNumberDescriptor
 import avail.descriptor.numbers.AbstractNumberDescriptor.Companion.binaryNumericOperationTypeBound
 import avail.descriptor.numbers.InfinityDescriptor.Companion.negativeInfinity
 import avail.descriptor.numbers.InfinityDescriptor.Companion.positiveInfinity
-import avail.descriptor.numbers.IntegerDescriptor.Companion.one
 import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_Number.Companion.equalsInt
-import avail.descriptor.representation.A_Number.Companion.minusCanDestroy
 import avail.descriptor.representation.A_Number.Companion.plusCanDestroy
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_Type
@@ -51,7 +49,7 @@ import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumer
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.extendedIntegers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeType
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeTypeWithInfinities
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.NUMBER
 import avail.exceptions.ArithmeticException
 import avail.exceptions.AvailErrorCode.E_CANNOT_ADD_UNLIKE_INFINITIES
@@ -63,18 +61,15 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionF
 import avail.interpreter.levelTwo.operation.numbers.L2_ADD_INT_TO_INT
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.BitOperation.Add
-import avail.interpreter.levelTwo.operation.numbers.L2_BOX_INT
 import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
-import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2GeneratorInterface
-import avail.optimizer.L2GeneratorInterface.Companion.readTwoInts
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticValue
 import avail.optimizer.values.L2SemanticValue.Companion.primitiveInvocation
@@ -130,11 +125,8 @@ object P_Addition : PrimitiveIsolated2(CanInline), Foldable
 					positiveInfinity.isInstanceOf(aType)
 						|| positiveInfinity.isInstanceOf(bType)
 				return restrictionForType(
-					integerRangeType(
-						low.minusCanDestroy(one, false),
-						includesNegativeInfinity,
-						high.plusCanDestroy(one, false),
-						includesInfinity))
+					integerRangeTypeWithInfinities(
+						low, high, includesNegativeInfinity, includesInfinity))
 			}
 		}
 		catch (e: ArithmeticException)
@@ -165,16 +157,12 @@ object P_Addition : PrimitiveIsolated2(CanInline), Foldable
 		}
 	}
 
-	override fun L2GeneratorInterface.tryToGenerateSpecialPrimitiveInvocation(
-		functionToCallReg: L2ReadBoxedOperand,
-		rawFunction: A_RawFunction,
+	override fun L2GeneratorInterface.tryToGenerateInPlace(
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		callSite: L2CallSite
 	): Boolean = attemptToGenerateTwoIntToIntPrimitive(
 		callSite,
-		functionToCallReg,
-		rawFunction,
 		arguments,
 		argumentTypes,
 		ifOutputIsInt = {
@@ -192,7 +180,6 @@ object P_Addition : PrimitiveIsolated2(CanInline), Foldable
 		range = i64)
 
 	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand)
 	{
@@ -206,7 +193,7 @@ object P_Addition : PrimitiveIsolated2(CanInline), Foldable
 		val const2 = restriction2.constantOrNull
 
 		val resultRestriction = result.restriction().intersection(
-			guaranteedRestriction(rawFunction, listOf(arg1.type, arg2.type)))
+			guaranteedRestriction(null, listOf(arg1.type, arg2.type)))
 		val resultType = resultRestriction.type
 		if (resultType.isIntegerRangeType &&
 			resultType.lowerBound.equals(resultType.upperBound))
@@ -229,8 +216,8 @@ object P_Addition : PrimitiveIsolated2(CanInline), Foldable
 		}
 
 		// Only check for identities if the inputs are extended integers.
-		if (!restriction1.containedByType(extendedIntegers)
-			|| !restriction2.containedByType(extendedIntegers))
+		if (restriction1.containedByType(extendedIntegers)
+			&& restriction2.containedByType(extendedIntegers))
 		{
 			if (const1.notNullAnd { equalsInt(0) })
 			{
@@ -248,31 +235,8 @@ object P_Addition : PrimitiveIsolated2(CanInline), Foldable
 			//  every value was an integer, and commute/associate all the
 			//  constants together, folding them.
 		}
-
-		// Only further optimize if the inputs and output fit in longs.
-		if (!restriction1.containedByType(i64)
-			|| !restriction2.containedByType(i64)
-			|| !resultRestriction.containedByType(i64))
-		{
-			emitBasicInfalliblePrimitive(rawFunction, arguments, result)
-			return
-		}
-
-		// Replace with a non-overflowing i64 addition.
-		val unreachable = L2BasicBlock("should not reach")
-		val intWrite = intWrite(result.semanticValues(), resultRestriction)
-		val (int1, int2) = readTwoInts(
-			arg1.semanticValue(),
-			arg2.semanticValue(),
-			unreachable,
-			i64
-		) ?: return
-		+L2_BIT_LOGIC_OP(Add, int1, int2, intWrite)
-		// Unbox it, in case something needs it unboxed downstream.
-		+L2_BOX_INT(
-			readIntNoFail(intWrite.pickSemanticValue()),
-			result)
-		assert(!unreachable.currentlyReachable())
+		// Otherwise generate the unboxed forms, if the types allow.
+		emitExpandedInfalliblePrimitive(arguments, result)
 	}
 
 	override fun propagateManifestRestrictions(

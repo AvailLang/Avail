@@ -106,7 +106,6 @@ import avail.interpreter.levelTwo.operation.L2_ENTER_FREEZE
 import avail.interpreter.levelTwo.operation.L2_FALL_BACK_TO_L1
 import avail.interpreter.levelTwo.operation.L2_INLINED_FALL_BACK_TO_L1
 import avail.interpreter.levelTwo.operation.L2_INVOKE
-import avail.interpreter.levelTwo.operation.L2_INVOKE_CONSTANT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT_BOXED
 import avail.interpreter.levelTwo.operation.L2_PHI
@@ -192,9 +191,7 @@ class InliningTest
 
 	/** Answer whether the receiver's optimized chunk invokes any function. */
 	private val A_RawFunction.invokesAFunction: Boolean
-		get() = l2Instructions.any {
-			it is L2_INVOKE || it is L2_INVOKE_CONSTANT_FUNCTION
-		}
+		get() = l2Instructions.any { it is L2_INVOKE }
 
 	/**
 	 * Callees are embedded one inside another at most twenty deep.  Each of a

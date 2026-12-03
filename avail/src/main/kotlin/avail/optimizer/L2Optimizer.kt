@@ -54,6 +54,7 @@ import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteOperand
 import avail.interpreter.levelTwo.operation.L2ConditionalJump
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
+import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_MAKE_IMMUTABLE
@@ -63,6 +64,7 @@ import avail.interpreter.levelTwo.operation.L2_NOP
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
 import avail.interpreter.levelTwo.operation.L2_STRIP_MANIFEST
+import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
 import avail.interpreter.levelTwo.operation.numbers.L2_RECYCLE_IF_MUTABLE
 import avail.interpreter.levelTwo.operation.tuples.L2_APPEND_TO_TUPLE
@@ -2250,6 +2252,24 @@ class L2Optimizer internal constructor(
 	}
 
 	/**
+	 * Check that the finished graph holds no [L2_IMPOSSIBLE_CODE].  Each one
+	 * propagates back until it removes the branch edge or the call that led to
+	 * it, or until it reaches a
+	 * [reachability barrier][L2BasicBlock.isBehindReachabilityBarrier], where
+	 * it becomes an [L2_UNREACHABLE_CODE].  One that remains was never
+	 * propagated.
+	 */
+	private fun checkNoImpossibleCode()
+	{
+		blocks.forEach { block ->
+			assert(block.instructions().none { it is L2_IMPOSSIBLE_CODE }) {
+				"Impossible code was not propagated out of block " +
+					block.name()
+			}
+		}
+	}
+
+	/**
 	 * Perform a basic sanity check on the instruction graph.
 	 *
 	 * @param interpreter
@@ -2404,6 +2424,7 @@ class L2Optimizer internal constructor(
 					base)
 			}
 		}
+		if (shouldSanityCheck) checkNoImpossibleCode()
 	}
 
 	companion object

@@ -31,6 +31,8 @@
  */
 package avail.interpreter.levelTwo.operation
 
+import avail.interpreter.levelTwo.L2Instruction
+import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.JVMTranslator
@@ -49,8 +51,16 @@ import org.objectweb.asm.Opcodes
  * Any block that leads only to [L2_IMPOSSIBLE_CODE] can be replaced with a
  * block that holds just the [L2_IMPOSSIBLE_CODE].  A conditional two-way branch
  * to such a block along one of its edges can be replaced with an unconditional
- * jump to the other branch.  Applying these two reductions repeatedly will
- * cause all [L2_IMPOSSIBLE_CODE] instructions to be removed from the graph.
+ * jump to the other branch.  An instruction whose
+ * [deciding edges][L2Instruction.reachabilityDecidingEdges] all lead to it is
+ * itself impossible.
+ *
+ * Propagation stops at a
+ * [reachability barrier][L2PcOperand.isReachabilityBarrier], such as the
+ * return edge of a call, since a contradiction found after the call may stem
+ * from what the call produced, and can't remove the call.  A block behind such
+ * a barrier ends in an [L2_UNREACHABLE_CODE] instead.  Applying these
+ * reductions repeatedly removes every [L2_IMPOSSIBLE_CODE] from the graph.
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  * @author Todd L Smith &lt;todd@availlang.org&gt;

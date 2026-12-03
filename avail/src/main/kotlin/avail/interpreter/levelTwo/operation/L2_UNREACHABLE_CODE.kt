@@ -31,6 +31,7 @@
  */
 package avail.interpreter.levelTwo.operation
 
+import avail.optimizer.L2BasicBlock
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.JVMTranslator
@@ -40,7 +41,13 @@ import org.objectweb.asm.Opcodes
 /**
  * This instruction should never be reached.  Stop the VM if it is.  We need the
  * instruction for dealing with labels that should never be jumped to, but still
- * need to be provided for symmetry reasons.
+ * need to be provided for symmetry reasons, and after calls that can't return.
+ *
+ * It also ends a block whose contradiction can't be propagated back past a
+ * [reachability barrier][L2BasicBlock.isBehindReachabilityBarrier], such as a
+ * block on the return path of a call whose result contradicts what follows.
+ * The contradiction shows that the call never returns there, but not that the
+ * call can't be made, so it stands in for an [L2_IMPOSSIBLE_CODE] there.
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  * @author Todd L Smith &lt;todd@availlang.org&gt;

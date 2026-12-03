@@ -34,6 +34,7 @@ package avail.interpreter.levelTwo.operation.dispatch
 
 import avail.descriptor.objects.ObjectLayoutVariant
 import avail.descriptor.representation.A_Number.Companion.extractInt
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.TypeTag
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
@@ -172,7 +173,7 @@ constructor(
 	): L2Instruction
 	{
 		edges.forEach { edge -> edge.setManifestToCloneOf(manifest) }
-		populateEdgeManifests(readValue, edges, manifest)
+		populateEdgeManifests(readValue, edges)
 		val possibleEdges = edges.filterNot { edge ->
 			edge.manifest().hasImpossibleRestriction
 				|| edge.manifest().restrictionFor(readValue.semanticValue())
@@ -205,39 +206,68 @@ constructor(
 					ifFalse = edgeTo(edges[0].targetBlock()))
 			}
 		}
-		// Let impossible edges share a target path with one of their neighbors,
-		// since they can't actually be reached by the condition that the
-		// impossible edge had.
-		val newEdges = mutableListOf<L2PcOperand>()
-		val newSplits = mutableListOf<Int>()
-		edges.forEachIndexed { i, edge ->
-			if (edge in possibleEdges)
-			{
-				if (newEdges.isEmpty() ||
-					edge.targetBlockSkippingBareJumps() !=
-					newEdges.last().targetBlockSkippingBareJumps())
-				{
-					// Preserve the edge.
-					newEdges.add(edge)
-					if (i < splitPoints.size)
-					{
-						newSplits.add(splitPoints[i])
-					}
-					else
-					{
-						// Dummy value, will be removed.
-						newSplits.add(Int.MIN_VALUE)
-					}
-				}
-			}
-		}
-		newSplits.removeLast()
-		assert(newSplits.size == newEdges.size - 1)
-		val newSplitter = cloneForReducedEdges(edges, newEdges, newSplits)
+		val (newEdges, newSplits) = reducedEdgesAndSplits(edges, possibleEdges)
+		// Adding the jump gives each kept edge a fresh copy of the current
+		// manifest, which the new splitter narrows, when generating by
+		// semantic value, for the range the edge now covers (see
+		// [L2_MULTIWAY_JUMP.instructionWasAdded]).
+		val newSplitter = cloneWithSplitPoints(newSplits)
 		return L2_MULTIWAY_JUMP(
 			readValue,
 			L2ArbitraryConstantOperand(newSplitter),
 			L2PcVectorOperand(newEdges))
+	}
+
+	/**
+	 * Answer the edges that remain when each impossible edge, and each edge
+	 * leading where the previous remaining edge leads, is merged into a
+	 * neighbor, along with the split points that separate the remaining
+	 * edges.
+	 *
+	 * A merged edge's range widens the previous remaining edge's range, so
+	 * every int still leads where it led before, unless it was impossible.  The
+	 * values of an impossible edge's range cannot occur, so either neighbor may
+	 * take them; an impossible edge before every remaining edge is taken by the
+	 * first remaining edge, whose range starts at zero.
+	 *
+	 * @param edges
+	 *   The [L2PcOperand]s separated by the [splitPoints].
+	 * @param possibleEdges
+	 *   The edges that can be taken.  There must be at least one.
+	 * @return
+	 *   The remaining edges, and the ascending split points between them.
+	 */
+	internal fun reducedEdgesAndSplits(
+		edges: List<L2PcOperand>,
+		possibleEdges: Set<L2PcOperand>
+	): Pair<List<L2PcOperand>, List<Int>>
+	{
+		assert(edges.size == splitPoints.size + 1)
+		val newEdges = mutableListOf<L2PcOperand>()
+		// Each remaining edge's upper bound, with a placeholder for the last
+		// edge, which has none.
+		val upperBounds = mutableListOf<Int>()
+		edges.forEachIndexed { i, edge ->
+			val upper =
+				if (i < splitPoints.size) splitPoints[i] else Int.MIN_VALUE
+			val merges = edge !in possibleEdges
+				|| (newEdges.isNotEmpty()
+					&& edge.targetBlockSkippingBareJumps() ==
+						newEdges.last().targetBlockSkippingBareJumps())
+			when
+			{
+				!merges ->
+				{
+					newEdges.add(edge)
+					upperBounds.add(upper)
+				}
+				newEdges.isNotEmpty() ->
+					upperBounds[upperBounds.lastIndex] = upper
+			}
+		}
+		upperBounds.removeLast()
+		assert(upperBounds.size == newEdges.size - 1)
+		return newEdges to upperBounds
 	}
 
 	/**
@@ -262,34 +292,53 @@ constructor(
 	}
 
 	/**
-	 * Create a new instance like the receiver, but based on the possibly
-	 * reduced list of edges and split points.
+	 * Create a new instance like the receiver, but with the given split points,
+	 * which separate a possibly reduced list of edges.
 	 *
-	 * @param oldEdges
-	 *   The edges that match up with the receiver.
-	 * @param newEdges
-	 *   The possibly reduced list of edges for the new instance.
 	 * @param newSplitPoints
-	 *   The possible reduced sorted list of [Int]s at which to test "≥".
+	 *   The ascending [Int]s at which to test "≥".
 	 * @return
 	 *   The new [AbstractMultiWaySplitter].
 	 */
-	abstract fun cloneForReducedEdges(
-		oldEdges: List<L2PcOperand>,
-		newEdges: List<L2PcOperand>,
+	abstract fun cloneWithSplitPoints(
 		newSplitPoints: List<Int>
 	): AbstractMultiWaySplitter
 
 	/**
-	 * Construct the manifest in each of the given edges, which correspond to
-	 * the int regions delineated by this splitter's [splitPoints].  The edges
-	 * at this point have all gotten manifests that are a clone of the
-	 * generator's current manifest.
+	 * Restrict the dispatched int along each of the given edges to the range
+	 * of ints that leads along it, as delineated by the [splitPoints].  The
+	 * edges at this point have all gotten manifests that are a clone of the
+	 * generator's current manifest, so an edge learns which of the ints that
+	 * could reach the dispatch lead along it, and nothing more.  The manifest
+	 * propagates that to the value the int was computed from, such as the
+	 * object whose variant id it is, or the value whose tag ordinal it is.
+	 *
+	 * Nothing else is carried from one generation of the dispatch to the next.
+	 * An edge's range may have widened when its neighbors merged into it (see
+	 * [reducedEdgesAndSplits]), and the values that can reach the dispatch may
+	 * differ by then, so only the range is still true.
+	 *
+	 * @param readInt
+	 *   The [L2ReadIntOperand] on which the dispatch is made.
+	 * @param edges
+	 *   The [L2PcOperand]s separated by the [splitPoints].
 	 */
-	abstract fun populateEdgeManifests(
+	fun populateEdgeManifests(
 		readInt: L2ReadIntOperand,
-		edges: List<L2PcOperand>,
-		manifest: L2ValueManifest)
+		edges: List<L2PcOperand>)
+	{
+		assert(edges.size == splitPoints.size + 1)
+		val intValue = readInt.semanticValue()
+		edges.forEachIndexed { i, edge ->
+			val low = if (i > 0) splitPoints[i - 1] else Int.MIN_VALUE
+			val high =
+				if (i < splitPoints.size) splitPoints[i] - 1
+				else Int.MAX_VALUE
+			edge.manifest().updateRestriction(intValue) {
+				intersectionWithType(inclusive(low, high))
+			}
+		}
+	}
 
 	fun originalValueSource(
 		readInt: L2ReadIntOperand

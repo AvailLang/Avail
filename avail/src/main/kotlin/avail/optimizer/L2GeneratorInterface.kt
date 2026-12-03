@@ -72,6 +72,7 @@ import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_EXIT_FREEZE
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW
+import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_KIND_OF_OBJECT
@@ -80,6 +81,7 @@ import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
 import avail.interpreter.levelTwo.operation.L2_MOVE_OUTER_VARIABLE
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_STRIP_MANIFEST
+import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.interpreter.levelTwo.operation.NumericComparator
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_AT_CONSTANT
 import avail.interpreter.levelTwo.register.BOXED_KIND
@@ -108,6 +110,7 @@ import avail.optimizer.reoptimizer.L2Regenerator
 import avail.optimizer.values.Frame
 import avail.optimizer.values.L2SemanticValue
 import avail.utility.cast
+import avail.utility.notNullAnd
 import avail.utility.structures.EnumMap
 
 /**
@@ -655,6 +658,16 @@ interface L2GeneratorInterface : L2Visualizable
 	fun currentBlock(): L2BasicBlock = currentBlockOrNull()!!
 
 	/**
+	 * Stop generating code in the current [L2BasicBlock], which lost every
+	 * predecessor while it was being started, because each was found never to
+	 * be taken (see [L2ValueManifest.populateForMerge]).  Afterward there is
+	 * no current block, so nothing is generated until the next block is
+	 * started.  The abandoned block is unreachable, and is removed as dead
+	 * code.
+	 */
+	fun abandonCurrentBlock()
+
+	/**
 	 * Start code regeneration for the given [L2BasicBlock].  This is not a loop
 	 * head, so ensure all predecessor blocks have already finished generation.
 	 *
@@ -831,9 +844,11 @@ interface L2GeneratorInterface : L2Visualizable
 	 *  * a [Foldable] primitive whose invocation is already known reuses it,
 	 *  * a foldable primitive with constant arguments is folded,
 	 *  * the primitive generates its own code in place of the call (see
-	 *    [Primitive.tryToGenerateSpecialPrimitiveInvocation]), or
+	 *    [Primitive.tryToGenerateSpecialPrimitiveInvocation]), if
+	 *    [canExpand], or
 	 *  * it is run directly where it cannot fail (see
-	 *    [Primitive.tryToGenerateGeneralPrimitiveInvocation]).
+	 *    [Primitive.tryToGenerateGeneralPrimitiveInvocation]), and the run
+	 *    may generate code in place of itself later only if [canExpand].
 	 *
 	 * @param functionToCall
 	 *   The register holding the function.
@@ -845,6 +860,10 @@ interface L2GeneratorInterface : L2Visualizable
 	 *   The registers supplying the arguments.
 	 * @param callSite
 	 *   The [L2CallSite] through which each completing path ends.
+	 * @param canExpand
+	 *   Whether the primitive may generate its own code in place of the call.
+	 *   It is `false` for a call that is a primitive's fallback to itself (see
+	 *   [L2_INVOKE.canExpand]), which may still be folded or run directly.
 	 * @return
 	 *   Whether code was generated, leaving the generator unreachable.
 	 */
@@ -853,7 +872,8 @@ interface L2GeneratorInterface : L2Visualizable
 		rawFunction: A_RawFunction,
 		primitive: Primitive,
 		arguments: List<L2ReadBoxedOperand>,
-		callSite: L2CallSite
+		callSite: L2CallSite,
+		canExpand: Boolean
 	): Boolean
 	{
 		val argsTupleType = rawFunction.functionType().argsTupleType
@@ -891,14 +911,19 @@ interface L2GeneratorInterface : L2Visualizable
 			}
 		}
 		val generated = primitive.run {
-			tryToGenerateSpecialPrimitiveInvocation(
-				functionToCall,
+			(canExpand
+				&& tryToGenerateSpecialPrimitiveInvocation(
+					functionToCall,
+					rawFunction,
+					narrowedArguments,
+					narrowedTypes,
+					callSite))
+			|| tryToGenerateGeneralPrimitiveInvocation(
 				rawFunction,
 				narrowedArguments,
 				narrowedTypes,
-				callSite)
-			|| tryToGenerateGeneralPrimitiveInvocation(
-				rawFunction, narrowedArguments, narrowedTypes, callSite)
+				callSite,
+				canExpand)
 		}
 		// A primitive that generated code must have ended every path through
 		// the call site.
@@ -1199,11 +1224,28 @@ interface L2GeneratorInterface : L2Visualizable
 	 * sole edge's manifest.
 	 *
 	 * Do this for each (semantic value, kind) pair in the iterable.
+	 *
+	 * Generating the values can uncover a contradiction latent in the edge's
+	 * manifest, showing that the edge can never be taken.  The predecessor
+	 * block is then reduced to a lone [L2_IMPOSSIBLE_CODE], which removes the
+	 * edge from its target's predecessors, and the answer is `false`.  A
+	 * control flow merge that loses a predecessor this way starts over with
+	 * the predecessors that remain.
+	 *
+	 * @param edge
+	 *   The [L2PcOperand] before which to generate the values.
+	 * @param semanticValuesAndKinds
+	 *   The [L2SemanticValue]s to make live along the edge, each with the
+	 *   [RegisterKind] in which to make it live.
+	 * @return
+	 *   `true` if the edge survived, or `false` if it was removed because it
+	 *   can never be taken.
 	 */
 	fun forcePostponedTranslationsBeforeEdge(
 		edge: L2PcOperand,
 		semanticValuesAndKinds:
-			Iterable<Pair<L2SemanticValue, RegisterKind<*>>>)
+			Iterable<Pair<L2SemanticValue, RegisterKind<*>>>
+	): Boolean
 
 	/**
 	 * Split the given edge into two, with a new block in the middle.  Given the
@@ -1237,10 +1279,18 @@ interface L2GeneratorInterface : L2Visualizable
 	 * of generating code retroactively before an existing edge, we must not
 	 * destroy that edge, so use an [L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW]
 	 * which doesn't itself alter control flow.
+	 *
+	 * If the current block is behind a
+	 * [reachability barrier][L2BasicBlock.isBehindReachabilityBarrier], such
+	 * as on the return path of a call, the contradiction can't remove anything
+	 * before the barrier, so the position is simply a dead end, and we use an
+	 * [L2_UNREACHABLE_CODE].
 	 */
 	fun impossibleCodeInstruction(): L2Instruction = when
 	{
 		isGeneratingRetroactively -> L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW()
+		currentBlockOrNull().notNullAnd { isBehindReachabilityBarrier } ->
+			L2_UNREACHABLE_CODE()
 		else -> L2_IMPOSSIBLE_CODE()
 	}
 

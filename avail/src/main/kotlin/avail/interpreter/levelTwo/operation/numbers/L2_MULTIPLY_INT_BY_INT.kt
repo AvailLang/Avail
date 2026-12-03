@@ -69,6 +69,7 @@ import avail.interpreter.primitive.numbers.P_Division
 import avail.interpreter.primitive.numbers.P_Multiplication
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
+import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticPrimitiveInvocation
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
@@ -92,6 +93,23 @@ class L2_MULTIPLY_INT_BY_INT(
 {
 	// It jumps if the result doesn't fit in an int.
 	override val hasSideEffect get() = true
+
+	override fun instructionWasAdded(
+		manifest: L2ValueManifest
+	): Unit = manifest.run {
+		super.instructionWasAdded(manifest)
+		// The product overflowed, so it is one of the possible products
+		// outside i64.  Recording that lets the code along the overflow path,
+		// such as a fallback to the boxed multiplication, know not to try i64
+		// again.
+		val products =
+			P_Multiplication.binaryBound(multiplicand.type, multiplier.type)
+		product.semanticValues().forEach { semanticProduct ->
+			outOfRange.manifest().updateRestriction(semanticProduct) {
+				intersectionWithType(products).minusType(i64)
+			}
+		}
+	}
 
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
@@ -134,8 +152,9 @@ class L2_MULTIPLY_INT_BY_INT(
 			jumpTo(outOfRange.targetBlock())
 			return
 		}
-		var range = P_Multiplication.binaryBound(
-			multiplicand.type, multiplier.type)
+		var range = currentManifest.narrowedType(
+			product.semanticValues(),
+			P_Multiplication.binaryBound(multiplicand.type, multiplier.type))
 		// The result isn't a constant.  See if it has the form (y / x) * x.
 		for ((a, b) in
 			listOf(multiplicand to multiplier, multiplier to multiplicand))

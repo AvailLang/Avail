@@ -32,7 +32,6 @@
 package avail.interpreter.primitive.tuples
 
 import avail.descriptor.representation.A_BasicObject
-import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_Tuple
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.instance
@@ -81,15 +80,14 @@ object P_TupleTypeSizes : PrimitiveIsolated1(CannotFail, CanInline), Foldable
 		return tupleType.sizeRange
 	}
 
-	override fun L2GeneratorInterface.emitBasicInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
+	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand)
 	{
 		val tupleMetaRestriction = arguments.elements[0].restriction
 		if (tupleMetaRestriction.type.equals(bottomMeta))
 		{
-			// The tuple type is necessrily bottom, so the size range is also
+			// The tuple type is necessarily bottom, so the size range is also
 			// bottom.
 			moveConstant(bottom, result.semanticValues())
 			return
@@ -111,14 +109,10 @@ object P_TupleTypeSizes : PrimitiveIsolated1(CannotFail, CanInline), Foldable
 				result.semanticValues())
 			return
 		}
-		val write = boxedWrite(result.semanticValues(), strongSizeRestriction)
-		+when (rawFunction)
-		{
-			null -> L2_RUN_INFALLIBLE_PRIMITIVE(
-				this@P_TupleTypeSizes, arguments, write)
-			else -> L2_RUN_INFALLIBLE_PRIMITIVE(
-				rawFunction, this@P_TupleTypeSizes, arguments, write)
-		}
+		+L2_RUN_INFALLIBLE_PRIMITIVE(
+			this@P_TupleTypeSizes,
+			arguments,
+			boxedWrite(result.semanticValues(), strongSizeRestriction))
 	}
 
 	override fun PostPhiData.interestingSplitConditions(

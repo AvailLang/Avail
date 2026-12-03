@@ -64,6 +64,7 @@ import avail.descriptor.representation.A_Tuple.Companion.tupleSize
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.argsTupleType
 import avail.descriptor.representation.A_Type.Companion.instance
+import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.typeAtIndex
 import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.A_Variable
@@ -159,7 +160,6 @@ import avail.interpreter.levelTwo.operation.L2_ENTER_FREEZE
 import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK_FOR_CALL
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_INVOKE
-import avail.interpreter.levelTwo.operation.L2_INVOKE_CONSTANT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
@@ -1305,7 +1305,7 @@ class SimpleOptimizerTest
 			it.basicBlock().isCold
 		}
 		assertTrue(
-			warm.none { it is L2_INVOKE || it is L2_INVOKE_CONSTANT_FUNCTION },
+			warm.none { it is L2_INVOKE },
 			"Expected no call of the closure: $warm")
 		assertTrue(
 			warm.none {
@@ -1361,7 +1361,9 @@ class SimpleOptimizerTest
 			},
 			"Expected only the dispatch's cold fallback lookup: $instructions")
 		assertTrue(
-			instructions.none { it is L2_INVOKE_CONSTANT_FUNCTION },
+			instructions
+				.filterIsInstance<L2_INVOKE>()
+				.none { helper.knownFunctionOf(it) !== null },
 			"Expected each arm to answer in place: $instructions")
 		assertTrue(
 			instructions.count { it is L2_INVOKE } <= lookups.size,
@@ -1423,8 +1425,8 @@ class SimpleOptimizerTest
 			"Expected the other definition's result to be checked: " +
 				"$instructions")
 		val guaranteedCalls = instructions
-			.filterIsInstance<L2_INVOKE_CONSTANT_FUNCTION>()
-			.filter { it.constantFunction.constant.equals(guaranteed) }
+			.filterIsInstance<L2_INVOKE>()
+			.filter { helper.knownFunctionOf(it)?.equals(guaranteed) == true }
 		assertTrue(
 			guaranteedCalls.isNotEmpty(),
 			"Expected a call of the guaranteeing definition: $instructions")
@@ -1505,9 +1507,7 @@ class SimpleOptimizerTest
 			"Expected the boolean not to be tested again: $instructions")
 		assertTrue(
 			instructions.none {
-				it is L2_LOOKUP_BY_VALUES
-					|| it is L2_INVOKE
-					|| it is L2_INVOKE_CONSTANT_FUNCTION
+				it is L2_LOOKUP_BY_VALUES || it is L2_INVOKE
 			},
 			"Expected no lookup or call: $instructions")
 		assertEquals(
@@ -1726,9 +1726,7 @@ class SimpleOptimizerTest
 			"Expected the multiplication not to check for overflow: " +
 				"$instructions")
 		assertTrue(
-			instructions.none {
-				it is L2_INVOKE || it is L2_INVOKE_CONSTANT_FUNCTION
-			},
+			instructions.none { it is L2_INVOKE },
 			"Expected no call: $instructions")
 		val a = (1L shl 62) - 1
 		assertEquals(
@@ -1765,9 +1763,7 @@ class SimpleOptimizerTest
 			instructions.count { it is L2_MULTIPLY_INT_BY_INT },
 			"Expected one unboxed multiplication: $instructions")
 		assertTrue(
-			instructions.none {
-				it is L2_INVOKE || it is L2_INVOKE_CONSTANT_FUNCTION
-			},
+			instructions.none { it is L2_INVOKE },
 			"Expected the boxed multiplication to run directly: " +
 				"$instructions")
 		assertEquals(
@@ -1852,9 +1848,7 @@ class SimpleOptimizerTest
 			"Expected one i64 test per argument: $instructions")
 		assertEquals(
 			expectedCalls,
-			instructions.count {
-				it is L2_INVOKE || it is L2_INVOKE_CONSTANT_FUNCTION
-			},
+			instructions.count { it is L2_INVOKE },
 			"Expected $expectedCalls call(s), on the fallback: $instructions")
 		assertEquals(
 			fromInt(7),
@@ -2061,6 +2055,29 @@ class SimpleOptimizerTest
 			floorDivide,
 			range2 = inclusive(Long.MIN_VALUE, -1L),
 			samples2 = listOf(Long.MIN_VALUE, -(1L shl 40), -3L, -1L))
+	}
+
+	/**
+	 * Check that unboxed addition survives a merge with its own fallback.  A
+	 * whole number may be beyond i64, so unboxing it can fail, falling back
+	 * to the boxed addition, which cannot fail.  Within i64, adding a small
+	 * negative number cannot overflow, so that path adds without a check.
+	 * Where the two paths meet, the sum must still be produced by the
+	 * unboxed addition along its own path, not discarded in favor of running
+	 * the boxed addition after the merge.
+	 */
+	@Test
+	fun testUnboxedAdditionSurvivesMergeWithFallback()
+	{
+		assertTrue(!wholeNumbers.isSubtypeOf(i64))
+		checkBinaryIntegerOperation(
+			"_+_",
+			wholeNumbers,
+			listOf(0L, 1L, 5L, 1L shl 40, Long.MAX_VALUE),
+			{ it.isBitLogicOperation(Add) },
+			BigInteger::add,
+			range2 = inclusive(-5L, -1L),
+			samples2 = listOf(-5L, -3L, -1L))
 	}
 
 	/**
@@ -4595,7 +4612,6 @@ class SimpleOptimizerTest
 		manifest.introduceSynonym(setOf(result), restrictionForType(NUMBER()))
 
 		val instruction = L2_RUN_INFALLIBLE_PRIMITIVE(
-			helper.createDummyRawFunction(returnType = NUMBER()),
 			P_Addition,
 			L2ReadBoxedVectorOperand(
 				listOf(

@@ -32,8 +32,6 @@
 
 package avail.interpreter.levelTwo.operation.dispatch
 
-import avail.descriptor.numbers.IntegerDescriptor.Companion.fromInt
-import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.dispatch.LookupTree
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operand.L2PcOperand
@@ -45,7 +43,6 @@ import avail.optimizer.PostPhiData
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.L2SplitCondition.Companion.existsCondition
 import avail.optimizer.L2SplitCondition.Companion.knownExactlyConditions
-import avail.optimizer.manifest.L2ValueManifest
 import avail.utility.cast
 
 /**
@@ -53,6 +50,11 @@ import avail.utility.cast
  * amount, and masked to include a limited number of low bits.  This is an
  * efficient scheme when there are many specific enumeration values in a
  * [LookupTree].
+ *
+ * Each outbound edge learns only the range of masked, shifted hashes that
+ * leads along it (see [AbstractMultiWaySplitter.populateEdgeManifests]).
+ * Adjacent hashes that lead to the same fallback share an edge, which then
+ * covers all of them.
  *
  * @constructor
  *   Create a [ShiftedHashSplitter] with the given N-1 split points and N
@@ -65,17 +67,11 @@ import avail.utility.cast
  * @param splitPoints
  *   The list of N-1 positions at which "≥" tests can be performed to figure out
  *   which of the N edges to take.
- * @param activeInts
- *   A list of optional [Int]s that correspond to the instruction's edges,
- *   indicating the guaranteed [Int] value if that edge is taken.  If an entry
- *   is `null`, the corresponding edge cannot deduce anything about the value.
- *   This is useful for collapsing adjacent "fallback" paths together.
  */
 class ShiftedHashSplitter constructor(
 	private val rightShift: Int,
 	private val lowMask: Int,
-	splitPoints: List<Int> = (1..lowMask).toList(),
-	private val activeInts: List<Int?>
+	splitPoints: List<Int> = (1..lowMask).toList()
 ) : AbstractMultiWaySplitter(splitPoints)
 {
 	override fun toString(): String = "hashed split (>> $rightShift & $lowMask)"
@@ -141,36 +137,8 @@ class ShiftedHashSplitter constructor(
 		return sourceInstructionOfHash.readOperands.single().cast()
 	}
 
-	override fun cloneForReducedEdges(
-		oldEdges: List<L2PcOperand>,
-		newEdges: List<L2PcOperand>,
+	override fun cloneWithSplitPoints(
 		newSplitPoints: List<Int>
-	): ShiftedHashSplitter
-	{
-		assert(newEdges.size == newSplitPoints.size + 1)
-		val newActiveInts = (oldEdges zip activeInts)
-			.filter { (edge, _) -> edge in newEdges }
-			.map(Pair<*, Int?>::second)
-		return ShiftedHashSplitter(
-			rightShift, lowMask, newSplitPoints, newActiveInts)
-	}
-
-	/**
-	 * Adjust the original value that the hash was extracted from.  The actual
-	 * masked, shifted hash of the value has already been strengthened in each
-	 * edge.
-	 */
-	override fun populateEdgeManifests(
-		readInt: L2ReadIntOperand,
-		edges: List<L2PcOperand>,
-		manifest: L2ValueManifest)
-	{
-		val active = activeInts.filterNotNull()
-		assert(edges.size == active.size)
-		edges.zip(active).forEach { (edge, activeInt) ->
-			edge.manifest().intersectType(
-				readInt.semanticValue(),
-				instanceType(fromInt(activeInt)))
-		}
-	}
+	): ShiftedHashSplitter =
+		ShiftedHashSplitter(rightShift, lowMask, newSplitPoints)
 }

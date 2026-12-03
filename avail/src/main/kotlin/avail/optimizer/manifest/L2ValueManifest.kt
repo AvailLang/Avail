@@ -35,7 +35,7 @@ import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.argsTupleType
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.typeAtIndex
-import avail.descriptor.representation.A_Type.Companion.typeUnion
+import avail.descriptor.representation.A_Type.Companion.typeIntersection
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.DOUBLE
@@ -67,6 +67,7 @@ import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.levelTwo.register.RegisterKind
 import avail.interpreter.primitive.Isolated
 import avail.interpreter.primitive.Primitive
+import avail.interpreter.primitive.types.P_Satisfactions
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2Generator
 import avail.optimizer.L2GeneratorInterface
@@ -1653,10 +1654,7 @@ class L2ValueManifest
 					// The argument is not (yet) known here.  That happens when
 					// a value is named only by something computed from it - a
 					// tag computed for a dispatch on a value that has no
-					// register of its own yet - and at a merge, where
-					// mergeIncomingPostponedInstructions brings a postponed
-					// instruction's result across before populateForMerge
-					// populates the ordinary values.
+					// register of its own yet.
 					introduceSynonym(
 						setOf(argument), argument.defaultRestriction)
 					introducedAnyArgument = true
@@ -1915,6 +1913,29 @@ class L2ValueManifest
 	 */
 	fun hasSemanticValue(semanticValue: L2SemanticValue): Boolean =
 		semanticValue in classOf
+
+	/**
+	 * Answer the given [type], narrowed by what this manifest knows about each
+	 * of the given [L2SemanticValue]s that it knows at all.  The values must
+	 * all denote the same value, such as those of one write.  A value can be
+	 * known before anything produces it, as when an overflow edge records
+	 * that the result it didn't produce lies outside the range.
+	 *
+	 * @param semanticValues
+	 *   The [L2SemanticValue]s denoting the value.
+	 * @param type
+	 *   What is otherwise known about the value's type.
+	 * @return
+	 *   The narrowed [A_Type].
+	 */
+	fun narrowedType(
+		semanticValues: Iterable<L2SemanticValue>,
+		type: A_Type
+	): A_Type = semanticValues
+		.filter(::hasSemanticValue)
+		.fold(type) { narrowed, semanticValue ->
+			narrowed.typeIntersection(restrictionFor(semanticValue).type)
+		}
 
 	/**
 	 * Answer whether the [L2SemanticValue] is live in the given [kind]: known
@@ -3163,10 +3184,19 @@ class L2ValueManifest
 	 * functions as needed on the provided [generator].  The phi functions'
 	 * source registers correspond positionally with the incoming edges.
 	 *
+	 * In [BySemanticValue] mode this has two phases
+	 * (doc/Optimization/Level_Two/Value_manifest.md §Control flow merges).
+	 * The first, [forceUntilEdgesAgree], generates code retroactively along
+	 * the incoming edges until they agree on how each value arrives, and
+	 * removes any edge that this shows can never be taken.  The second,
+	 * [populateSlices], builds the receiver from what the edges then agree
+	 * on, generating only phis.
+	 *
 	 * @param generator
 	 *   The [L2GeneratorInterface] on which to write any necessary [L2_PHI]
 	 *   functions.  This can be an [L2Regenerator] if there are any postponed
-	 *   instructions.
+	 *   instructions.  If every incoming edge is removed, the generator is
+	 *   left with no current block.
 	 * @param forcePhis
 	 *   Whether to force creation of every possible phi instruction at this
 	 *   point, even if the values always come from the same source. This is
@@ -3184,106 +3214,26 @@ class L2ValueManifest
 		// equivalents, since we're right at the merge that would consume them,
 		// and each edge will be visited once.
 		val block = generator.currentBlock()
-		var edges = block.predecessorEdges()
-		var manifests = edges.map(L2PcOperand::manifest)
-		manifests.forEach(L2ValueManifest::rewriteAllPostponed)
-		when (edges.size)
-		{
-			// Unreachable, or an entry point where no registers are set yet.
-			0 -> return
-			1 if !forcePhis ->
-			{
-				val soleManifest = block.predecessorEdges().single().manifest()
-				adoptEverythingFrom(soleManifest)
-				return
-			}
-		}
+		block.predecessorEdges().forEach { it.manifest().rewriteAllPostponed() }
 		if (generator.mode == BySemanticValue)
 		{
-			// Compute live semantic values (intersection across all edges).
-			var liveSemanticValues = manifests
-				.map(L2ValueManifest::liveOrPostponedSemanticValues)
-				.reduce(Set<L2SemanticValue>::intersect)
-				// Filter out phantom values: those that appear in the
-				// intersection but can't actually be produced on all edges.
-				// These can occur when a value has a restriction but no
-				// registers, postponed instructions, constant, or producible
-				// invocation backing.
-				.filter { sv -> manifests.all { it.isProducible(sv) } }
-				.toList()
-
-			// Force any postponed instructions in the predecessors, if they
-			// don't have an equivalent in each edge.  If equivalent postponed
-			// instructions are found in each edge, just propagate it to the new
-			// manifest.
-			if (manifests.any { it.allPostponedInstructions().isNotEmpty() })
-			{
-				mergeIncomingPostponedInstructions(generator)
-				// Recompute liveSemanticValues after forcing postponed
-				// instructions, since the manifests may have changed.  Even
-				// some incoming edges may have been removed due to discovery of
-				// impossible constraints.
-				edges = block.predecessorEdges()
-				manifests = edges.map(L2PcOperand::manifest)
-				liveSemanticValues = manifests
-					.map(L2ValueManifest::liveOrPostponedSemanticValues)
-					.reduce(Set<L2SemanticValue>::intersect)
-					// Strip phantom values again, since the manifests changed.
-					.filter { sv -> manifests.all { it.isProducible(sv) } }
-					.toList()
-			}
-
-			// Build phiMap - chop synonyms into maximal consistent groups.  The
-			// map is from a list of synonyms, one per manifest, to the semantic
-			// values that were present in all the synonyms.
-			val phiMap = mutableMapOf<
-				List<L2Synonym>,
-				MutableList<L2SemanticValue>>()
-			liveSemanticValues.forEach { sv ->
-				if (manifests.all { it.hasSemanticValue(sv) })
-				{
-					val key = manifests.map { it.semanticValueToSynonym(sv) }
-					phiMap.getOrPut(key, ::mutableListOf).add(sv)
-				}
-			}
-
-			// Create and populate each output synonym group.  A group that no
-			// incoming edge holds in a register or postponed instruction, and
-			// that each edge can produce by the same invocation, is carried
-			// past the merge as it is, to be produced once wherever it is
-			// first needed.
-			val implicitGroups = mutableListOf<List<L2SemanticValue>>()
-			phiMap.values.forEach { relatedSemanticValues ->
-				if (relatedSemanticValues.any(L2SemanticValue::isConstant))
-				{
-					// The value is definitely the same constant on each
-					// incoming edge.  Just preserve the synonym.
-					agglomerateSynonym(
-						relatedSemanticValues,
-						relatedSemanticValues
-							.map{ it.defaultRestriction }
-							.reduce(TypeRestriction::intersection))
-					return@forEach
-				}
-				if (!forcePhis
-					&& isImplicitOnEveryEdge(relatedSemanticValues, manifests))
-				{
-					implicitGroups.add(relatedSemanticValues)
-					return@forEach
-				}
-				populateMergedGroup(
-					relatedSemanticValues, manifests, generator, forcePhis)
-			}
-			carryImplicitGroups(implicitGroups, manifests, generator)
-			if (manifests.size > 1)
-			{
-				generator.run {
-					+L2_NOP("finished merge here")
-				}
-			}
+			val slices = forceUntilEdgesAgree(generator, forcePhis) ?: return
+			populateSlices(slices, generator, forcePhis)
 		}
 		else
 		{
+			val manifests = block.predecessorEdges().map(L2PcOperand::manifest)
+			when (manifests.size)
+			{
+				// Unreachable, or an entry point where no registers are set
+				// yet.
+				0 -> return
+				1 if !forcePhis ->
+				{
+					adoptEverythingFrom(manifests.single())
+					return
+				}
+			}
 			assert(manifests.all { it.allPostponedInstructions().isEmpty() })
 			val registerMaps = manifests.map { manifest ->
 				val registerMap = mutableMapOf<
@@ -3428,33 +3378,371 @@ class L2ValueManifest
 	}
 
 	/**
-	 * Answer whether the group of [L2SemanticValue]s, which are synonymous on
-	 * each of the incoming [manifests], has no register and no postponed
-	 * instruction on any of them, and is named by an invocation of an
-	 * [Isolated] primitive, which each manifest can therefore produce.  Such
-	 * a group needs no phi: the same invocation produces it after the merge
-	 * (doc/Optimization/Level_Two/Value_manifest.md §Control flow
-	 * merges.Implicit values).
+	 * One slice of the synonyms arriving at a control flow merge: the
+	 * [L2SemanticValue]s that are synonymous on every incoming edge, which
+	 * become one synonym of the merged manifest, together with how the edges
+	 * supply them (doc/Optimization/Level_Two/Value_manifest.md §Control flow
+	 * merges).
 	 *
-	 * @param group
-	 *   The semantic values common to corresponding synonyms of the
-	 *   [manifests].
+	 * @property values
+	 *   The slice's semantic values, each known and producible on every
+	 *   incoming edge, and members of corresponding synonyms there.
+	 * @property restriction
+	 *   The restriction of the merged synonym: the union of the slice's
+	 *   restrictions on the incoming edges, or for a slice holding an
+	 *   [L2SemanticConstant], that constant's own restriction.
+	 * @property source
+	 *   How the incoming edges supply the slice.
+	 */
+	private class MergeSlice(
+		val values: List<L2SemanticValue>,
+		val restriction: TypeRestriction,
+		val source: MergeSource)
+	{
+		/** The member that stands for the slice in registers and phis. */
+		val pick: L2SemanticValue get() = values[0]
+	}
+
+	/**
+	 * How the incoming edges of a control flow merge supply a [MergeSlice],
+	 * and therefore what the merge does for it.
+	 */
+	private sealed interface MergeSource
+	{
+		/**
+		 * The slice is one constant on every edge, because it holds an
+		 * [L2SemanticConstant], or because the union of its restrictions is a
+		 * single value.  The merged synonym needs no register: a constant move
+		 * produces it wherever it is read.  At a loop head, only the first
+		 * reason applies, since a back-edge may bring another value.
+		 */
+		data object Constant : MergeSource
+
+		/**
+		 * No edge holds the slice in a register, no edge has a postponed
+		 * instruction for it that is better than running its invocation (see
+		 * [L2Instruction.canBeLeftBehindAtMerge]), and it is named by an
+		 * invocation of an [Isolated] primitive whose arguments all survive
+		 * the merge, such as a [P_Satisfactions] count whose run was elided.
+		 * The same invocation produces it on every edge, so the merged synonym
+		 * needs neither a register nor a postponed instruction, and is
+		 * produced once, after the merge, wherever it is first read
+		 * (doc/Optimization/Level_Two/Value_manifest.md §Control flow
+		 * merges.Implicit values).  Never used at a loop head.
+		 */
+		data object Implicit : MergeSource
+
+		/**
+		 * No edge holds the slice in a register, and every edge has an
+		 * equivalent postponed instruction for it, in each [RegisterKind]
+		 * of [instructionsByKind], which reads only values that survive the
+		 * merge.  The merged synonym gets the instruction merged from them,
+		 * still postponed.
+		 *
+		 * @property instructionsByKind
+		 *   For each [RegisterKind] in which the edges agree, the edges'
+		 *   postponed instructions, in the order of the edges.
+		 */
+		class Postponed(
+			val instructionsByKind:
+				Map<RegisterKind<*>, List<L2Instruction>>
+		) : MergeSource
+
+		/**
+		 * Some edge holds the slice in a register, or nothing else suffices,
+		 * so every edge must hold it in a register of [kind].  The merged
+		 * synonym keeps the registers common to every edge, of any kind, and
+		 * gets a phi of [kind] unless a register of that kind is common.  An
+		 * edge without a register of [kind] has it produced there first.
+		 *
+		 * @property kind
+		 *   The [RegisterKind] in which every edge holds the slice.
+		 */
+		class Registers(val kind: RegisterKind<*>) : MergeSource
+	}
+
+	/**
+	 * The first phase of a merge in [BySemanticValue] mode.  Slice the
+	 * incoming synonyms, and wherever a slice must arrive in registers, make
+	 * each edge that lacks one produce it, by generating code retroactively
+	 * before that edge.  Repeat until a pass produces nothing, since
+	 * producing one value can change how the edges supply another.
+	 *
+	 * Producing a value can uncover a contradiction latent in an edge's
+	 * manifest, showing that the edge can never be taken.  The edge is then
+	 * removed (see [L2GeneratorInterface.forcePostponedTranslationsBeforeEdge])
+	 * and the phase starts over with the edges that remain.  Each restart has
+	 * fewer edges, and each other repetition has more values live in
+	 * registers, so the phase ends.
+	 *
+	 * If no edge remains, the generator is left with no current block, and
+	 * the block, now unreachable, is later removed as dead code.  If one
+	 * remains, and phis are not forced, the receiver adopts its manifest.
+	 * Either way, the merge is then complete.
+	 *
+	 * @param generator
+	 *   The [L2GeneratorInterface] whose current block is being merged into.
+	 * @param forcePhis
+	 *   Whether phis are forced, as at a loop head.
+	 * @return
+	 *   The slices, on which every edge now agrees, or `null` if the merge is
+	 *   already complete.
+	 */
+	private fun forceUntilEdgesAgree(
+		generator: L2GeneratorInterface,
+		forcePhis: Boolean
+	): List<MergeSlice>?
+	{
+		val block = generator.currentBlock()
+		var slices: List<MergeSlice>
+		restart@ do
+		{
+			val edges = block.predecessorEdges().toList()
+			when (edges.size)
+			{
+				0 ->
+				{
+					generator.abandonCurrentBlock()
+					return null
+				}
+				1 if !forcePhis ->
+				{
+					adoptEverythingFrom(edges.single().manifest())
+					return null
+				}
+			}
+			slices = sliceSynonyms(edges.map(L2PcOperand::manifest), forcePhis)
+			var changed = false
+			for (slice in slices)
+			{
+				val source = slice.source as? MergeSource.Registers ?: continue
+				val pick = slice.pick
+				val kind = source.kind
+				for (edge in edges)
+				{
+					val manifest = edge.manifest()
+					if (manifest.hasLiveSemanticValue(pick, kind.cast()))
+					{
+						continue
+					}
+					changed = true
+					generator.splitEdge(edge)
+					if (!generator.forcePostponedTranslationsBeforeEdge(
+							edge, listOf(pick to kind)))
+					{
+						// The edge can never be taken, and is gone.  Start
+						// over with the edges that remain.
+						continue@restart
+					}
+					assert(manifest.hasLiveSemanticValue(pick, kind.cast()))
+				}
+			}
+		}
+		while (changed)
+		return slices
+	}
+
+	/**
+	 * Slice the synonyms of the incoming [manifests], and decide how each
+	 * slice is supplied.  The values that survive the merge are those known
+	 * and [producible][isProducible] on every edge; a value merely known on
+	 * some edge, with nothing there able to produce it, is left behind.  The
+	 * survivors are grouped by the list of synonyms they belong to, one per
+	 * edge, so values synonymous on every edge stay synonymous, and values
+	 * synonymous on only some edges are split.
+	 *
+	 * @param manifests
+	 *   The [L2ValueManifest]s of the incoming edges.
+	 * @param forcePhis
+	 *   Whether phis are forced, as at a loop head.
+	 * @return
+	 *   The [MergeSlice]s.
+	 */
+	private fun sliceSynonyms(
+		manifests: List<L2ValueManifest>,
+		forcePhis: Boolean
+	): List<MergeSlice>
+	{
+		val survivors = manifests
+			.map(L2ValueManifest::liveOrPostponedSemanticValues)
+			.reduce(Set<L2SemanticValue>::intersect)
+			.filterTo(mutableSetOf()) { sv ->
+				manifests.all { it.hasSemanticValue(sv) && it.isProducible(sv) }
+			}
+		val survives = { sv: L2SemanticValue ->
+			sv.isConstant || sv in survivors
+		}
+		val groups =
+			mutableMapOf<List<L2Synonym>, MutableList<L2SemanticValue>>()
+		survivors.forEach { sv ->
+			groups.getOrPut(
+				manifests.map { it.semanticValueToSynonym(sv) },
+				::mutableListOf
+			).add(sv)
+		}
+		return groups.values.map { values ->
+			val pick = values[0]
+			val restriction = manifests
+				.map { it.restrictionFor(pick) }
+				.reduce(TypeRestriction::union)
+			val registers = {
+				MergeSource.Registers(
+					chooseMergeKind(pick, manifests, restriction, forcePhis))
+			}
+			when
+			{
+				values.any(L2SemanticValue::isConstant) -> MergeSlice(
+					values,
+					values
+						.map { it.defaultRestriction }
+						.reduce(TypeRestriction::intersection),
+					MergeSource.Constant)
+				!forcePhis && restriction.isConstant ->
+					MergeSlice(values, restriction, MergeSource.Constant)
+				manifests.any { it.hasLiveSemanticValueInAnyKind(pick) } ->
+					MergeSlice(values, restriction, registers())
+				else ->
+				{
+					val postponed =
+						equivalentPostponements(pick, manifests, survives)
+					val source = when
+					{
+						postponed.isNotEmpty() ->
+							MergeSource.Postponed(postponed)
+						!forcePhis
+							&& leavesOnlyRunsBehind(pick, manifests)
+							&& values.any { value ->
+								isIsolatedInvocation(value)
+									&& (value as L2SemanticPrimitiveInvocation)
+										.argumentSemanticValues.all(survives)
+							} -> MergeSource.Implicit
+						else -> registers()
+					}
+					MergeSlice(values, restriction, source)
+				}
+			}
+		}
+	}
+
+	/**
+	 * Answer the postponed instructions for [pick] on the incoming
+	 * [manifests], for each [RegisterKind] in which every edge has one, all of
+	 * them are [equivalent][L2Instruction.equivalentTo], and what they read
+	 * survives the merge.
+	 *
+	 * @param pick
+	 *   The [L2SemanticValue] standing for a [MergeSlice].
+	 * @param manifests
+	 *   The [L2ValueManifest]s of the incoming edges.
+	 * @param survives
+	 *   Whether a semantic value survives the merge.
+	 * @return
+	 *   The edges' postponed instructions, in the order of the edges, keyed
+	 *   by their [RegisterKind].
+	 */
+	private fun equivalentPostponements(
+		pick: L2SemanticValue,
+		manifests: List<L2ValueManifest>,
+		survives: (L2SemanticValue)->Boolean
+	): Map<RegisterKind<*>, List<L2Instruction>> = buildMap {
+		listOf<RegisterKind<*>>(BOXED_KIND, INTEGER_KIND, FLOAT_KIND)
+			.forEach { kind ->
+				val instructions = manifests.map {
+					it.postponedInstructionFor(pick, kind.cast())
+						?: return@forEach
+				}
+				val first = instructions[0]
+				if (instructions.all(first::equivalentTo)
+					&& first.readOperands.all { survives(it.semanticValue()) })
+				{
+					put(kind, instructions)
+				}
+			}
+	}
+
+	/**
+	 * The second phase of a merge in [BySemanticValue] mode.  Every edge now
+	 * agrees on how each [MergeSlice] is supplied, so build the receiver from
+	 * the slices.  Each slice becomes a synonym with the slice's restriction.
+	 * A slice in [MergeSource.Registers] keeps the registers common to every
+	 * edge, and gets a phi if none of its [kind][MergeSource.Registers.kind]
+	 * is common; a [MergeSource.Postponed] slice gets the instruction merged
+	 * from the edges'; a [MergeSource.Constant] or [MergeSource.Implicit]
+	 * slice needs nothing more.
+	 *
+	 * Every synonym is created before any postponed instruction is recorded,
+	 * so that each can be indexed under the synonyms it reads.
+	 *
+	 * @param slices
+	 *   The [MergeSlice]s from [forceUntilEdgesAgree].
+	 * @param generator
+	 *   The [L2GeneratorInterface] on which to write the phis.
+	 * @param forcePhis
+	 *   Whether phis are forced, as at a loop head.
+	 */
+	private fun populateSlices(
+		slices: List<MergeSlice>,
+		generator: L2GeneratorInterface,
+		forcePhis: Boolean)
+	{
+		val manifests = generator.currentBlock()
+			.predecessorEdges()
+			.map(L2PcOperand::manifest)
+		slices.forEach { agglomerateSynonym(it.values, it.restriction) }
+		slices.forEach { slice ->
+			when (val source = slice.source)
+			{
+				MergeSource.Constant, MergeSource.Implicit -> Unit
+				is MergeSource.Registers -> populateRegisters(
+					slice, source.kind.cast(), manifests, generator, forcePhis)
+				is MergeSource.Postponed ->
+					source.instructionsByKind.values.forEach {
+						recordPostponedInstruction(
+							slice.pick, it[0].mergeInstructions(it))
+					}
+			}
+		}
+		if (manifests.size > 1)
+		{
+			generator.run {
+				+L2_NOP("finished merge here")
+			}
+		}
+	}
+
+	/**
+	 * Answer whether carrying a slice past a merge as an implicit value would
+	 * leave behind only postponed instructions that merely run the invocation
+	 * that produces it afterward (see [L2Instruction.canBeLeftBehindAtMerge]).
+	 * A postponed instruction that is better than that invocation, such as
+	 * unboxed arithmetic generated in place of it, must be produced on its
+	 * own edge instead.
+	 *
+	 * @param pick
+	 *   The [L2SemanticValue] standing for the slice.
 	 * @param manifests
 	 *   The [L2ValueManifest]s of the incoming edges.
 	 * @return
-	 *   Whether the group is implicit on every edge.
+	 *   Whether no edge has a postponed instruction for it, in any kind, that
+	 *   must not be left behind.
 	 */
-	private fun isImplicitOnEveryEdge(
-		group: List<L2SemanticValue>,
+	private fun leavesOnlyRunsBehind(
+		pick: L2SemanticValue,
 		manifests: List<L2ValueManifest>
 	): Boolean
 	{
-		if (group.none(::isIsolatedInvocation)) return false
-		val pick = group[0]
-		return manifests.all { manifest ->
-			!manifest.hasLiveSemanticValueInAnyKind(pick)
-				&& !manifest.hasPostponedInstructionInAnyKind(pick)
+		manifests.forEach { manifest ->
+			RegisterKind.forEachKind { kind ->
+				val postponed =
+					manifest.postponedInstructionFor(pick, kind.cast())
+				if (postponed !== null
+					&& !postponed.canBeLeftBehindAtMerge(manifest))
+				{
+					return false
+				}
+			}
 		}
+		return true
 	}
 
 	/**
@@ -3472,86 +3760,36 @@ class L2ValueManifest
 			&& semanticValue.primitive is Isolated
 
 	/**
-	 * Carry each group that is [implicit][isImplicitOnEveryEdge] on every
-	 * incoming edge past the merge as a synonym with neither registers nor
-	 * postponed instructions, restricted to the union of its incoming
-	 * restrictions.  A group can be carried once one of its invocations has
-	 * every argument producible in the receiver, which may depend on another
-	 * implicit group being carried first.  A group that never becomes
-	 * producible here, because some argument did not survive the merge, is
-	 * populated with registers as any other group is.
+	 * Answer the [RegisterKind] in which every incoming edge must hold a
+	 * [MergeSlice] that arrives in [registers][MergeSource.Registers].  At a
+	 * loop head, where phis are forced, it is boxed.  Otherwise prefer a kind
+	 * that every edge already holds it in, to avoid producing it anew; then
+	 * `int`, where some edge already holds it unboxed and every edge's
+	 * restriction fits, to avoid reboxing; and finally a kind chosen from the
+	 * merged restriction.
 	 *
-	 * @param groups
-	 *   The implicit groups, each a list of semantic values common to
-	 *   corresponding synonyms of the [manifests].
+	 * @param pick
+	 *   The [L2SemanticValue] standing for the slice.
 	 * @param manifests
 	 *   The [L2ValueManifest]s of the incoming edges.
-	 * @param generator
-	 *   The [L2GeneratorInterface] on which to populate a group that cannot
-	 *   be carried.
-	 */
-	private fun carryImplicitGroups(
-		groups: List<List<L2SemanticValue>>,
-		manifests: List<L2ValueManifest>,
-		generator: L2GeneratorInterface)
-	{
-		var pending = groups
-		while (pending.isNotEmpty())
-		{
-			val (ready, notReady) = pending.partition { group ->
-				group.any { value ->
-					isIsolatedInvocation(value)
-						&& (value as L2SemanticPrimitiveInvocation)
-							.argumentSemanticValues.all(::isProducible)
-				}
-			}
-			if (ready.isEmpty()) break
-			ready.forEach { group ->
-				agglomerateSynonym(
-					group,
-					manifests
-						.map { it.restrictionFor(group[0]) }
-						.reduce(TypeRestriction::union))
-			}
-			pending = notReady
-		}
-		pending.forEach { group ->
-			populateMergedGroup(group, manifests, generator, false)
-		}
-	}
-
-	/**
-	 * Populate the receiver with one group of [L2SemanticValue]s that are
-	 * synonymous on each of the incoming [manifests], choosing the
-	 * [RegisterKind] in which to merge them, and creating a phi if the
-	 * incoming registers differ.
-	 *
-	 * @param relatedSemanticValues
-	 *   The semantic values common to corresponding synonyms of the
-	 *   [manifests].
-	 * @param manifests
-	 *   The [L2ValueManifest]s of the incoming edges.
-	 * @param generator
-	 *   The [L2GeneratorInterface] on which to write any phi.
+	 * @param restriction
+	 *   The union of the slice's restrictions on the incoming edges.
 	 * @param forcePhis
-	 *   Whether to force a phi, as at a loop head.
+	 *   Whether phis are forced, as at a loop head.
+	 * @return
+	 *   The chosen [RegisterKind].
 	 */
-	private fun populateMergedGroup(
-		relatedSemanticValues: List<L2SemanticValue>,
+	private fun
+		chooseMergeKind(
+		pick: L2SemanticValue,
 		manifests: List<L2ValueManifest>,
-		generator: L2GeneratorInterface,
-		forcePhis: Boolean)
+		restriction: TypeRestriction,
+		forcePhis: Boolean
+	): RegisterKind<*>
 	{
-		val pick = relatedSemanticValues[0]
-
-		val unionType = manifests
-			.map { it.restrictionFor(pick).type }
-			.reduce { a, b -> a.typeUnion(b) }
-		// If forcing phis (loop heads), use BOXED. Otherwise, prefer
-		// any kind that has common registers in all input edges to
-		// avoid phi creation.  If the result is int and *some* edges
-		// have it already unboxed, force the other edges to unbox.
-		val kind = when {
+		val unionType = restriction.type
+		return when
+		{
 			forcePhis -> BOXED_KIND
 			// It's in int registers in all edges.
 			manifests.all {
@@ -3576,274 +3814,79 @@ class L2ValueManifest
 			unionType.isSubtypeOf(DOUBLE()) -> FLOAT_KIND
 			else -> BOXED_KIND
 		}
-		populateOneSynonym(
-			kind.cast(),
-			relatedSemanticValues,
-			manifests,
-			generator,
-			forcePhis)
 	}
 
 	/**
-	 * Create an [L2Synonym] in this [L2ValueManifest].  It should include the
-	 * [relatedSemanticValues] as members.  It should have a [TypeRestriction]
-	 * that's the union of the restriction of the [relatedSemanticValues] in
-	 * each of the [manifests].  If the restriction isn't a constant, ensure at
-	 * least one register definition is present for the synonym, synthesizing an
-	 * [L2_PHI] via the [generator] if needed.
+	 * Populate the merged synonym of a [MergeSlice] that every incoming edge
+	 * holds in a register of [kind].  Keep the registers that every edge
+	 * shares, of any kind, unless phis are forced.  Unless that leaves a
+	 * register of [kind], create an [L2_PHI] of [kind] from the edges'
+	 * registers.
 	 *
+	 * @param slice
+	 *   The [MergeSlice], whose synonym is already in the receiver.
 	 * @param kind
-	 *   The kind of register to use for the synonym.  This also anchors
-	 *   Kotlin's type checker.
-	 * @param relatedSemanticValues
-	 *   The semantic values that should be members of the synonym.
+	 *   The [RegisterKind] in which every edge holds the slice.
 	 * @param manifests
-	 *   The manifests that should be used to determine the restriction of the
-	 *   synonyms.  They also provide information about register definitions
-	 *   along the incoming edges.
+	 *   The [L2ValueManifest]s of the incoming edges.
 	 * @param generator
-	 *   The generator to use to synthesize an [L2_PHI] if needed.
+	 *   The [L2GeneratorInterface] on which to write the phi.
 	 * @param forcePhis
-	 *   Whether to force the creation of phi instructions, even if not needed.
-	 *   Loops must force phi creation, even though their back-edges won't have
-	 *   been created and attached yet.
+	 *   Whether phis are forced, as at a loop head, where the back-edges are
+	 *   not yet attached.
 	 */
-	private fun <K: RegisterKind<K>> populateOneSynonym(
+	private fun <K: RegisterKind<K>> populateRegisters(
+		slice: MergeSlice,
 		kind: K,
-		relatedSemanticValues: List<L2SemanticValue>,
 		manifests: List<L2ValueManifest>,
 		generator: L2GeneratorInterface,
-		forcePhis: Boolean
-	): Unit
+		forcePhis: Boolean)
 	{
-		val firstSemanticValue = relatedSemanticValues[0]
-
-		// Compute the union of the incoming restrictions.
-		val restriction = manifests
-			.map { it.restrictionFor(firstSemanticValue) }
-			.reduce(TypeRestriction::union)
-		// If the restriction is now a constant but there isn't a corresponding
-		// constant in the synonym, add it.
-		val constant = restriction.constantOrNull
-		val semanticValuesToInclude = when
+		val pick = slice.pick
+		if (!forcePhis)
 		{
-			constant == null -> relatedSemanticValues
-			relatedSemanticValues.any {
-				it.isConstant && it.constant!! == constant
-			} -> relatedSemanticValues
-			else -> relatedSemanticValues + constant(constant)
+			keepCommonRegisters(pick, BOXED_KIND, manifests)
+			keepCommonRegisters(pick, INTEGER_KIND, manifests)
+			keepCommonRegisters(pick, FLOAT_KIND, manifests)
+			if (hasLiveSemanticValue(pick, kind)) return
 		}
-
-		// Ensure the related semantic values are in the same synonym, and
-		// suitably restricted.
-		agglomerateSynonym(semanticValuesToInclude, restriction)
-		postponedInstructionFor(firstSemanticValue, kind)?.let {
-			// There's already a postponed instruction in the manifest, which
-			// will automatically populate the mhole synonym.
-			return
-		}
-
-		// Find any registers that are defined for the same semantic value in
-		// all incoming manifests.
-		val commonRegisters = relatedSemanticValues
-			.map { value ->
-				manifests
-					.map { m -> m.getDefinitions(value, kind).toSet() }
-					.reduce(Set<L2Register<K>>::intersect)
-			}
-			.flatten()
-			.toSet()
-		// Make those common registers available at the merge.
-		if (commonRegisters.isNotEmpty() && !forcePhis)
-		{
-			updateDefinitions(firstSemanticValue, kind) {
-				plus(commonRegisters - this)
-			}
-			// Update the restriction to the union of incoming restrictions,
-			// since the registers are the same but the restrictions may differ.
-			val restriction = manifests
-				.map { it.restrictionFor(firstSemanticValue) }
-				.reduce(TypeRestriction::union)
-			// A merged restriction may exclude ⊥ only if every incoming one
-			// does.
-			assert(restriction.canBeBottom
-				|| manifests.none {
-					it.restrictionFor(firstSemanticValue).canBeBottom
-				})
-			{
-				"Common register merge of $firstSemanticValue excludes ⊥, " +
-					"but an incoming restriction permits it: " +
-					manifests.map { it.restrictionFor(firstSemanticValue) }
-			}
-			val constant = restriction.constantOrNull
-			val semanticValuesToInclude = when
-			{
-				constant == null -> relatedSemanticValues
-				relatedSemanticValues.any {
-					it.constant.notNullAnd { equals(constant) }
-				} -> relatedSemanticValues
-				else -> relatedSemanticValues + constant(constant)
-			}
-			agglomerateSynonym(semanticValuesToInclude, restriction)
-			return
-		}
-		// There were no common registers, but we might be able to construct
-		// a phi that merges different registers (without emitting any
-		// postponed instructions in the predecessors).
-		var liveValues = relatedSemanticValues
-			.filter { sv ->
-				manifests.all { it.hasLiveSemanticValue(sv, kind) }
-			}
-		if (liveValues.isEmpty())
-		{
-			// There are no semantic values that are live in all edges,
-			// (even in different registers).  Force firstSemanticValue to
-			// be populated in each predecessor.
-			generator.run {
-				val mergeBlock = currentBlock()
-				mergeBlock.predecessorEdges().forEach { edge ->
-					splitEdge(edge)
-					forcePostponedTranslationsBeforeEdge(
-						edge, listOf(firstSemanticValue to kind))
-					assert(currentBlock() == mergeBlock)
-				}
-				assert(manifests.all {
-					it.hasLiveSemanticValue(firstSemanticValue, kind)
-				})
-				liveValues = listOf(firstSemanticValue)
-			}
-		}
-		assert(liveValues.isNotEmpty())
-
-		// Now merge the disparate registers for one of the liveValues with
-		// a phi.
-		val firstLive = liveValues.first()
 		val sources = manifests.map { m ->
-			kind.readOperand(
-				firstLive,
-				m.getDefinition(firstLive, kind))
+			kind.readOperand(pick, m.getDefinition(pick, kind))
 		}
 		// The phi's destination may exclude ⊥ only if every source does.
-		assert(restriction.canBeBottom
-			|| manifests.none { it.restrictionFor(firstLive).canBeBottom })
+		assert(slice.restriction.canBeBottom
+			|| manifests.none { it.restrictionFor(pick).canBeBottom })
 		{
-			"Phi for $firstLive excludes ⊥, but a source permits it: " +
-				manifests.map { it.restrictionFor(firstLive) }
+			"Phi for $pick excludes ⊥, but a source permits it: " +
+				manifests.map { it.restrictionFor(pick) }
 		}
 		generator.addInstruction(
 			kind.createPhi(
 				kind.createVector(sources),
-				kind.createWrite(setOf(firstLive), restriction)))
+				kind.createWrite(setOf(pick), slice.restriction)))
 	}
 
 	/**
-	 * We're at a merge point, and there's at least one postponed instruction in
-	 * a predecessor.  Move into the receiver (the manifest at the start of the
-	 * merged block) any postponed instructions in common (up to equivalency) in
-	 * all predecessors, but taking care not to move instructions that write
-	 * values consumed by other postponed instructions that vary between
-	 * predecessors.
+	 * Give the receiver's synonym for [pick] the registers of [kind] that
+	 * hold it on every incoming edge, if there are any.
 	 *
-	 * Find all instructions that don't have equivalent instructions in all
-	 * incoming edges, and emit those unmatched instructions in the predecessor
-	 * blocks, which may force other instructions to be emitted as well,
-	 * possibly including some instructions that *do* have equivalents in all
-	 * edges.
-	 *
-	 * Repeat until the only instructions remaining are common to all edges.
-	 * Finally, move those remaining instructions into the postponed map of the
-	 * receiver, the merged manifest.
-	 *
-	 * @param generator
-	 *   The [L2GeneratorInterface] on which the transformed graph is being
-	 *   written.
+	 * @param pick
+	 *   The [L2SemanticValue] standing for a [MergeSlice].
+	 * @param kind
+	 *   The [RegisterKind] of the registers.
+	 * @param manifests
+	 *   The [L2ValueManifest]s of the incoming edges.
 	 */
-	private fun mergeIncomingPostponedInstructions(
-		generator: L2GeneratorInterface)
+	private fun <K: RegisterKind<K>> keepCommonRegisters(
+		pick: L2SemanticValue,
+		kind: K,
+		manifests: List<L2ValueManifest>)
 	{
-		// Group the postponed instructions along each incoming manifest by the
-		// set of semantic values that it writes.  Then we look for instructions
-		// that are in common (up to equivalency) along all edges.  For any
-		// other instructions that we encounter, we force them to be
-		// *recursively* generated in their predecessor blocks.  If any
-		// instructions were generated on an iteration, we do another iteration
-		// until no differences remain.  At that point, the remaining
-		// instructions must all be equivalent along all incoming paths – even
-		// having same structure of dependencies.  Move those instructions past
-		// this merge point, keeping them postponed.
-		val predecessorEdges = generator.currentBlock().predecessorEdges()
-		val manifests = predecessorEdges.map(L2PcOperand::manifest)
-		do
-		{
-			val instructionEquivalencesByManifest = manifests.map { manifest ->
-				manifest.allPostponedInstructions()
-			}
-			val commonInstructions = instructionEquivalencesByManifest
-				.reduce(Set<InstructionEquivalence>::intersect)
-
-			// For each instruction that isn't in commonInstructions, force its
-			// emission in its predecessor block.
-			var changed = false
-			// It's safe to capture the *incoming* edges, since they won't
-			// change if we have to do edge-splitting.
-			predecessorEdges.forEachIndexed { i, edge ->
-				// NOTE: The forced emission in a predecessor can cause the
-				// predecessorEdges to be modified (e.g., by splitting edges),
-				// but the predecessor edge at index i will still be the same
-				// effective edge, and have the effective manifest.
-				val toEmit =
-					instructionEquivalencesByManifest[i] - commonInstructions
-				if (toEmit.isEmpty()) return@forEachIndexed
-				changed = true
-				generator.splitEdge(edge)
-				// The same edge and manifest should be present as a
-				// predecessor, even though that edge is now an operand of
-				// an [L2_JUMP] (if the split was required).
-				assert(predecessorEdges[i] === edge)
-				assert(manifests[i] === edge.manifest())
-				val pairsToForce = toEmit
-					.flatMapTo(mutableSetOf()) { equivalence ->
-						val kind = equivalence.kind
-						equivalence.synonym.semanticValues()
-							.map { sv -> sv to kind }
-					}
-				generator.forcePostponedTranslationsBeforeEdge(
-					edge, pairsToForce)
-//				assert(pairsToForce.all { (sv, kind) ->
-//					edge.manifest().hasLiveSemanticValue(sv, kind.cast())
-//				})
-			}
-		} while (changed)
-		// The same (up to equivalence) instructions are postponed in each
-		// predecessor edge.  Produce new instructions by combining information
-		// from corresponding originals, and add the new instructions to the
-		// postponed map of the receiver.
-		val selfMaps = manifests.map { manifest ->
-			manifest.allPostponedInstructions().associateWith { it.instruction }
-		}
-		selfMaps[0].keys.forEach { equivalence ->
-			val kind = equivalence.kind
-			val oldInstructions = selfMaps.map { it[equivalence]!! }
-			// Strengthen read operand restrictions by intersecting with each
-			// edge's manifest, to avoid propagating overly-broad restrictions
-			// upward.
-			val newInstruction = oldInstructions[0]
-				.mergeInstructions(oldInstructions)
-			agglomerateSynonym(
-				equivalence.synonym.semanticValues(),
-				newInstruction.writeOperands.single().restriction())
-			val pick = equivalence.synonym.pickSemanticValue()
-			val commonDefinitions = manifests
-				.map { it.getDefinitions(pick, kind.cast()).toSet() }
-				.reduce(Set<L2Register<*>>::intersect)
-			updateDefinitions(pick, kind.cast()) {
-				plus(commonDefinitions).cast()
-			}
-			if (newInstruction !is L2_MOVE<*>)
-			{
-				recordPostponedInstruction(pick, newInstruction)
-			}
-		}
+		val common = manifests
+			.map { it.getDefinitions(pick, kind).toSet() }
+			.reduce(Set<L2Register<K>>::intersect)
+		if (common.isEmpty()) return
+		updateDefinitions(pick, kind) { plus(common - this) }
 	}
 
 	/**

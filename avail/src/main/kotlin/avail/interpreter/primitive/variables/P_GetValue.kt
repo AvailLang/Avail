@@ -135,8 +135,7 @@ object P_GetValue : Primitive1(
 		// primitive function and having it fail (presumably) into its failure
 		// handling code.
 		startBlock(failure)
-		callSite.generateGeneralFunctionInvocation(
-			functionToCallReg, false, arguments)
+		callSite.generateFallback(arguments)
 
 		// And now the success path.  Note that the failure path could have
 		// also made it to the callSite's after-everything block if the

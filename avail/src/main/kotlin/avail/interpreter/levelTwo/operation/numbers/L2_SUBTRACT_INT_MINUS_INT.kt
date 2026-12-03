@@ -36,6 +36,7 @@ import avail.descriptor.representation.A_Number.Companion.minusCanDestroy
 import avail.descriptor.representation.A_Number.Companion.plusCanDestroy
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.lowerBound
+import avail.descriptor.representation.A_Type.Companion.typeIntersection
 import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
@@ -96,6 +97,17 @@ class L2_SUBTRACT_INT_MINUS_INT(
 	): Unit = manifest.run {
 		difference.restrict { i64Restriction }
 		super.instructionWasAdded(manifest)
+		// The difference overflowed, so it is one of the possible differences
+		// outside i64.  Recording that lets the code along the overflow path,
+		// such as a fallback to the boxed subtraction, know not to try i64
+		// again.
+		val differences =
+			P_Subtraction.binaryBound(minuend.type, subtrahend.type)
+		difference.semanticValues().forEach { semanticDifference ->
+			outOfRange.manifest().updateRestriction(semanticDifference) {
+				intersectionWithType(differences).minusType(i64)
+			}
+		}
 		minuend.constantOrNull?.let { minuendValue ->
 			// By virtue of the overflow and the fact that the minuend is
 			// constant, we can compute a tighter constraint on the subtrahend.
@@ -124,13 +136,20 @@ class L2_SUBTRACT_INT_MINUS_INT(
 
 	override fun L2GeneratorInterface.emitTransformedInstruction()
 	{
-		val outputRange =
-			P_Subtraction.binaryBound(minuend.type, subtrahend.type)
+		val outputRange = currentManifest.narrowedType(
+			difference.semanticValues(),
+			P_Subtraction.binaryBound(minuend.type, subtrahend.type))
 		if (outputRange.isSubtypeOf(i64))
 		{
 			// It can't overflow, so use the unchecked subtraction.
 			+L2_BIT_LOGIC_OP(Sub, minuend, subtrahend, difference)
 			jumpTo(inRange.targetBlock())
+			return
+		}
+		if (outputRange.typeIntersection(i64).isVacuousType)
+		{
+			// It must overflow, so the in-range path is unreachable.
+			jumpTo(outOfRange.targetBlock())
 			return
 		}
 		+this@L2_SUBTRACT_INT_MINUS_INT

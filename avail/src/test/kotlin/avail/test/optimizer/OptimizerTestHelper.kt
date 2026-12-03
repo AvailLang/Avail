@@ -60,6 +60,7 @@ import avail.descriptor.representation.A_Bundle
 import avail.descriptor.representation.A_Bundle.Companion.bundleMethod
 import avail.descriptor.representation.A_Definition
 import avail.descriptor.representation.A_Fiber.Companion.setSuccessAndFailure
+import avail.descriptor.representation.A_Function
 import avail.descriptor.representation.A_Map.Companion.forEachInMap
 import avail.descriptor.representation.A_Method.Companion.definitionsTuple
 import avail.descriptor.representation.A_Method.Companion.lookupByTypesFromTuple
@@ -104,7 +105,6 @@ import avail.interpreter.levelOne.L1Operation.L1_doPushLocal
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operation.L2_INVOKE
-import avail.interpreter.levelTwo.operation.L2_INVOKE_CONSTANT_FUNCTION
 import avail.interpreter.levelTwo.operation.dispatch.L2_EXTRACT_OBJECT_VARIANT_ID
 import avail.interpreter.levelTwo.operation.dispatch.L2_MULTIWAY_JUMP
 import avail.interpreter.primitive.Primitive
@@ -752,9 +752,9 @@ class OptimizerTestHelper(
 				val first = bodyFor("first_", value)
 				val second = bodyFor("second_", value)
 				val calls = instructions
-					.filterIsInstance<L2_INVOKE_CONSTANT_FUNCTION>()
-					.filter {
-						it.constantFunction.constant.code().equals(first)
+					.filterIsInstance<L2_INVOKE>()
+					.filter { call ->
+						knownFunctionOf(call)?.code()?.equals(first) == true
 					}
 				assertTrue(calls.isNotEmpty(), "Expected a call of $first")
 				calls.forEach { call ->
@@ -821,19 +821,32 @@ class OptimizerTestHelper(
 	}
 
 	/**
+	 * Answer the function that the given invocation is known to call, as the
+	 * constant restriction of its [L2_INVOKE.calledFunction] in its block, or
+	 * `null` if the function is not known exactly.
+	 *
+	 * @param invocation
+	 *   The [L2_INVOKE] of an optimized graph.
+	 * @return
+	 *   The [A_Function] it calls, or `null`.
+	 */
+	fun knownFunctionOf(invocation: L2_INVOKE): A_Function? =
+		invocation.basicBlock().postPhiData!!.run {
+			invocation.calledFunction.constantOrNull
+		}
+
+	/**
 	 * Answer the raw functions of the calls that are reached first along each
 	 * path from the return of the given invocation, without passing a call.
 	 * Fail if any such path dispatches on an object variant before it reaches
 	 * a call, or reaches a call whose function is not known exactly.
 	 *
 	 * @param invocation
-	 *   The [L2_INVOKE_CONSTANT_FUNCTION] from whose return to search.
+	 *   The [L2_INVOKE] from whose return to search.
 	 * @return
 	 *   The raw functions invoked next.
 	 */
-	fun callsFollowing(
-		invocation: L2_INVOKE_CONSTANT_FUNCTION
-	): Set<A_RawFunction>
+	fun callsFollowing(invocation: L2_INVOKE): Set<A_RawFunction>
 	{
 		val reached = mutableSetOf<A_RawFunction>()
 		val visited = mutableSetOf<L2BasicBlock>()
@@ -843,17 +856,15 @@ class OptimizerTestHelper(
 			val block = toVisit.removeFirst()
 			if (!visited.add(block)) continue
 			val stop = block.instructions().firstOrNull {
-				it is L2_INVOKE_CONSTANT_FUNCTION
-					|| it is L2_INVOKE
-					|| it is L2_EXTRACT_OBJECT_VARIANT_ID
+				it is L2_INVOKE || it is L2_EXTRACT_OBJECT_VARIANT_ID
 			}
-			when (stop)
+			val known = (stop as? L2_INVOKE)?.let(::knownFunctionOf)
+			when
 			{
-				null -> block.successorEdges()
+				stop === null -> block.successorEdges()
 					.filterNot(L2PcOperand::isBackward)
 					.forEach { toVisit.add(it.targetBlock()) }
-				is L2_INVOKE_CONSTANT_FUNCTION ->
-					reached.add(stop.constantFunction.constant.code())
+				known !== null -> reached.add(known.code())
 				else -> fail(
 					"Expected no variant dispatch or unknown call before the " +
 						"next known call, but found: $stop")

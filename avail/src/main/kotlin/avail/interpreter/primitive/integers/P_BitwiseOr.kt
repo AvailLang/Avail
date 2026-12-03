@@ -46,7 +46,6 @@ import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.wholeNumbers
@@ -120,9 +119,7 @@ object P_BitwiseOr : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 	override fun privateBlockTypeRestriction(): A_Type =
 		functionType(tuple(integers, integers), integers)
 
-	override fun L2GeneratorInterface.tryToGenerateSpecialPrimitiveInvocation(
-		functionToCallReg: L2ReadBoxedOperand,
-		rawFunction: A_RawFunction,
+	override fun L2GeneratorInterface.tryToGenerateInPlace(
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		callSite: L2CallSite
@@ -133,13 +130,8 @@ object P_BitwiseOr : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 			argumentTypes,
 			callSite,
 			typeGuaranteeFunction = { restrictedArgTypes ->
-				guaranteedRestriction(rawFunction, restrictedArgTypes).type
-			},
-			fallbackBody = {
-				callSite.generateGeneralFunctionInvocation(
-					functionToCallReg, false, arguments)
-			},
-			range = i64)
+				guaranteedRestriction(null, restrictedArgTypes).type
+			})
 	}
 
 	override val semanticInfixOperatorString: String? get() = "Or"

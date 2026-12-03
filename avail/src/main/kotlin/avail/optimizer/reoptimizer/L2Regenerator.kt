@@ -626,9 +626,11 @@ constructor(
 				|| originalBlock.instructions().any {
 					it is L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW
 				}
-				|| originalBlock.successorEdges().run {
-					isNotEmpty() && all { it.targetBlock() in impossibleBlocks }
-				})
+				|| originalBlock.instructions().last()
+					.reachabilityDecidingEdges.run {
+						isNotEmpty()
+							&& all { it.targetBlock() in impossibleBlocks }
+					})
 			{
 				impossibleBlocks.add(originalBlock)
 			}
@@ -843,7 +845,12 @@ constructor(
 			// be reached.  This eliminates any intervening instructions that
 			// would have been pointlessly recreated, and makes it easier for
 			// branch elimination later, by detecting this instruction directly
-			// in the target blocks of branches.
+			// in the target blocks of branches.  An entry point stays, since
+			// the edge that resumes a reified continuation must still find
+			// one there.
+			originalBlock.instructions().first()
+				.takeIf(L2Instruction::isEntryPoint)
+				?.let(::processInstruction)
 			addInstruction(impossibleCodeInstruction())
 		}
 		else

@@ -198,7 +198,7 @@ object P_CastInto : Primitive2(Invokes, CanInline)
 		if (currentlyReachable())
 		{
 			callSite.generateGeneralFunctionInvocation(
-				castFunctionRead, true, listOf(valueRead))
+				castFunctionRead, listOf(valueRead))
 		}
 
 		// In elseBlock, generate the invocation of the actual block implemented
@@ -206,11 +206,7 @@ object P_CastInto : Primitive2(Invokes, CanInline)
 		startBlock(elseBlock)
 		if (currentlyReachable())
 		{
-			callSite.generateGeneralFunctionInvocation(
-				functionToCallReg,
-				false,
-				arguments,
-				willAlwaysFailPrimitive = true)
+			callSite.generateFallback(arguments)
 		}
 		return true
 	}

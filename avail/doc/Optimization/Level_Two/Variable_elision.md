@@ -98,8 +98,8 @@ the left.
   being frozen, as level one would have reified it.
 - **`AddUnderFrozenFrame`** — [L2_ADD_UNDER_FROZEN_FRAME].  Slide such a frame
   beneath the frames built so far.
-- **`Invoke`** — [L2_INVOKE] or [L2_INVOKE_CONSTANT_FUNCTION]: a call that is
-  not inlined.
+- **`Invoke`** — [L2_INVOKE]: a call that is not inlined, whether or not its
+  function is known.
 - **`Return`** — [L2_RETURN].
 
 ## Translation
@@ -459,7 +459,6 @@ since it must hold its `FREEZE_OFFSET`.  The shared empty dumps have a
 [L2_GET_VARIABLE]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/variables/L2_GET_VARIABLE.kt
 [L2_GET_VARIABLE_CLEARING_IF_MUTABLE]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/variables/L2_GET_VARIABLE_CLEARING_IF_MUTABLE.kt
 [L2_INVOKE]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/L2_INVOKE.kt
-[L2_INVOKE_CONSTANT_FUNCTION]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/L2_INVOKE_CONSTANT_FUNCTION.kt
 [L2_RETURN]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/L2_RETURN.kt
 [L2_SAVE_ALL_AND_PC_TO_INT]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/L2_SAVE_ALL_AND_PC_TO_INT.kt
 [L2_SET_ELIDABLE_LOCAL_VARIABLE]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/variables/L2_SET_ELIDABLE_LOCAL_VARIABLE.kt

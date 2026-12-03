@@ -31,6 +31,7 @@
  */
 package avail.optimizer.reoptimizer
 
+import avail.descriptor.representation.A_Function
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_String.Companion.asNativeString
@@ -42,8 +43,6 @@ import avail.interpreter.levelTwo.operand.L2IntImmediateOperand
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_ADD_UNDER_FROZEN_FRAME
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
@@ -53,7 +52,6 @@ import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK
 import avail.interpreter.levelTwo.operation.L2_EXIT_FREEZE
 import avail.interpreter.levelTwo.operation.L2_GET_CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_INVOKE
-import avail.interpreter.levelTwo.operation.L2_INVOKE_CONSTANT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
@@ -62,6 +60,7 @@ import avail.interpreter.levelTwo.operation.RewrittenCallSite
 import avail.interpreter.primitive.functions.P_CloseFunction
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2Generator
+import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2Optimizer
 import avail.optimizer.reoptimizer.L2Inliner.Companion.inlinableChunkFor
 import avail.optimizer.reoptimizer.L2Inliner.Companion.maxBlocksForEmbedding
@@ -70,11 +69,10 @@ import avail.optimizer.values.L2SemanticSlot
 import kotlin.math.max
 
 /**
- * A call of the graph being optimized, an [L2_INVOKE] or
- * [L2_INVOKE_CONSTANT_FUNCTION] in warm code, whose callee [L2Inliner] can
- * embed in place of the call.  [L2Optimizer.embedCallees] finds these in the
- * graph with [ofOrNull], then regenerates the graph, and [embed]s each call
- * site in place of its invoke.
+ * A call of the graph being optimized, an [L2_INVOKE] in warm code, whose
+ * callee [L2Inliner] can embed in place of the call.
+ * [L2Optimizer.embedCallees] finds these in the graph with [ofOrNull], then
+ * regenerates the graph, and [embed]s each call site in place of its invoke.
  *
  * The invoke's own edges say where the embedded code continues:
  * * A return of the callee writes the invoke's result, and continues at its
@@ -106,7 +104,7 @@ import kotlin.math.max
  * graph, and is reported rather than embedded.
  *
  * @property invoke
- *   The [L2_INVOKE] or [L2_INVOKE_CONSTANT_FUNCTION] of the source graph.
+ *   The [L2_INVOKE] of the source graph.
  * @property rawFunction
  *   The [A_RawFunction] that the invoke is known to run.
  * @property calleeChunk
@@ -155,32 +153,6 @@ internal class EmbeddableCallSite private constructor(
 	private val enclosingFreeze: List<L2Instruction>)
 {
 	/**
-	 * The operands of an [L2_INVOKE] or [L2_INVOKE_CONSTANT_FUNCTION], as
-	 * transformed for the position at which it is being regenerated.
-	 *
-	 * @property function
-	 *   The function being invoked.
-	 * @property arguments
-	 *   The arguments of the call.
-	 * @property result
-	 *   The invoke's write of its result.
-	 * @property returningFunction
-	 *   The invoke's write of the function that returned its result, if the
-	 *   result must be checked.
-	 * @property ifReturn
-	 *   The invoke's edge for a normal return.
-	 * @property ifReification
-	 *   The invoke's edge for reification during the call.
-	 */
-	private class CallOperands(
-		val function: L2ReadBoxedOperand,
-		val arguments: List<L2ReadBoxedOperand>,
-		val result: L2WriteBoxedOperand,
-		val returningFunction: L2WriteBoxedVectorOperand,
-		val ifReturn: L2PcOperand,
-		val ifReification: L2PcOperand)
-
-	/**
 	 * Embed the callee in place of the [invoke], which the [regenerator] is
 	 * regenerating into the graph of the [generator].  Answer `false`, having
 	 * generated nothing, if the graph being generated has already reached
@@ -198,25 +170,8 @@ internal class EmbeddableCallSite private constructor(
 		val blockCount = generator.controlFlowGraph.basicBlockOrder.size
 		if (blockCount >= maxBlocksForEmbedding) return false
 		with(regenerator) {
-			val transformed = basicTransformInstruction(invoke)
-			val call = when (transformed)
-			{
-				is L2_INVOKE -> CallOperands(
-					transformed.calledFunction,
-					transformed.arguments.elements,
-					transformed.result,
-					transformed.returningFunction,
-					transformed.ifReturn,
-					transformed.ifReification)
-				is L2_INVOKE_CONSTANT_FUNCTION -> CallOperands(
-					boxedConstant(transformed.constantFunction.constant),
-					transformed.arguments.elements,
-					transformed.result,
-					transformed.returningFunction,
-					transformed.ifReturn,
-					transformed.ifReification)
-				else -> throw AssertionError("not an invoke: $transformed")
-			}
+			val call = basicTransformInstruction(invoke)
+			check(call is L2_INVOKE) { "not an invoke: $call" }
 			val inlinedFrame = Frame(
 				callerFrame,
 				rawFunction,
@@ -233,8 +188,8 @@ internal class EmbeddableCallSite private constructor(
 				generator,
 				calleeChunk,
 				inlinedFrame,
-				call.function,
-				call.arguments,
+				call.calledFunction,
+				call.arguments.elements,
 				call.ifReification.targetBlock())
 			// Pure computations are only postponed here, until the embedded
 			// code needs them.
@@ -249,12 +204,13 @@ internal class EmbeddableCallSite private constructor(
 			{
 				RewrittenCallSite(
 					this,
-					call.function,
+					call.calledFunction,
 					call.result,
 					call.returningFunction,
-					call.ifReturn,
-					call.ifReification
-				).useAnswer(readBoxed(inlinedFrame.result()))
+					call.ifReturn
+				) {
+					edgeTo(call.ifReification.targetBlock())
+				}.useAnswer(readBoxed(inlinedFrame.result()))
 			}
 		}
 		return true
@@ -303,8 +259,8 @@ internal class EmbeddableCallSite private constructor(
 	{
 		/**
 		 * Answer the call site of the given instruction of a graph being
-		 * optimized, if it is an [L2_INVOKE] or [L2_INVOKE_CONSTANT_FUNCTION]
-		 * whose callee is known and can be embedded, or `null` otherwise.
+		 * optimized, if it is an [L2_INVOKE] whose callee is known and can be
+		 * embedded, or `null` otherwise.
 		 * The callee is known if the invoke's function is a constant, or was
 		 * closed from a constant raw function, as a block that a primitive
 		 * like `If|if_then_else` invokes in place usually was (see
@@ -325,28 +281,17 @@ internal class EmbeddableCallSite private constructor(
 		 */
 		fun ofOrNull(instruction: L2Instruction): EmbeddableCallSite?
 		{
-			val rawFunction: A_RawFunction?
-			val result: L2WriteBoxedOperand
-			val ifReification: L2PcOperand
-			when (instruction)
-			{
-				is L2_INVOKE ->
-				{
-					rawFunction = P_CloseFunction.rawFunctionIn(
-						instruction.ifReturn.manifest(),
-						instruction.calledFunction.semanticValue())
-					result = instruction.result
-					ifReification = instruction.ifReification
-				}
-				is L2_INVOKE_CONSTANT_FUNCTION ->
-				{
-					rawFunction = instruction.constantFunction.constant.code()
-					result = instruction.result
-					ifReification = instruction.ifReification
-				}
-				else -> return null
+			if (instruction !is L2_INVOKE) return null
+			val manifest = instruction.ifReturn.manifest()
+			val function: A_Function? = with(manifest) {
+				instruction.calledFunction.constantOrNull
 			}
-			if (rawFunction === null) return null
+			val rawFunction = function?.code()
+				?: P_CloseFunction.rawFunctionIn(
+					manifest, instruction.calledFunction.semanticValue())
+				?: return null
+			val result = instruction.result
+			val ifReification = instruction.ifReification
 			val slot = result.semanticValues()
 				.filterIsInstance<L2SemanticSlot>()
 				.singleOrNull()

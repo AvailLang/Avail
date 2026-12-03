@@ -1,6 +1,6 @@
 /*
  * VariantSplitter.kt
- * Copyright © 1993-2024, The Avail Foundation, LLC.
+ * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -32,111 +32,33 @@
 
 package avail.interpreter.levelTwo.operation.dispatch
 
-import avail.descriptor.objects.ObjectDescriptor
 import avail.descriptor.objects.ObjectLayoutVariant
-import avail.descriptor.objects.ObjectTypeDescriptor
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
-import avail.interpreter.levelTwo.operand.L2PcOperand
-import avail.interpreter.levelTwo.operand.L2ReadIntOperand
-import avail.optimizer.manifest.L2ValueManifest
+import avail.interpreter.primitive.general.P_ExtractObjectTypeVariantId
+import avail.interpreter.primitive.general.P_ExtractObjectVariantId
 
 /**
- * Used for splitting control flow based on some object or object type's
- * [ObjectLayoutVariant].
+ * Used for splitting control flow based on the [ObjectLayoutVariant] of some
+ * object or object type, dispatching on its variant id.
+ *
+ * Each outbound edge learns only the range of variant ids that leads along
+ * it (see [AbstractMultiWaySplitter.populateEdgeManifests]).  An edge whose
+ * ids narrow to a single one thereby knows the variant exactly, and the
+ * manifest narrows the object or object type that the id was extracted from
+ * (see [P_ExtractObjectVariantId.propagateManifestRestrictions] and
+ * [P_ExtractObjectTypeVariantId.propagateManifestRestrictions]).
  *
  * @constructor
- *   Create a [VariantSplitter] with the given N-1 split points and N optional
- *   [ObjectLayoutVariant]s used to re-strengthen the outbound edges on
- *   regeneration.
- * @param isInstance
- *   `true` if the value whose variant is being dispatched is an
- *   [object][ObjectDescriptor], or `false` if it's an
- *   [object&#32;type][ObjectTypeDescriptor].
+ *   Create a [VariantSplitter] with the given split points.
  * @param splitPoints
- *   The ascending [Int]s used to look up the [ObjectLayoutVariant] number.
- * @param edgeVariants The [ObjectLayoutVariant].
+ *   The ascending variant ids at which the dispatch tests "≥".
  */
 class VariantSplitter(
-	private val isInstance: Boolean,
-	splitPoints: List<Int>,
-	private val edgeVariants: List<ObjectLayoutVariant?>,
+	splitPoints: List<Int>
 ) : AbstractMultiWaySplitter(splitPoints)
 {
-	init
-	{
-		assert(splitPoints.size == edgeVariants.size - 1)
-	}
-
 	override fun toString(): String = "variant splits: $splitPoints"
 
-	/**
-	 * Also update the [edgeVariants] in the new instance to have the same
-	 * structure as [newEdges].
-	 */
-	override fun cloneForReducedEdges(
-		oldEdges: List<L2PcOperand>,
-		newEdges: List<L2PcOperand>,
+	override fun cloneWithSplitPoints(
 		newSplitPoints: List<Int>
-	): VariantSplitter
-	{
-		val newVariants = (oldEdges zip edgeVariants)
-			.filter { (edge, _) -> edge in newEdges}
-			.map(Pair<*, ObjectLayoutVariant?>::second)
-		return VariantSplitter(isInstance, newSplitPoints, newVariants)
-	}
-
-	/**
-	 * Adjust the original value that the tag was extracted from.  The provided
-	 * [manifest] is the manifest that the edges' manifests were just cloned
-	 * from.
-	 */
-	override fun populateEdgeManifests(
-		readInt: L2ReadIntOperand,
-		edges: List<L2PcOperand>,
-		manifest: L2ValueManifest)
-	{
-		val intValue = readInt.semanticValue()
-		(edges zip edgeVariants).forEachIndexed { i, (edge, _) ->
-			edge.manifest().updateRestriction(intValue) {
-				val low = if (i > 0) splitPoints[i - 1] else 0
-				val high =
-					if (i < splitPoints.size) splitPoints[i] - 1
-					else Int.MAX_VALUE
-				intersectionWithType(inclusive(low, high))
-			}
-		}
-		val sourceInstruction = readInt.definitionSkippingMoves(manifest)
-		when (sourceInstruction)
-		{
-			is L2_EXTRACT_OBJECT_VARIANT_ID ->
-			{
-				// It's a variant dispatch on an object instance.
-				assert(isInstance)
-				val sourceValue = sourceInstruction.sourceObject.semanticValue()
-				(edges zip edgeVariants).forEach { (edge, variant) ->
-					if (variant === null) return@forEach
-					edge.manifest().updateRestriction(sourceValue)
-					{
-						intersectionWithObjectVariant(variant)
-					}
-				}
-			}
-			is L2_EXTRACT_OBJECT_TYPE_VARIANT_ID ->
-			{
-				// It's a variant dispatch on an object *type*.
-				assert(!isInstance)
-				val sourceValue = sourceInstruction.objectType.semanticValue()
-				(edges zip edgeVariants).forEach { (edge, variant) ->
-					if (variant === null) return@forEach
-					edge.manifest().updateRestriction(sourceValue)
-					{
-						intersectionWithObjectTypeVariant(variant)
-					}
-				}
-			}
-		}
-		// The manifest already automatically updates the semantic value for the
-		// int tag and the semantic value for the source of that tag in
-		// lockstep, so there's nothing more to do here.
-	}
+	): VariantSplitter = VariantSplitter(newSplitPoints)
 }

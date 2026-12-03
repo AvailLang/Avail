@@ -539,7 +539,7 @@ constructor(
 				}
 			}
 		}
-		val splitter = TagSplitter(splits, reducedSpans.map(Span::tag))
+		val splitter = TagSplitter(splits)
 		val edgesToEmit = finalEdges.filterNotNull()
 		// Paranoia: ensure no duplicate L2PcOperand objects in the edges list
 		// (each edge must be a unique object, not reused references).

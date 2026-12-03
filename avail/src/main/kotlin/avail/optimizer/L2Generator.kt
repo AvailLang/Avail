@@ -445,7 +445,7 @@ constructor(
 			// Run a primitive invocation that names it.  Its arguments are
 			// produced in turn as the instruction is added.
 			invocation !== null -> L2_RUN_INFALLIBLE_PRIMITIVE(
-				invocation.foldable,
+				invocation.foldable.thisPrimitive,
 				L2ReadBoxedVectorOperand(
 					invocation.argumentSemanticValues.map {
 						L2ReadBoxedOperand(it)
@@ -1065,6 +1065,12 @@ constructor(
 
 	override fun currentBlockOrNull(): L2BasicBlock? = currentBlock
 
+	override fun abandonCurrentBlock()
+	{
+		assert(currentBlock!!.predecessorEdges().isEmpty())
+		currentBlock = null
+	}
+
 	override fun currentlyReachable(): Boolean =
 		currentBlock.notNullAnd(L2BasicBlock::currentlyReachable)
 
@@ -1508,11 +1514,36 @@ constructor(
 	 * manifest, under the assumption that the newly generated code and the
 	 * (existing) final instruction of the block do not interfere in terms of
 	 * the semantic values they populate and consume.
+	 *
+	 * The new code can uncover a contradiction latent in the edge's manifest,
+	 * leaving it with an impossible restriction.  Code generated after that
+	 * point is an [L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW], which does not end
+	 * the block, so the [body] need not anticipate it.  Afterward, the edge is
+	 * known never to be taken, and since it is the block's only successor,
+	 * neither is any path through the block.  Unless the block is an entry
+	 * point or a loop head, whose instructions other paths may rely on, its
+	 * instructions are all removed, except for a leading
+	 * [entry point][L2Instruction.isEntryPoint].  It is then ended by the
+	 * [impossibleCodeInstruction] instead of the instruction that led along
+	 * the edge, which removes the edge from its target's predecessors.
+	 *
+	 * @param edge
+	 *   The [L2PcOperand], the sole successor edge of its source block, before
+	 *   which to generate code.
+	 * @param comment
+	 *   The optional text describing the generated code, or `null` to omit
+	 *   the [L2_NOP]s that bracket it.
+	 * @param body
+	 *   What generates the code.
+	 * @return
+	 *   `true` if the edge survived, or `false` if it was removed because it
+	 *   can never be taken.
 	 */
 	fun generateRetroactivelyBeforeEdge(
 		edge: L2PcOperand,
 		comment: String?,
-		body: L2Generator.()->Unit)
+		body: L2Generator.()->Unit
+	): Boolean
 	{
 		assert(!isGeneratingRetroactively)
 		assert(edge.sourceBlock().successorEdges().size == 1) {
@@ -1546,11 +1577,41 @@ constructor(
 			isGeneratingRetroactively = false
 		}
 		currentManifest.check()
-		// Put back the final instruction.
-		sourceBlock.instructions().add(savedFinalInstruction)
-		sourceBlock.readdedControlFlowInstruction()
+		val survived = !currentManifest.hasImpossibleRestriction
+		if (survived)
+		{
+			// Put back the final instruction.
+			sourceBlock.instructions().add(savedFinalInstruction)
+			sourceBlock.readdedControlFlowInstruction()
+		}
+		else
+		{
+			// The edge can never be taken.  Removing the instruction that
+			// led along it also removes the edge from its target.
+			savedFinalInstruction.justRemoved()
+			if (!sourceBlock.isIrremovable && !sourceBlock.isLoopHead)
+			{
+				// An entry point stays, since the edge that resumes a reified
+				// continuation must still find one there.
+				val instructions = sourceBlock.instructions()
+				val kept =
+					if (instructions.firstOrNull().notNullAnd { isEntryPoint })
+						1
+					else 0
+				while (instructions.size > kept)
+				{
+					instructions.removeLast().justRemoved()
+				}
+			}
+			sourceBlock.debugNote.appendLine(
+				"Contradiction found before edge to " +
+					"${edge.targetBlock().name()}; made impossible")
+			addInstruction(impossibleCodeInstruction())
+			assert(sourceBlock.hasControlFlowAtEnd)
+		}
 		currentManifest = savedManifest
 		currentBlock = savedBlock
+		return survived
 	}
 
 	override fun addContingentValue(contingentValue: A_ChunkDependable)
@@ -1635,7 +1696,8 @@ constructor(
 	override fun forcePostponedTranslationsBeforeEdge(
 		edge: L2PcOperand,
 		semanticValuesAndKinds:
-			Iterable<Pair<L2SemanticValue, RegisterKind<*>>>)
+			Iterable<Pair<L2SemanticValue, RegisterKind<*>>>
+	): Boolean
 	{
 		assert(!isGeneratingRetroactively)
 		assert(currentManifest.caresAboutSemanticValues)
@@ -1643,14 +1705,14 @@ constructor(
 		val filtered = semanticValuesAndKinds.filterNot { (sv, kind) ->
 			edge.manifest().hasLiveSemanticValue(sv, kind.cast())
 		}
-		if (filtered.isEmpty()) return
+		if (filtered.isEmpty()) return true
 		val grouped = filtered
 			.groupBy { (sv, _) -> edge.manifest().semanticValueToSynonym(sv) }
 			.values
 		val groupedFormatted = grouped.joinToString(",\n\t", ":\n\t") {
 			group -> group.joinToString()
 		}
-		generateRetroactivelyBeforeEdge(
+		return generateRetroactivelyBeforeEdge(
 			edge, groupedFormatted
 		) {
 			filtered.forEach { (sv, kind) ->

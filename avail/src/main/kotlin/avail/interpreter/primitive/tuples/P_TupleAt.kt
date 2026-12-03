@@ -248,11 +248,7 @@ object P_TupleAt : PrimitiveIsolated2(CanInline), Foldable
 			if (currentlyReachable())
 			{
 				// The failure path can be reached.
-				callSite.generateGeneralFunctionInvocation(
-					functionToCallReg,
-					false,
-					arguments,
-					willAlwaysFailPrimitive = true)
+				callSite.generateFallback(arguments)
 			}
 			return true
 			// We failed the dynamic range check, so fall back to a regular call

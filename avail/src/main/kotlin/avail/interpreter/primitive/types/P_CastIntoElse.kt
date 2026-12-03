@@ -158,11 +158,9 @@ object P_CastIntoElse : Primitive3(Invokes, CanInline, CannotFail)
 				// check on the result, because the client will deal with it.
 				when {
 					passedTest -> callSite.generateGeneralFunctionInvocation(
-						castFunctionRead,
-						true,
-						listOf(valueRead))
+						castFunctionRead, listOf(valueRead))
 					else -> callSite.generateGeneralFunctionInvocation(
-						elseFunctionRead, true, emptyList())
+						elseFunctionRead, emptyList())
 				}
 				return true
 			}
@@ -192,12 +190,12 @@ object P_CastIntoElse : Primitive3(Invokes, CanInline, CannotFail)
 		// Start by generating the invocation of castFunction.
 		startBlock(castBlock)
 		callSite.generateGeneralFunctionInvocation(
-			castFunctionRead, true, listOf(valueRead))
+			castFunctionRead, listOf(valueRead))
 
 		// Now deal with invoking the elseBlock instead.
 		startBlock(elseBlock)
 		callSite.generateGeneralFunctionInvocation(
-			elseFunctionRead, true, emptyList())
+			elseFunctionRead, emptyList())
 
 		return true
 	}

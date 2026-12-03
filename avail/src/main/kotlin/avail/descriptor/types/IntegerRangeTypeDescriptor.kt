@@ -649,6 +649,51 @@ private constructor(
 		}
 
 		/**
+		 * Create an integer range type from computed bounds, such as those of
+		 * a sum or difference of two ranges.  A finite bound is inclusive.  An
+		 * infinite bound is inclusive only if that infinity can actually
+		 * occur, as stated by [includesNegativeInfinity] or
+		 * [includesInfinity], since an infinite bound of an operand's range
+		 * may have been exclusive.
+		 *
+		 * Each infinity must be stated explicitly, rather than inferred from
+		 * the bound.  For example, `∞ - 1` is `∞`, which must be included in
+		 * the difference of `[∞..∞]` and `[1..1]`, while `-∞` must be
+		 * excluded from the sum of `(-∞..5]` and `[1..1]`.
+		 *
+		 * @param lowerBound
+		 *   The lowest value that can occur, or an infinity that bounds them.
+		 * @param upperBound
+		 *   The highest value that can occur, or an infinity that bounds them.
+		 * @param includesNegativeInfinity
+		 *   Whether negative infinity can occur.
+		 * @param includesInfinity
+		 *   Whether positive infinity can occur.
+		 * @return
+		 *   The new normalized integer range type.
+		 */
+		fun integerRangeTypeWithInfinities(
+			lowerBound: A_Number,
+			upperBound: A_Number,
+			includesNegativeInfinity: Boolean,
+			includesInfinity: Boolean): A_Type
+		{
+			val includesBound = { bound: A_Number ->
+				when
+				{
+					bound.isFinite -> true
+					bound.equals(negativeInfinity) -> includesNegativeInfinity
+					else -> includesInfinity
+				}
+			}
+			return integerRangeType(
+				lowerBound,
+				includesBound(lowerBound),
+				upperBound,
+				includesBound(upperBound))
+		}
+
+		/**
 		 * Create an inclusive-inclusive range with the given endpoints.
 		 *
 		 * @param lowerBound

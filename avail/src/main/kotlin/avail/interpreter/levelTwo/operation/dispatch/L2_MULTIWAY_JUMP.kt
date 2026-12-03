@@ -119,8 +119,7 @@ constructor(
 		}
 		if (manifest.mode == BySemanticValue)
 		{
-			splitter.constant.populateEdgeManifests(
-				value, branchEdges.edges, manifest)
+			splitter.constant.populateEdgeManifests(value, branchEdges.edges)
 		}
 	}
 

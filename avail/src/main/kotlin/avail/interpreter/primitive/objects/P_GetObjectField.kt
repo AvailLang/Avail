@@ -152,7 +152,6 @@ object P_GetObjectField : PrimitiveIsolated2(CanInline), Foldable
 	}
 
 	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand)
 	{
@@ -163,7 +162,7 @@ object P_GetObjectField : PrimitiveIsolated2(CanInline), Foldable
 			// It can't be an arbitrary atom that may or may not be a field, but
 			// it could be a choice between multiple atoms that are known to be
 			// fields of the object.  Fall back.
-			emitBasicInfalliblePrimitive(rawFunction, arguments, result)
+			emitBasicInfalliblePrimitive(arguments, result)
 			return
 		}
 		objectRead.constantOrNull?.let { exactObject ->

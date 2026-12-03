@@ -42,9 +42,8 @@ import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
 import avail.descriptor.representation.A_Sendable.Companion.bodyBlock
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.interpreter.levelOne.L1Operation.L1_doPushLocal
-import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2JVMChunk
-import avail.interpreter.levelTwo.operation.L2_INVOKE_CONSTANT_FUNCTION
+import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.primitive.numbers.P_Addition
 import avail.interpreter.primitive.rawfunctions.P_PrivateForceOptimizationForTests
 import avail.optimizer.OptimizationLevel.Companion.countdownResetAfterEnoughPressure
@@ -210,8 +209,10 @@ class ReoptimizationPressureTest
 			"Expected inner_ not to have been optimized")
 		assertTrue(
 			(outer.startingChunk as L2JVMChunk).instructions
-				.filterIsInstance<L2Instruction>()
-				.any { it is L2_INVOKE_CONSTANT_FUNCTION },
+				.filterIsInstance<L2_INVOKE>()
+				.any { call ->
+					helper.knownFunctionOf(call)?.code()?.equals(inner) == true
+				},
 			"Expected outer_ to call inner_")
 		val calls = reoptimizationPressureThreshold / pendingEmbeddingPressure
 		val start = outer.reoptimizationCountdown.get()

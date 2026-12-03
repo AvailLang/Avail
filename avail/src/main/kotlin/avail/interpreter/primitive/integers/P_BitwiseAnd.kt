@@ -59,7 +59,6 @@ import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i63
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.u32
@@ -184,15 +183,13 @@ object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 		return null
 	}
 
-	override fun L2GeneratorInterface.tryToGenerateSpecialPrimitiveInvocation(
-		functionToCallReg: L2ReadBoxedOperand,
-		rawFunction: A_RawFunction,
+	override fun L2GeneratorInterface.tryToGenerateInPlace(
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		callSite: L2CallSite
 	): Boolean
 	{
-		val bound = guaranteedRestriction(rawFunction, argumentTypes).type
+		val bound = guaranteedRestriction(null, argumentTypes).type
 		if (bound.lowerBound.equals(bound.upperBound))
 		{
 			// Constant result.
@@ -241,18 +238,12 @@ object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 				argumentTypes,
 				callSite,
 				typeGuaranteeFunction = { restrictedArgTypes ->
-					guaranteedRestriction(rawFunction, restrictedArgTypes).type
-				},
-				fallbackBody = {
-					callSite.generateGeneralFunctionInvocation(
-						functionToCallReg, false, arguments)
-				},
-				range = i64)
+					guaranteedRestriction(null, restrictedArgTypes).type
+				})
 		}
 	}
 
 	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand)
 	{
@@ -264,7 +255,7 @@ object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 				moveConstant(zero, result.semanticValues())
 			// 0 & y = 0
 			x.constantOrNull.notNullAnd { equalsInt(0) } ->
-				move(y.semanticValue(), result.semanticValues())
+				moveConstant(zero, result.semanticValues())
 			// x & x = x
 			currentManifest.isEquivalentSemanticValue(
 				x.semanticValue(), y.semanticValue()
@@ -293,7 +284,7 @@ object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 						true
 					).extractLong),
 				intWrite(result.semanticValues(), y.restriction))
-			else -> emitBasicInfalliblePrimitive(rawFunction, arguments, result)
+			else -> emitExpandedInfalliblePrimitive(arguments, result)
 		}
 	}
 

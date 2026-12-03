@@ -115,6 +115,12 @@ class L2_INLINED_FALL_BACK_TO_L1(
 	// Never remove this.
 	override val hasSideEffect get() = true
 
+	/**
+	 * Only the reification path decides whether the fallback can run, since
+	 * a contradiction along [onReturn] may stem from the returned value.
+	 */
+	override val reachabilityDecidingEdges get() = listOf(onReification)
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,

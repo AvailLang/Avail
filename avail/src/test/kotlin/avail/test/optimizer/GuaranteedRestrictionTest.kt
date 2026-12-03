@@ -34,15 +34,18 @@ package avail.test.optimizer
 
 import avail.AvailThread
 import avail.descriptor.numbers.DoubleDescriptor.Companion.fromDouble
+import avail.descriptor.numbers.InfinityDescriptor.Companion.negativeInfinity
 import avail.descriptor.numbers.InfinityDescriptor.Companion.positiveInfinity
 import avail.descriptor.numbers.IntegerDescriptor.Companion.fromInt
 import avail.descriptor.numbers.IntegerDescriptor.Companion.fromLong
 import avail.descriptor.numbers.IntegerDescriptor.Companion.one
+import avail.descriptor.representation.A_Number
 import avail.descriptor.representation.A_Number.Companion.extractInt
 import avail.descriptor.representation.A_Number.Companion.lessThan
 import avail.descriptor.representation.A_Number.Companion.plusCanDestroy
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.instanceCount
+import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.lowerBound
 import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.sets.SetDescriptor.Companion.set
@@ -70,6 +73,7 @@ import avail.interpreter.primitive.general.P_ExtractTagOrdinal
 import avail.interpreter.primitive.integers.P_BitShiftWithTruncation
 import avail.interpreter.primitive.numbers.P_Addition
 import avail.interpreter.primitive.numbers.P_Division
+import avail.interpreter.primitive.numbers.P_Subtraction
 import avail.interpreter.primitive.types.P_Satisfactions
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
@@ -332,5 +336,114 @@ class GuaranteedRestrictionTest
 		assertCount(1, 1, count(inI64, beyondI64))
 		assertCount(
 			0, 1, count(notI64, unknown).union(count(inI64, beyondI64)))
+	}
+
+	/**
+	 * Answer the type that [primitive] guarantees for its result, given the
+	 * types of its two arguments.  This runs on the test's thread, which has
+	 * no [Interpreter], so the answer is what the VM guarantees, unnarrowed by
+	 * folding.
+	 *
+	 * @param primitive
+	 *   The [Primitive] whose restriction to compute.
+	 * @param a
+	 *   The type of the first argument.
+	 * @param b
+	 *   The type of the second argument.
+	 * @return
+	 *   The guaranteed type of the result.
+	 */
+	private fun guaranteed(primitive: Primitive, a: A_Type, b: A_Type) =
+		primitive.guaranteedRestriction(null, listOf(a, b)).type
+
+	/** The type whose only instance is positive infinity. */
+	private val onlyInfinity =
+		integerRangeType(positiveInfinity, true, positiveInfinity, true)
+
+	/** The type whose only instance is negative infinity. */
+	private val onlyNegativeInfinity =
+		integerRangeType(negativeInfinity, true, negativeInfinity, true)
+
+	/** The type whose only instance is one. */
+	private val onlyOne = integerRangeType(one, true, one, true)
+
+	/**
+	 * Adding or subtracting a finite value leaves an infinity unchanged, so
+	 * the result of such an operation on an infinity is that infinity.  Each
+	 * once answered ⊥, because the infinite bound, offset by one to make it
+	 * exclusive, was excluded, as though it were finite.
+	 */
+	@Test
+	fun infinityPlusOrMinusFiniteIsThatInfinity()
+	{
+		assertTrue(positiveInfinity.isInstanceOf(onlyInfinity))
+		assertTrue(negativeInfinity.isInstanceOf(onlyNegativeInfinity))
+		assertOnly(
+			positiveInfinity, guaranteed(P_Addition, onlyInfinity, onlyOne))
+		assertOnly(
+			positiveInfinity, guaranteed(P_Subtraction, onlyInfinity, onlyOne))
+		assertOnly(
+			negativeInfinity,
+			guaranteed(P_Addition, onlyNegativeInfinity, onlyOne))
+		assertOnly(
+			negativeInfinity,
+			guaranteed(P_Subtraction, onlyNegativeInfinity, onlyOne))
+		assertOnly(
+			negativeInfinity, guaranteed(P_Subtraction, onlyOne, onlyInfinity))
+	}
+
+	/**
+	 * Assert that [type]'s only instance is [value].  The type may be a range
+	 * or an enumeration, which [assertEquals] would distinguish.
+	 *
+	 * @param value
+	 *   The expected sole instance.
+	 * @param type
+	 *   The [A_Type] to check.
+	 */
+	private fun assertOnly(value: A_Number, type: A_Type)
+	{
+		assertTrue(value.isInstanceOf(type), "$value is not in $type")
+		assertTrue(
+			type.isSubtypeOf(integerRangeType(value, true, value, true)),
+			"$type has instances other than $value")
+	}
+
+	/**
+	 * An infinite bound that an argument's range excludes stays excluded from
+	 * the result, while the finite bounds shift by the other argument.
+	 */
+	@Test
+	fun excludedInfinitiesStayExcluded()
+	{
+		val upToFive = integerRangeType(
+			negativeInfinity, false, fromInt(5), true)
+		val fromFive = integerRangeType(
+			fromInt(5), true, positiveInfinity, false)
+		assertFalse(negativeInfinity.isInstanceOf(upToFive))
+		assertFalse(positiveInfinity.isInstanceOf(fromFive))
+		assertEquals(
+			integerRangeType(negativeInfinity, false, fromInt(6), true),
+			guaranteed(P_Addition, upToFive, onlyOne))
+		assertEquals(
+			integerRangeType(fromInt(4), true, positiveInfinity, false),
+			guaranteed(P_Subtraction, fromFive, onlyOne))
+	}
+
+	/**
+	 * Finite ranges add and subtract bound by bound, with every bound
+	 * included.
+	 */
+	@Test
+	fun finiteRangesCombineInclusively()
+	{
+		val oneToThree = integerRangeType(one, true, fromInt(3), true)
+		val oneToTwo = integerRangeType(one, true, fromInt(2), true)
+		assertEquals(
+			integerRangeType(fromInt(2), true, fromInt(5), true),
+			guaranteed(P_Addition, oneToThree, oneToTwo))
+		assertEquals(
+			integerRangeType(fromInt(-1), true, fromInt(2), true),
+			guaranteed(P_Subtraction, oneToThree, oneToTwo))
 	}
 }

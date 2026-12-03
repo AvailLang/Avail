@@ -34,8 +34,10 @@ package avail.optimizer
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operation.L2ControlFlowInstruction
+import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_PHI
+import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.optimizer.L2BasicBlock.BlockFlag
 import avail.optimizer.L2BasicBlock.BlockFlag.Cold
 import avail.optimizer.L2BasicBlock.BlockFlag.LoopHead
@@ -295,6 +297,18 @@ constructor(
 	 *   The successors, as a non-modifiable list.
 	 */
 	fun successorEdges(): List<L2PcOperand> = successorEdges
+
+	/**
+	 * Whether every path into this block crosses a
+	 * [reachability barrier][L2PcOperand.isReachabilityBarrier].  A
+	 * contradiction found here can't be propagated back past those edges to
+	 * remove anything, so the block ends in an [L2_UNREACHABLE_CODE] instead
+	 * of an [L2_IMPOSSIBLE_CODE].
+	 */
+	val isBehindReachabilityBarrier: Boolean
+		get() = predecessorEdges.run {
+			isNotEmpty() && all(L2PcOperand::isReachabilityBarrier)
+		}
 
 	/**
 	 * Add a successor edge.

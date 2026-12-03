@@ -44,6 +44,7 @@ import avail.descriptor.representation.A_Type.Companion.instance
 import avail.descriptor.representation.A_Type.Companion.instanceCount
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.sets.SetDescriptor.Companion.emptySet
+import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tupleFromList
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionTypeFromArgumentTupleType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
@@ -95,6 +96,14 @@ import avail.optimizer.values.L2SemanticValue
 object P_Satisfactions
 	: PrimitiveIsolatedN(-1, Private, CannotFail, CanInline), Foldable
 {
+	/**
+	 * A tuple containing two types, each of them [i64].  This is a tuple
+	 * *of* types, the first argument of this primitive, *not* a tuple type.
+	 * It names the count of two values that are both in [i64] (see
+	 * [nameSatisfactions]).  It is shared as soon as it is created.
+	 */
+	val tupleOfTwoI64: A_Tuple = tuple(i64, i64).makeShared()
+
 	override fun attemptIsolated(
 		context: PrimitiveContext,
 		args: Array<AvailObject>
@@ -199,10 +208,34 @@ object P_Satisfactions
 	fun L2GeneratorInterface.nameSatisfactions(
 		types: List<A_Type>,
 		values: List<L2ReadBoxedOperand>
+	): L2SemanticValue =
+		nameSatisfactions(tupleFromList(types).makeShared(), values)
+
+	/**
+	 * Name the count of how many of the given values are instances of the
+	 * corresponding types, so that the current manifest, and the manifests
+	 * downstream of it, know what it can be.  Nothing computes the count
+	 * unless something reads it.
+	 *
+	 * @receiver
+	 *   The [L2GeneratorInterface] on which to name the count.
+	 * @param types
+	 *   A shared tuple containing the types to test the values against, one
+	 *   per value, such as [tupleOfTwoI64].  It is a tuple *of* types, not a
+	 *   tuple type.
+	 * @param values
+	 *   The values to test.
+	 * @return
+	 *   The [L2SemanticValue] of the count.
+	 */
+	fun L2GeneratorInterface.nameSatisfactions(
+		types: A_Tuple,
+		values: List<L2ReadBoxedOperand>
 	): L2SemanticValue
 	{
-		assert(types.size == values.size)
-		val typesRead = boxedConstant(tupleFromList(types).makeShared())
+		assert(types.tupleSize == values.size)
+		assert(types.descriptor.isShared)
+		val typesRead = boxedConstant(types)
 		val arguments = listOf(typesRead) + values
 		val count = semanticInvocation(
 			arguments.map(L2ReadBoxedOperand::semanticValue))

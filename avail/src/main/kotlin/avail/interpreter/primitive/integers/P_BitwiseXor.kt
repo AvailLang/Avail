@@ -146,7 +146,6 @@ object P_BitwiseXor : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 	}
 
 	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand)
 	{
@@ -163,13 +162,11 @@ object P_BitwiseXor : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 			currentManifest.isEquivalentSemanticValue(
 				x.semanticValue(), y.semanticValue()
 			) -> moveConstant(zero, result.semanticValues())
-			else -> emitBasicInfalliblePrimitive(rawFunction, arguments, result)
+			else -> emitExpandedInfalliblePrimitive(arguments, result)
 		}
 	}
 
-	override fun L2GeneratorInterface.tryToGenerateSpecialPrimitiveInvocation(
-		functionToCallReg: L2ReadBoxedOperand,
-		rawFunction: A_RawFunction,
+	override fun L2GeneratorInterface.tryToGenerateInPlace(
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		callSite: L2CallSite
@@ -180,13 +177,8 @@ object P_BitwiseXor : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 			argumentTypes,
 			callSite,
 			typeGuaranteeFunction = { restrictedArgTypes ->
-				guaranteedRestriction(rawFunction, restrictedArgTypes).type
-			},
-			fallbackBody = {
-				callSite.generateGeneralFunctionInvocation(
-					functionToCallReg, false, arguments)
-			},
-			range = i64)
+				guaranteedRestriction(null, restrictedArgTypes).type
+			})
 	}
 
 	override val semanticInfixOperatorString: String? get() = "Xor"

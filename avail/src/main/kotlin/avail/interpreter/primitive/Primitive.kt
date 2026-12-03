@@ -89,6 +89,7 @@ import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteIntOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
+import avail.interpreter.levelTwo.operation.InfallibleRunCallSite
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.levelTwo.register.BOXED_KIND
 import avail.interpreter.levelTwoSimple.L2SimpleTranslator
@@ -110,7 +111,6 @@ import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2GeneratorInterface.Companion.readTwoInts
 import avail.optimizer.L2Optimizer
 import avail.optimizer.L2SplitCondition
-import avail.optimizer.L2SplitCondition.RestrictionTracer
 import avail.optimizer.PostPhiData
 import avail.optimizer.StackReifier
 import avail.optimizer.StackReifier.AfterReification.CONTINUE_FIBER
@@ -1160,6 +1160,9 @@ constructor(
 	 *   The list of [A_Type]s of the arguments.
 	 * @param callSite
 	 *   Information about the call site being generated.
+	 * @param canExpand
+	 *   Whether the run may generate code in place of itself when the graph is
+	 *   regenerated (see [L2_RUN_INFALLIBLE_PRIMITIVE.canExpand]).
 	 * @return
 	 *   `true` if a specialized [L2Instruction] sequence was generated, `false`
 	 *   if nothing was emitted and the general mechanism should be used
@@ -1169,7 +1172,8 @@ constructor(
 		rawFunction: A_RawFunction,
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
-		callSite: L2CallSite
+		callSite: L2CallSite,
+		canExpand: Boolean
 	): Boolean
 	{
 		// In the general case, avoid producing failure and reification code if
@@ -1223,10 +1227,10 @@ constructor(
 		}
 		val writer = boxedWrite(semanticValue, restriction)
 		+L2_RUN_INFALLIBLE_PRIMITIVE(
-			rawFunction,
 			this@Primitive,
 			L2ReadBoxedVectorOperand(arguments),
-			writer)
+			writer,
+			canExpand)
 		when
 		{
 			guaranteedType.isBottom -> addUnreachableCode()
@@ -1243,6 +1247,12 @@ constructor(
 	 * and leave the translator NOT at a currentReachable() point.  If
 	 * the alternative instructions could not be generated for this primitive,
 	 * answer `false`, and generate nothing.
+	 *
+	 * Override this only for code that needs the function being invoked, its
+	 * raw function, or the ability to invoke another function or restart a
+	 * frame.  By default, the primitive generates the code that it would
+	 * generate in place of a run of it (see [tryToGenerateInPlace]), so
+	 * that code is equally available wherever the primitive is invoked.
 	 *
 	 * @param functionToCallReg
 	 *   The [L2ReadBoxedOperand] register that holds the function being
@@ -1266,7 +1276,7 @@ constructor(
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		callSite: L2CallSite
-	): Boolean = false
+	): Boolean = tryToGenerateInPlace(arguments, argumentTypes, callSite)
 
 	/**
 	 * Attempt to generate a simplified, faster invocation of the given constant
@@ -1460,16 +1470,18 @@ constructor(
 
 	/**
 	 * Re-emit an infallible primitive invocation to the [L2GeneratorInterface]
-	 * in the implicit receiver.  The default implementation just outputs an
-	 * equivalent instruction, but specific primitives might try to strengthen
-	 * the invocation into custom instructions due to code splitting or other
-	 * type strengthening.
+	 * in the implicit receiver, as the graph is regenerated.  Specific
+	 * primitives might strengthen the invocation into custom instructions due
+	 * to code splitting or other type strengthening, as by recognizing an
+	 * algebraic identity.  By default, and wherever an override finds nothing
+	 * more specific, the primitive is offered the run's [L2CallSite] (see
+	 * [emitExpandedInfalliblePrimitive]).
+	 *
+	 * Whatever is generated, the generator is left reachable, after the
+	 * [result] has been written, unless the run's answer cannot be produced.
 	 *
 	 * @receiver
 	 *   The [L2GeneratorInterface] on which to emit the instructions.
-	 * @param rawFunction
-	 *   The [A_RawFunction] that is implemented by this [Primitive], or `null`
-	 *   if this is a [Foldable] primitive run without one.
 	 * @param arguments
 	 *   The [L2ReadBoxedVectorOperand] containing the sources of the arguments
 	 *   being passed to the primitive function.
@@ -1478,40 +1490,25 @@ constructor(
 	 *   invocation.
 	 */
 	open fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand
-	) = emitBasicInfalliblePrimitive(rawFunction, arguments, result)
-
-	open fun analyzeAndOptionallyRewriteInstruction(
-		generator: L2GeneratorInterface,
-		instruction: L2_RUN_INFALLIBLE_PRIMITIVE
-	): L2Instruction? = instruction
+	) = emitExpandedInfalliblePrimitive(arguments, result)
 
 	/**
-	 * A [L2_RUN_INFALLIBLE_PRIMITIVE] instruction, a secondary receiver, is
-	 * being traceed to determine how to propagate its origins by the [tracer].
-	 * The [restriction] is an interesting condition for the instruction's
-	 * result to satisfy.
-	 */
-	open fun L2_RUN_INFALLIBLE_PRIMITIVE.traceCandidateSplitConditions(
-		restriction: TypeRestriction,
-		tracer: RestrictionTracer)
-	{
-		// Do nothing by default.
-	}
-
-	/**
-	 * Generate an [L2_RUN_INFALLIBLE_PRIMITIVE] for this primitive.  This
-	 * would normally be in the body of [emitTransformedInfalliblePrimitive],
-	 * but instance methods with an implied receiver can't be invoked with the
-	 * super syntax (as of 2024-12-14).
+	 * Offer the primitive the [L2CallSite] of a run of it, through
+	 * [tryToGenerateInPlace], so that it may generate code in place
+	 * of the run, such as unboxed arithmetic, much as it would in place of a
+	 * call.  The paths that complete the run converge, and generation
+	 * continues from there.  If the primitive generates nothing, emit the run
+	 * itself (see [emitBasicInfalliblePrimitive]).
+	 *
+	 * This is the body of the default [emitTransformedInfalliblePrimitive],
+	 * which overrides call when they find nothing more specific, since an
+	 * instance method with an implied receiver can't be invoked with the super
+	 * syntax.
 	 *
 	 * @receiver
 	 *   The [L2GeneratorInterface] on which to emit the instructions.
-	 * @param rawFunction
-	 *   The [A_RawFunction] that is implemented by this [Primitive], or `null`
-	 *   if this is a [Foldable] primitive run without one.
 	 * @param arguments
 	 *   The [L2ReadBoxedVectorOperand] containing the sources of the arguments
 	 *   being passed to the primitive function.
@@ -1519,23 +1516,69 @@ constructor(
 	 *   The [L2WriteBoxedOperand] in which to store the result of the primitive
 	 *   invocation.
 	 */
-	open fun L2GeneratorInterface.emitBasicInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
+	fun L2GeneratorInterface.emitExpandedInfalliblePrimitive(
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand)
 	{
-		val self = this@Primitive
-		+when
+		val callSite = InfallibleRunCallSite(this, this@Primitive, result)
+		val elements = arguments.elements
+		if (tryToGenerateInPlace(elements, elements.map { it.type }, callSite))
 		{
-			rawFunction !== null ->
-				L2_RUN_INFALLIBLE_PRIMITIVE(
-					rawFunction, self, arguments, result)
-			self is Foldable ->
-				L2_RUN_INFALLIBLE_PRIMITIVE(self, arguments, result)
-			else -> error(
-				"primitive '${self.name}' is not foldable, so running it " +
-					"needs a raw function")
+			callSite.finish()
+			return
 		}
+		emitBasicInfalliblePrimitive(arguments, result)
+	}
+
+	/**
+	 * Try to generate code in place of an invocation of this primitive that
+	 * needs nothing of the invoked function, ending each path that completes
+	 * the invocation through the [callSite].  Answer whether anything was
+	 * generated; if not, the caller generates the invocation itself.
+	 *
+	 * The [callSite] may be that of a call (see
+	 * [tryToGenerateSpecialPrimitiveInvocation], which defers to this) or
+	 * that of a run of the primitive, which cannot fail (see
+	 * [emitExpandedInfalliblePrimitive]), so the code generated here is
+	 * equally available to both.  It may use the [callSite]'s answers and its
+	 * [fallback][L2CallSite.generateFallback], but not invoke another
+	 * function or restart a frame, which a run cannot do.
+	 *
+	 * @receiver
+	 *   The [L2GeneratorInterface] on which to emit code, if possible.
+	 * @param arguments
+	 *   The argument [L2ReadBoxedOperand]s supplied to the primitive.
+	 * @param argumentTypes
+	 *   The list of [A_Type]s of the arguments.
+	 * @param callSite
+	 *   The [L2CallSite] of the call or run.
+	 * @return
+	 *   Whether any code was generated.
+	 */
+	open fun L2GeneratorInterface.tryToGenerateInPlace(
+		arguments: List<L2ReadBoxedOperand>,
+		argumentTypes: List<A_Type>,
+		callSite: L2CallSite
+	): Boolean = false
+
+	/**
+	 * Generate an [L2_RUN_INFALLIBLE_PRIMITIVE] for this primitive, which may
+	 * generate code in place of the run when the graph is next regenerated.
+	 *
+	 * @receiver
+	 *   The [L2GeneratorInterface] on which to emit the instructions.
+	 * @param arguments
+	 *   The [L2ReadBoxedVectorOperand] containing the sources of the arguments
+	 *   being passed to the primitive function.
+	 * @param result
+	 *   The [L2WriteBoxedOperand] in which to store the result of the primitive
+	 *   invocation.
+	 */
+	fun L2GeneratorInterface.emitBasicInfalliblePrimitive(
+		arguments: L2ReadBoxedVectorOperand,
+		result: L2WriteBoxedOperand)
+	{
+		+L2_RUN_INFALLIBLE_PRIMITIVE(this@Primitive, arguments, result)
 	}
 
 	/**

@@ -147,8 +147,7 @@ object P_AtomicCompareAndSwap : Primitive3(
 		callSite.useAnswer(boxedConstant(falseObject))
 
 		startBlock(exception)
-		callSite.generateGeneralFunctionInvocation(
-			functionToCallReg, false, arguments)
+		callSite.generateFallback(arguments)
 
 		return true
 	}

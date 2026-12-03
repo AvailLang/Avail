@@ -334,9 +334,7 @@ object P_InvokeWithTuple : Primitive2(Invokes, CanInline)
 		// the supplied function, instead.  The client will generate any needed
 		// type strengthening, so don't do it here.
 		callSite.generateGeneralFunctionInvocation(
-			functionRead,
-			true,
-			explodedArgumentReads)
+			functionRead, explodedArgumentReads)
 
 		startBlock(failurePath)
 		// At least one argument disagreed with the required type, so call the
@@ -344,10 +342,7 @@ object P_InvokeWithTuple : Primitive2(Invokes, CanInline)
 		// function to invoke and the tuple of arguments.
 		if (currentlyReachable())
 		{
-			callSite.generateGeneralFunctionInvocation(
-				functionToCallReg,
-				false,
-				arguments)
+			callSite.generateFallback(arguments)
 		}
 		return true
 	}

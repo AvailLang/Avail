@@ -37,6 +37,7 @@ import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_Function.Companion.numOuterVars
 import avail.descriptor.representation.A_Number.Companion.equalsInt
 import avail.descriptor.representation.A_RawFunction
+import avail.descriptor.representation.A_RawFunction.Companion.outerTypeAt
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.instance
 import avail.descriptor.representation.A_Type.Companion.instanceCount
@@ -46,16 +47,17 @@ import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.levelTwo.operand.L2ConstantOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
+import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_GET_OBJECT_FIELD
+import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive.Flag.Private
 import avail.interpreter.primitive.Primitive1
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
-import avail.optimizer.values.L2SemanticValue.Companion.constant
 
 /**
  * **Primitive:** Given an [object][ObjectDescriptor], extract the field
@@ -106,22 +108,36 @@ object P_PrivateGetSpecificObjectField : Primitive1(
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		callSite: L2CallSite
-	): Boolean {
-		// This primitive is private, and the function *should* only have been
-		// constructed by P_CreateObjectFieldGetter.  Play it safe if the
-		// function appears to have been created some other way.
-		val function = functionToCallReg.constantOrNull ?: return false
-
+	): Boolean
+	{
+		// The field atom is the function's sole outer.  When the function is
+		// not known, read the outer, which may be the value captured where the
+		// function was closed.  The primitive must never become an infallible
+		// run, which would not supply the function it reads the atom from.
 		val objectReg = arguments[0]
-		val objectType = argumentTypes[0]
-		val fieldAtom = function.outerVarAt(1)
-		val fieldType = objectType.fieldTypeAt(fieldAtom)
-		val constant = objectReg.constantOrNull
-
+		val fieldAtomRead = extractFunctionOuter(
+			functionToCallReg, 1, rawFunction.outerTypeAt(1))
 		val semanticFieldValue = P_GetObjectField.semanticInvocation(
 			objectReg.semanticValue(),
-			constant(fieldAtom))
-
+			fieldAtomRead.semanticValue())
+		val fieldAtom = fieldAtomRead.constantOrNull
+		if (fieldAtom === null)
+		{
+			// The function was built by P_CreateObjectFieldGetter, which
+			// ensured that every object this function accepts has the field,
+			// so reading the field cannot fail.
+			+L2_RUN_INFALLIBLE_PRIMITIVE(
+				P_GetObjectField,
+				L2ReadBoxedVectorOperand(listOf(objectReg, fieldAtomRead)),
+				boxedWrite(
+					semanticFieldValue,
+					restrictionForType(
+						rawFunction.functionType().returnType)))
+			callSite.useAnswer(readBoxed(semanticFieldValue))
+			return true
+		}
+		val fieldType = argumentTypes[0].fieldTypeAt(fieldAtom)
+		val constant = objectReg.constantOrNull
 		when
 		{
 			// Do the folding here.  If we made this primitive CanFold, it would

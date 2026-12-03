@@ -1,3 +1,4 @@
+
 /*
  * L2_INVOKE.kt
  * Copyright © 1993-2022, The Avail Foundation, LLC.
@@ -32,6 +33,7 @@
 package avail.interpreter.levelTwo.operation
 
 import avail.descriptor.representation.A_Function
+import avail.descriptor.representation.A_RawFunction.Companion.addReoptimizationPressure
 import avail.descriptor.representation.A_RawFunction.Companion.returnTypeIfPrimitiveFails
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.argsTupleType
@@ -59,26 +61,33 @@ import avail.interpreter.levelTwo.On
 import avail.interpreter.levelTwo.ReadsHiddenVariable
 import avail.interpreter.levelTwo.WritesHiddenVariable
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
-import avail.interpreter.levelTwo.operand.L2ConstantOperand
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
+import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.primitive.Primitive
-import avail.interpreter.primitive.Primitive.Flag
+import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
+import avail.interpreter.primitive.Primitive.Flag
 import avail.interpreter.primitive.functions.P_CloseFunction
 import avail.optimizer.ExecutableChunk
+import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.L2SplitCondition.Companion.knownExactlyConditions
 import avail.optimizer.L2SplitCondition.Companion.knownRawFunctionConditions
+import avail.optimizer.OptimizationLevel.Companion.pendingEmbeddingPressure
 import avail.optimizer.PostPhiData
 import avail.optimizer.StackReifier
+import avail.optimizer.jvm.CheckedMethod
+import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.JVMTranslator
+import avail.optimizer.jvm.ReferencedInGeneratedCode
+import avail.optimizer.reoptimizer.L2Inliner
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Opcodes.DUP
@@ -105,11 +114,20 @@ import org.objectweb.asm.Type
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  *
+ * The function may be known exactly, as a constant restriction on
+ * [calledFunction] in the context where this is examined.  The call is then
+ * treated as a call of that function: it is cold or warm according to that
+ * function alone, its result is narrowed to what that function guarantees for
+ * the arguments, and the function is loaded as a literal.  A late pass also
+ * replaces a register restricted to a constant with one whose
+ * [constant][L2Register.constant] is set, so no separate instruction is needed
+ * for a call of a known function.
+ *
  * @property calledFunction
  *   The function to invoke.
  * @property arguments
  *   The arguments to pass to it.
- * @property mayGenerateInPlace
+ * @property canExpand
  *   Whether the function's [Primitive], if it has one, may generate code in
  *   place of this call when the graph is regenerated.  It is `false` for the
  *   call that a primitive generating in place falls back to, since the
@@ -143,7 +161,7 @@ import org.objectweb.asm.Type
 class L2_INVOKE(
 	var calledFunction: L2ReadBoxedOperand,
 	var arguments: L2ReadBoxedVectorOperand,
-	var mayGenerateInPlace: L2ArbitraryConstantOperand<Boolean>,
+	var canExpand: L2ArbitraryConstantOperand<Boolean>,
 	@On(SUCCESS) var result: L2WriteBoxedOperand,
 	@On(SUCCESS) var returningFunction: L2WriteBoxedVectorOperand,
 	@On(SUCCESS) var ifReturn: L2PcOperand,
@@ -151,6 +169,12 @@ class L2_INVOKE(
 ): L2ControlFlowInstruction()
 {
 	override val hasSideEffect get() = true
+
+	/**
+	 * Only the reification path decides whether the call can be made, since
+	 * a contradiction along [ifReturn] may stem from the returned value.
+	 */
+	override val reachabilityDecidingEdges get() = listOf(ifReification)
 
 	/**
 	 * If every function that may be called makes a cold call (see
@@ -194,16 +218,39 @@ class L2_INVOKE(
 		}
 
 	/**
-	 * Wish to know the called function exactly, which would turn this into an
-	 * [L2_INVOKE_CONSTANT_FUNCTION], or at least to know its raw function,
-	 * which says what code this call will run.  A wish for the raw function
-	 * that survives to the top of the graph says that something passed in
-	 * would specialize this call.
+	 * If the called function is known exactly, and its [Primitive] can fail
+	 * for only some of the arguments it may receive here, ask the primitive
+	 * for conditions that would make it infallible along some split paths.
+	 *
+	 * Otherwise, wish to know the called function exactly, or at least to know
+	 * its raw function, which says what code this call will run.  A wish for
+	 * the raw function that survives to the top of the graph says that
+	 * something passed in would specialize this call.
 	 */
-	override fun PostPhiData.interestingConditions() = buildList {
-		val register = calledFunction.register()
-		addAll(knownExactlyConditions(listOf(register)))
-		addAll(knownRawFunctionConditions(register))
+	override fun PostPhiData.interestingConditions(
+	): List<L2SplitCondition?> = buildList {
+		val function: A_Function? = calledFunction.constantOrNull
+		if (function === null)
+		{
+			val register = calledFunction.register()
+			addAll(knownExactlyConditions(listOf(register)))
+			addAll(knownRawFunctionConditions(register))
+			return@buildList
+		}
+		val primitive = function.code().codePrimitive() ?: return@buildList
+		if (primitive.hasFlag(Flag.CanInline)
+			&& !primitive.hasFlag(Flag.CanSwitchContinuations)
+			&& !primitive.hasFlag(Flag.Invokes)
+			&& !primitive.hasFlag(Flag.Unknown)
+			&& primitive.fallibilityForArgumentTypes(
+					arguments.elements.map { it.type })
+				== CallSiteCanFail)
+		{
+			addAll(
+				primitive.run {
+					interestingSplitConditions(arguments.elements)
+				})
+		}
 	}
 
 	/**
@@ -211,8 +258,8 @@ class L2_INVOKE(
 	 * restriction if some function that may be called guarantees a result
 	 * that meets it.  The wish then survives up to wherever the called
 	 * function becomes known, and splits the paths between there and here,
-	 * along which this invoke becomes an [L2_INVOKE_CONSTANT_FUNCTION]
-	 * guaranteeing that narrower result.  The functions that may be called
+	 * along which this invoke calls a known function guaranteeing that
+	 * narrower result.  The functions that may be called
 	 * are known only if the [calledFunction]'s type is an enumeration, as it
 	 * is after a method lookup.
 	 */
@@ -237,64 +284,91 @@ class L2_INVOKE(
 	}
 
 	/**
-	 * This is rewritten whenever its function is known exactly, or is known
-	 * to run code with a [Primitive] (see [emitTransformedInstruction]).
+	 * This is rewritten whenever its function is known to run code with a
+	 * [Primitive], which may be folded or run directly even if it cannot
+	 * [expand][canExpand], or is known exactly and guarantees a narrower
+	 * result than the [result] promises (see [emitTransformedInstruction]).
 	 */
-	override fun PostPhiData.rewritesWhenRegenerated(): Boolean =
-		calledFunction.constantOrNull !== null
-			|| (mayGenerateInPlace.constant
-				&& P_CloseFunction.rawFunctionIn(
-					ifReturn.manifest(), calledFunction.semanticValue()
-				)?.codePrimitive() !== null)
+	override fun PostPhiData.rewritesWhenRegenerated(): Boolean
+	{
+		val function: A_Function? = calledFunction.constantOrNull
+		val rawFunction = function?.code()
+			?: P_CloseFunction.rawFunctionIn(
+				ifReturn.manifest(), calledFunction.semanticValue())
+		if (rawFunction?.codePrimitive() !== null) return true
+		function ?: return false
+		val guaranteed = guaranteedResultType(
+			function, arguments.elements.map { it.type })
+		return !guaranteed.isVacuousType
+			&& !result.restriction().containedByType(guaranteed)
+	}
 
 	/**
-	 * If the function is known exactly, rewrite this as an
-	 * [L2_INVOKE_CONSTANT_FUNCTION], which does its own further rewriting.
-	 * Otherwise, if the function is known to run code with a [Primitive], as
-	 * when it was closed in this chunk (see [P_CloseFunction.rawFunctionIn]),
-	 * and [mayGenerateInPlace], let the primitive generate code in place of
-	 * the call, through a [RewrittenCallSite].  Otherwise keep the call.
+	 * If the function is known to run code with a [Primitive], either because
+	 * it is known exactly or because it was closed in this chunk (see
+	 * [P_CloseFunction.rawFunctionIn]), try to generate code in place of the
+	 * call, through a [RewrittenCallSite] (see
+	 * [L2GeneratorInterface.tryToGeneratePrimitiveInPlace]).  The primitive
+	 * generates its own code there only if [canExpand], but it may be folded
+	 * or run directly either way.  This is tried again whenever the graph is
+	 * regenerated, since the arguments' types may have narrowed enough to
+	 * reveal a new opportunity.
+	 *
+	 * Otherwise keep the call.  If the function is known exactly, narrow the
+	 * [result] to what it guarantees for these arguments (see
+	 * [guaranteedResultType]).  The call may have been of any of several
+	 * functions, promising only what they all guarantee, until code splitting
+	 * separated the paths that call each.
 	 */
 	override fun L2GeneratorInterface.emitTransformedInstruction()
 	{
-		calledFunction.constantOrNull?.let { constantFunction ->
-			// Rewrite it as a constant function invocation, allowing that emit
-			// operation to do its own further optimizations.
-			L2_INVOKE_CONSTANT_FUNCTION(
-				L2ConstantOperand(constantFunction),
-				arguments,
-				mayGenerateInPlace,
-				result,
-				returningFunction,
-				ifReturn,
-				ifReification
-			).run {
-				emitTransformedInstruction()
-			}
-			return
-		}
-		val rawFunction = determineRawFunction(calledFunction)
+		val function: A_Function? = calledFunction.constantOrNull
+		val rawFunction = function?.code()
+			?: determineRawFunction(calledFunction)
 		val primitive = rawFunction?.codePrimitive()
-		if (primitive !== null && mayGenerateInPlace.constant)
+		if (primitive !== null)
 		{
 			val callSite = RewrittenCallSite(
 				this,
 				calledFunction,
 				result,
 				returningFunction,
-				ifReturn,
-				ifReification)
+				ifReturn
+			) { edgeTo(ifReification.targetBlock()) }
 			if (tryToGeneratePrimitiveInPlace(
 					calledFunction,
 					rawFunction,
 					primitive,
 					arguments.elements,
-					callSite))
+					callSite,
+					canExpand.constant))
 			{
 				return
 			}
 		}
-		+this@L2_INVOKE
+		if (function === null)
+		{
+			+this@L2_INVOKE
+			return
+		}
+		val guaranteed = guaranteedResultType(
+			function, arguments.elements.map { it.type })
+		val promised = result.restriction()
+		if (guaranteed.isVacuousType || promised.containedByType(guaranteed))
+		{
+			+this@L2_INVOKE
+			return
+		}
+		+L2_INVOKE(
+			calledFunction,
+			arguments,
+			canExpand,
+			boxedWrite(
+				result.semanticValues(),
+				promised.intersectionWithType(guaranteed)),
+			returningFunction,
+			ifReturn,
+			ifReification)
 	}
 
 	override fun StringBuilder.appendToWithWarnings(
@@ -317,8 +391,27 @@ class L2_INVOKE(
 			::arguments)
 	}
 
+	/**
+	 * Translate the call.  If the function is known exactly, it is loaded as
+	 * a literal.  If, in addition, the call is in warm code, and the function
+	 * could not be embedded only because it had not yet been optimized enough
+	 * (see [L2Inliner.awaitsOptimization]), first add
+	 * [pendingEmbeddingPressure] to the running code, since a later
+	 * optimization of it may embed the function.
+	 */
 	override fun JVMTranslator.translateToJVM()
 	{
+		val function: A_Function? = calledFunction.restriction.constantOrNull
+		if (function !== null
+			&& !basicBlock().isCold
+			&& !function.code().equals(code)
+			&& L2Inliner.awaitsOptimization(function.code()))
+		{
+			loadInterpreter()
+			// :: interpreter
+			generateCall(addPendingEmbeddingPressureMethod)
+			// ::
+		}
 		loadInterpreter()
 		// :: interpreter
 		loadInterpreter()
@@ -331,7 +424,11 @@ class L2_INVOKE(
 		// :: interpreter, callingChunk, callingFn
 		loadInterpreter()
 		// :: interpreter, callingChunk, callingFn, interpreter
-		load(calledFunction)
+		when (function)
+		{
+			null -> load(calledFunction)
+			else -> loadLiteralObject(function)
+		}
 		// :: interpreter, callingChunk, callingFn, interpreter, calledFn
 		generatePushArgumentsAndInvoke(
 			arguments.elements,
@@ -343,6 +440,28 @@ class L2_INVOKE(
 
 	companion object
 	{
+		/**
+		 * Add [pendingEmbeddingPressure] to the code of the running chunk,
+		 * which is about to call a function that it could not embed only
+		 * because the function had not yet been optimized enough.  This is
+		 * invoked by the code generated for such a call.
+		 *
+		 * @param interpreter
+		 *   The [Interpreter] running the chunk.
+		 */
+		@ReferencedInGeneratedCode
+		@JvmStatic
+		fun addPendingEmbeddingPressure(interpreter: Interpreter)
+		{
+			interpreter.chunk!!.code!!
+				.addReoptimizationPressure(pendingEmbeddingPressure)
+		}
+
+		/** The [CheckedMethod] for [addPendingEmbeddingPressure]. */
+		private val addPendingEmbeddingPressureMethod = staticMethod(
+			::addPendingEmbeddingPressure,
+			Interpreter::class.java)
+
 		/**
 		 * Answer whether a call of the given function is one that code
 		 * splitting should treat as cold.  A bottom-valued function never

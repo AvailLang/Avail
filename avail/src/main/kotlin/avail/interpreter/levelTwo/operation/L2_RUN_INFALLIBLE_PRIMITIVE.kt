@@ -33,32 +33,31 @@ package avail.interpreter.levelTwo.operation
 
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.AvailObject
-import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.HideInAllVisualizations
 import avail.interpreter.levelTwo.L2Instruction
+import avail.interpreter.levelTwo.L2Instruction.InstructionEquivalence
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
-import avail.interpreter.levelTwo.operand.L2ConstantOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
-import avail.interpreter.levelTwo.operand.L2WriteOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForConstant
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Isolated
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Primitive.Flag.CanFold
+import avail.interpreter.primitive.objects.P_PrivateGetSpecificObjectField
+import avail.interpreter.primitive.privatehelpers.P_GetGlobalVariableValue
+import avail.interpreter.primitive.types.P_Satisfactions
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition.Companion.ancestralConstants
 import avail.optimizer.L2SplitCondition.Companion.knownExactlyConditions
 import avail.optimizer.L2SplitCondition.Companion.existsCondition
-import avail.optimizer.L2SplitCondition.RestrictionTracer
 import avail.optimizer.PostPhiData
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticPrimitiveInvocation
+import avail.optimizer.values.L2SemanticValue
 
 /**
  * Execute a primitive with the provided arguments, writing the result into the
@@ -70,88 +69,63 @@ import avail.optimizer.values.L2SemanticPrimitiveInvocation
  * avoided (or at worst postponed) construction of the continuation that reifies
  * the current function execution.  This is a Good Thing, performance-wise.
  *
+ * The run supplies the primitive with its arguments, but not with a function
+ * or [A_RawFunction], so only a primitive that needs neither may be run this
+ * way.  A primitive that reads its function's literals or outers, such as
+ * [P_GetGlobalVariableValue] or [P_PrivateGetSpecificObjectField], always
+ * generates other code in place of its call instead.
+ *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  *
- * The [A_RawFunction] whose primitive this runs is needed only by primitives
- * whose guaranteed return type depends on it, none of which is [Foldable].  A
- * foldable primitive can therefore be run without one, as when the optimizer
- * produces a primitive invocation on demand, and only the constructor taking a
- * [Foldable] leaves it out.
- *
- * @property rawFunction
- *   The [A_RawFunction] whose primitive this runs, or [nil] if it was run as
- *   a [Foldable] without one.
  * @property primitive
  *   The [Primitive] to run.
  * @property arguments
  *   The arguments to supply to the primitive.
+ * @property canExpand
+ *   Whether the [primitive] may generate other code in place of this run when
+ *   the graph is regenerated.  It is `false` for the run that a primitive's
+ *   generated code falls back to, since the primitive already declined there,
+ *   and the condition under which it declined is named by a
+ *   [P_Satisfactions] count on the path to the fallback.  Runs that differ
+ *   only in this flag are not equivalent (see [InstructionEquivalence]).
  * @property result
  *   Where to write the primitive's result.
  * @constructor
  * Construct an `L2_RUN_INFALLIBLE_PRIMITIVE`.
  */
-class
-L2_RUN_INFALLIBLE_PRIMITIVE
-private constructor(
-	@HideInAllVisualizations
-	var rawFunction: L2ConstantOperand,
+class L2_RUN_INFALLIBLE_PRIMITIVE
+constructor(
 	var primitive: L2ArbitraryConstantOperand<Primitive>,
 	var arguments: L2ReadBoxedVectorOperand,
+	var canExpand: L2ArbitraryConstantOperand<Boolean>,
 	var result: L2WriteBoxedOperand
 ): L2Instruction()
 {
 	/**
-	 * Construct an `L2_RUN_INFALLIBLE_PRIMITIVE` for the primitive of a raw
-	 * function.
+	 * Construct an `L2_RUN_INFALLIBLE_PRIMITIVE`.
 	 *
-	 * @param rawFunction
-	 *   The [A_RawFunction] whose primitive this runs.
 	 * @param primitive
 	 *   The [Primitive] to run.
 	 * @param arguments
 	 *   The arguments to supply to the primitive.
 	 * @param result
 	 *   Where to write the primitive's result.
+	 * @param canExpand
+	 *   Whether the [primitive] may generate other code in place of this run
+	 *   when the graph is regenerated.  It is `false` only for a primitive's
+	 *   fallback to running itself.
 	 */
 	constructor(
-		rawFunction: A_RawFunction,
 		primitive: Primitive,
 		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand
+		result: L2WriteBoxedOperand,
+		canExpand: Boolean = true
 	) : this(
-		L2ConstantOperand(rawFunction),
 		L2ArbitraryConstantOperand(primitive),
 		arguments,
+		L2ArbitraryConstantOperand(canExpand),
 		result)
-
-	/**
-	 * Construct an `L2_RUN_INFALLIBLE_PRIMITIVE` for a [Foldable] primitive,
-	 * which needs no raw function.
-	 *
-	 * @param foldable
-	 *   The [Foldable] primitive to run.
-	 * @param arguments
-	 *   The arguments to supply to the primitive.
-	 * @param result
-	 *   Where to write the primitive's result.
-	 */
-	constructor(
-		foldable: Foldable,
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand
-	) : this(
-		L2ConstantOperand(nil),
-		L2ArbitraryConstantOperand(foldable.thisPrimitive),
-		arguments,
-		result)
-
-	/**
-	 * The [A_RawFunction] whose primitive this runs, or `null` if the
-	 * [Foldable] constructor left it out.
-	 */
-	private val rawFunctionOrNull: A_RawFunction?
-		get() = rawFunction.constant.takeUnless { it.isNil }
 
 	override val readsHiddenVariablesMask: Int
 		get() = primitive.constant.l2ReadInterferenceMask
@@ -171,6 +145,34 @@ private constructor(
 	override val canRunInFreeze get() = primitive.constant is Isolated
 
 	/**
+	 * Answer whether this instruction's result names the invocation of its
+	 * [Isolated] primitive on its arguments, so that the invocation alone says
+	 * how to produce the value again, even in a freeze subgraph.  An argument
+	 * of the invocation need not be the very semantic value that the
+	 * instruction reads, only a synonym of it in the [manifest].
+	 *
+	 * @param manifest
+	 *   The [L2ValueManifest] that says which values are synonyms.
+	 * @return
+	 *   Whether the result names such an invocation.
+	 */
+	private fun runsInvocationItProduces(manifest: L2ValueManifest): Boolean
+	{
+		if (!canRunInFreeze) return false
+		// A value the manifest doesn't know stands only for itself.
+		val synonymOf = { value: L2SemanticValue ->
+			manifest.semanticValueToSynonymOrNull(value) ?: value
+		}
+		val argumentSynonyms =
+			arguments.elements.map { synonymOf(it.semanticValue()) }
+		return result.semanticValues().any {
+			it is L2SemanticPrimitiveInvocation
+				&& it.primitive === primitive.constant
+				&& it.argumentSemanticValues.map(synonymOf) == argumentSynonyms
+		}
+	}
+
+	/**
 	 * The instruction need not be recorded when its result names the
 	 * invocation of its primitive on its arguments, since that invocation says
 	 * how to produce the value again.  Producing it again may happen in a
@@ -179,16 +181,16 @@ private constructor(
 	 */
 	override fun canBeElidedFromPostponement(
 		manifest: L2ValueManifest
-	): Boolean
-	{
-		if (!canRunInFreeze) return false
-		val argumentValues = arguments.elements.map { it.semanticValue() }
-		return result.semanticValues().any {
-			it is L2SemanticPrimitiveInvocation
-				&& it.primitive === primitive.constant
-				&& it.argumentSemanticValues == argumentValues
-		}
-	}
+	): Boolean = runsInvocationItProduces(manifest)
+
+	/**
+	 * The instruction may be left behind at a merge that carries its result
+	 * past as an implicit value when it merely runs the invocation that names
+	 * that result, since the implicit value is produced after the merge by
+	 * running that same invocation.
+	 */
+	override fun canBeLeftBehindAtMerge(manifest: L2ValueManifest): Boolean =
+		runsInvocationItProduces(manifest)
 
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
@@ -226,7 +228,7 @@ private constructor(
 			return TypeRestriction.bottomRestriction
 		return result.restriction().intersection(
 			primitive.constant.guaranteedRestrictionFromArguments(
-				rawFunctionOrNull, argumentRestrictions))
+				null, argumentRestrictions))
 	}
 
 	/**
@@ -269,8 +271,11 @@ private constructor(
 	): TypeRestriction = resultRestrictionGiven(readRestrictions)
 
 	/**
-	 * Give the primitive another chance to produce something more specific
-	 * than a basic infallible primitive invocation.
+	 * Narrow the result to what the primitive guarantees for the arguments as
+	 * they are now known, and fold the run if that leaves one foldable value.
+	 * Otherwise, if the run [canExpand], give the primitive another chance to
+	 * produce something more specific than a basic infallible primitive
+	 * invocation; if not, keep the run.
 	 */
 	override fun L2GeneratorInterface.emitTransformedInstruction()
 	{
@@ -289,17 +294,17 @@ private constructor(
 				return
 			}
 		}
+		if (!canExpand.constant)
+		{
+			// The primitive already declined to generate other code here.
+			+L2_RUN_INFALLIBLE_PRIMITIVE(
+				primitive, arguments, canExpand, strongerResult)
+			return
+		}
 		primitive.constant.run {
-			emitTransformedInfalliblePrimitive(
-				rawFunctionOrNull, arguments, strongerResult)
+			emitTransformedInfalliblePrimitive(arguments, strongerResult)
 		}
 	}
-
-	override fun L2GeneratorInterface.analyzeAndOptionallyRewrite(
-	): L2Instruction? =
-		primitive.constant.analyzeAndOptionallyRewriteInstruction(
-			this,
-			this@L2_RUN_INFALLIBLE_PRIMITIVE)
 
 	override fun PostPhiData.interestingConditions() = buildList {
 		// Split based on whether a value for an equivalent primitive invocation
@@ -328,17 +333,6 @@ private constructor(
 					addAll(knownExactlyConditions(registers))
 				}
 			}
-		}
-	}
-
-	override fun RestrictionTracer.traceCandidateSplitConditions(
-		writeOperand: L2WriteOperand<*>,
-		restriction: TypeRestriction)
-	{
-		assert(writeOperand === result)
-		primitive.constant.run {
-			traceCandidateSplitConditions(
-				restriction, this@traceCandidateSplitConditions)
 		}
 	}
 

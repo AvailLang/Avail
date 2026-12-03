@@ -98,8 +98,7 @@ object P_ShortCircuitHelper : Primitive2(Invokes, CanInline, CannotFail)
 		val functionRead = arguments[1]
 		// the function in the 2nd (=args[1]) argument.
 		// takes no arguments.
-		callSite.generateGeneralFunctionInvocation(
-			functionRead, true, emptyList())
+		callSite.generateGeneralFunctionInvocation(functionRead, emptyList())
 		return true
 	}
 }

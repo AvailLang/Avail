@@ -124,7 +124,6 @@ object P_InstanceCount : PrimitiveIsolated1(CannotFail, CanInline), Foldable
 	}
 
 	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand)
 	{
@@ -171,7 +170,6 @@ object P_InstanceCount : PrimitiveIsolated1(CannotFail, CanInline), Foldable
 			return
 		}
 		emitBasicInfalliblePrimitive(
-			rawFunction,
 			arguments,
 			L2WriteBoxedOperand(result.semanticValues(), rangeRestriction))
 	}

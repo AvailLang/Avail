@@ -101,8 +101,7 @@ object P_IfTrueThenElse : Primitive3(Invokes, CanInline, CannotFail)
 		val thenFunction = arguments[1]
 		// 'then' function
 		// takes no arguments.
-		callSite.generateGeneralFunctionInvocation(
-			thenFunction, true, emptyList())
+		callSite.generateGeneralFunctionInvocation(thenFunction, emptyList())
 		return true
 	}
 }

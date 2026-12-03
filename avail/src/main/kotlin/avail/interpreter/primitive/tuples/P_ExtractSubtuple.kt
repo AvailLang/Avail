@@ -411,17 +411,12 @@ object P_ExtractSubtuple : PrimitiveIsolated3(CanInline), Foldable
 		if (currentlyReachable())
 		{
 			// Deal with indices being out of range by doing the general case.
-			callSite.generateGeneralFunctionInvocation(
-				functionToCallReg,
-				false,
-				arguments,
-				willAlwaysFailPrimitive = true)
+			callSite.generateFallback(arguments)
 		}
 		return true
 	}
 
 	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand)
 	{

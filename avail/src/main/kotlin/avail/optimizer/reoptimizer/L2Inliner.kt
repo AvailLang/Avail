@@ -79,7 +79,6 @@ import avail.interpreter.levelTwo.operation.L2_GET_LATEST_RETURN_VALUE
 import avail.interpreter.levelTwo.operation.L2_GET_RETURNING_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_INLINED_FALL_BACK_TO_L1
 import avail.interpreter.levelTwo.operation.L2_INVOKE
-import avail.interpreter.levelTwo.operation.L2_INVOKE_CONSTANT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_ALREADY_REIFIED
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
@@ -106,7 +105,7 @@ import avail.optimizer.OptimizationPhase
 import avail.optimizer.PostPhiData
 import avail.optimizer.reoptimizer.L2Inliner.Companion.canEmbed
 import avail.optimizer.reoptimizer.L2Inliner.Companion.inlinableChunkFor
-import avail.optimizer.reoptimizer.L2Inliner.Companion.maxInlinedInstructions
+import avail.optimizer.reoptimizer.L2Inliner.Companion.maxInlinedBlocks
 import avail.optimizer.values.Frame
 import avail.optimizer.values.L2SemanticCaller
 import avail.optimizer.values.L2SemanticValue
@@ -580,9 +579,9 @@ class L2Inliner internal constructor(
 	companion object
 	{
 		/**
-		 * The most instructions that an embedded callee's graph may have.
+		 * The most basic blocks that an embedded callee's graph may have.
 		 */
-		private const val maxInlinedInstructions = 100
+		private const val maxInlinedBlocks = 100
 
 		/**
 		 * The most callees that may be embedded one inside another in a
@@ -653,7 +652,6 @@ class L2Inliner internal constructor(
 				// call reifies, which builds the chunk's one continuation, and
 				// the frames around it only when that continuation freezes.
 				is L2_INVOKE,
-				is L2_INVOKE_CONSTANT_FUNCTION,
 				is L2_GET_LATEST_RETURN_VALUE,
 				is L2_GET_RETURNING_FUNCTION,
 				is L2_ENTER_L2_CHUNK,
@@ -691,7 +689,7 @@ class L2Inliner internal constructor(
 		 * [maxEmbeddingDepth] deep once it is embedded.  Every instruction
 		 * reachable without an interrupt must be [embeddable][canEmbed], no
 		 * edge may lead backward (so the callee has no loop), and there may
-		 * be at most [maxInlinedInstructions] of them.
+		 * be at most [maxInlinedBlocks] blocks holding them.
 		 *
 		 * A function with no such chunk is never embedded.  It has run too
 		 * rarely to have been optimized, compared to the caller, so
@@ -727,7 +725,6 @@ class L2Inliner internal constructor(
 			}
 			val reached = mutableSetOf<L2BasicBlock>()
 			val toVisit = mutableListOf(graph.basicBlockOrder[0])
-			var count = 0
 			while (toVisit.isNotEmpty())
 			{
 				val block = toVisit.removeLast()
@@ -735,7 +732,6 @@ class L2Inliner internal constructor(
 				for (instruction in block.instructions())
 				{
 					if (!canEmbed(instruction)) return null
-					count++
 					val edges = when (instruction)
 					{
 						is L2_REIFY_IF_INTERRUPT ->
@@ -749,7 +745,7 @@ class L2Inliner internal constructor(
 					}
 				}
 			}
-			if (count > maxInlinedInstructions) return null
+			if (reached.size > maxInlinedBlocks) return null
 			return chunk
 		}
 

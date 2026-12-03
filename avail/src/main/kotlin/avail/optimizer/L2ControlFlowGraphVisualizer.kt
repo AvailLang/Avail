@@ -628,6 +628,9 @@ class L2ControlFlowGraphVisualizer constructor(
 				{
 					tagIf(true, "td", cellAttributes) {
 						append(writer.instruction(instruction))
+						instruction.targetEdges.singleOrNull()?.let { e ->
+							append(" → #" + basicBlockNumbers[e.targetBlock()])
+						}
 					}
 				}
 				else ->
@@ -672,11 +675,15 @@ class L2ControlFlowGraphVisualizer constructor(
 												(if (leftmost) "BLR" else "BR"),
 											"port" to port
 										) {
+											val target = edge.targetBlock()
+											val withTargetBlock = port +
+												" → #" +
+												basicBlockNumbers[target]
 											font(
 												italic = true,
 												size = 10)
 											{
-												append(escape(port))
+												append(escape(withTargetBlock))
 											}
 										}
 										leftmost = false
@@ -898,7 +905,7 @@ class L2ControlFlowGraphVisualizer constructor(
 				// Show the target block's coordinates as a taillabel when
 				// blockNumber and offset have been assigned, disambiguating
 				// multigraph edges sharing the same source and target blocks.
-				val targetBlockNumber = targetBlock.blockNumber
+				val targetBlockNumber = basicBlockNumbers[targetBlock] ?: -1
 				val targetFirstOffset =
 					targetBlock.instructions().firstOrNull()?.offset ?: -1
 				if (targetBlockNumber >= 0 && targetFirstOffset >= 0)
@@ -1378,7 +1385,6 @@ class L2ControlFlowGraphVisualizer constructor(
 					length,
 					escape(substring(escapableStart)))
 			}
-			append("<br/>")
 		}
 		else
 		{

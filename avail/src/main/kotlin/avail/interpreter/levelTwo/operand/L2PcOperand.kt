@@ -253,6 +253,16 @@ constructor (
 	 */
 	fun sourceBlock(): L2BasicBlock = instruction.basicBlock()
 
+	/**
+	 * Whether this edge is a reachability barrier, which is to say that a
+	 * contradiction found along it doesn't make its [instruction] impossible.
+	 * This holds for an edge that isn't among the instruction's
+	 * [L2Instruction.reachabilityDecidingEdges], such as the return edge of a
+	 * call, or the edge that resumes a reified continuation.
+	 */
+	val isReachabilityBarrier: Boolean
+		get() = instruction.reachabilityDecidingEdges.none { it === this }
+
 	override fun appendTo(builder: StringBuilder)
 	{
 		// Lead with #block!instr coordinates when both have been assigned.

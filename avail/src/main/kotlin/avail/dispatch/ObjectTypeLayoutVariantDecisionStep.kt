@@ -351,30 +351,21 @@ constructor(
 		}
 		assert(edgesInfo.size == splits.size + 1)
 		assert(triples.size == applicableEntries.size)
-		val variants = mutableListOf<ObjectLayoutVariant?>()
+		// The splitter gives each edge its manifest, narrowing the variant id
+		// to the edge's range (see VariantSplitter).
 		val graphEdges = edgesInfo.mapIndexed { index, pair ->
 			val low = if (index == 0) 0 else splits[index - 1]
 			val highName =
 				if (index == splits.size) "∞"
 				else (splits[index] - 1).toString()
-			val edgeManifest = L2ValueManifest(currentManifest)
-			pair?.let { (edgeVariant, _) ->
-				edgeManifest.updateRestriction(semanticVariantId) {
-					restrictionForConstant(edgeVariant.variantId)
-				}
-				edgeManifest.updateRestriction(semanticSource) {
-					intersectionWithObjectTypeVariant(edgeVariant)
-				}
-			}
-			variants.add(pair?.first)
 			L2PcOperand(
 				pair?.second ?: dispatchSite.slowLookup,
 				false,
-				edgeManifest,
+				L2ValueManifest(currentManifest),
 				"$low..$highName")
 		}
 		// Generate the multi-way branch.
-		val splitter = VariantSplitter(false, splits, variants)
+		val splitter = VariantSplitter(splits)
 		splitter.run {
 			emitSplitterInstruction(
 				readIntNoFail(semanticVariantId),

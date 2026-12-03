@@ -33,7 +33,6 @@ package avail.interpreter.primitive.types
 
 import avail.descriptor.numbers.IntegerDescriptor.Companion.zero
 import avail.descriptor.representation.A_BasicObject
-import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.instance
 import avail.descriptor.representation.A_Type.Companion.instances
@@ -110,7 +109,6 @@ object P_Instances : PrimitiveIsolated1(CanInline), Foldable
 	}
 
 	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		rawFunction: A_RawFunction?,
 		arguments: L2ReadBoxedVectorOperand,
 		result: L2WriteBoxedOperand)
 	{
@@ -133,7 +131,6 @@ object P_Instances : PrimitiveIsolated1(CanInline), Foldable
 				// We've deduced the possible sizes of the set of instances.  We
 				// also proved it's finite, so the primitive won't fail.
 				emitBasicInfalliblePrimitive(
-					rawFunction,
 					arguments,
 					boxedWrite(
 						result.semanticValues(),
@@ -144,7 +141,7 @@ object P_Instances : PrimitiveIsolated1(CanInline), Foldable
 				return
 			}
 		}
-		emitBasicInfalliblePrimitive(rawFunction, arguments, result)
+		emitBasicInfalliblePrimitive(arguments, result)
 	}
 
 	override fun fallibilityForArgumentTypes(

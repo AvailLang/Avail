@@ -477,11 +477,106 @@ constructor() :
 		false
 
 	/**
+	 * Answer whether this instruction, postponed along an incoming edge of a
+	 * control flow merge, may be left behind there when the merge carries the
+	 * value it writes past the merge as an implicit value, to be produced
+	 * afterward by running the primitive invocation that names it
+	 * (doc/Optimization/Level_Two/Value_manifest.md §Control flow
+	 * merges.Implicit values).
+	 *
+	 * Only an instruction that merely runs that same invocation may be left
+	 * behind, since producing it after the merge does the same thing.  Any
+	 * other instruction, such as the unboxed arithmetic that a primitive
+	 * generates in place of its invocation, is better than the invocation,
+	 * and leaving it behind would silently replace it with the general
+	 * invocation.  The default is therefore `false`.
+	 *
+	 * @param manifest
+	 *   The [L2ValueManifest] of the edge along which the instruction is
+	 *   postponed, which says which values are synonyms there.
+	 * @return
+	 *   Whether the instruction may be left behind.
+	 */
+	open fun canBeLeftBehindAtMerge(manifest: L2ValueManifest): Boolean =
+		false
+
+	/**
 	 * Answer whether, upon discovering all edges out of this instruction but
 	 * one have become impossible, the instruction may be replaced with a simple
 	 * [L2_JUMP] along  the remaining edge.
 	 */
 	open fun canReduceToJumpIfOnePathRemains(): Boolean = false
+
+	/**
+	 * Answer the [targetEdges] whose impossibility makes this instruction
+	 * impossible.  Ordinarily that is all of them: when every path out of the
+	 * instruction leads only to an [L2_IMPOSSIBLE_CODE], the instruction can't
+	 * be reached either.
+	 *
+	 * The [reference][Purpose.REFERENCED_AS_INT] edge of an
+	 * [L2_SAVE_ALL_AND_PC_TO_INT] never decides.  It leads to the code that
+	 * resumes the reified continuation, which runs only after the continuation
+	 * has been built and resumed, so a contradiction there says nothing about
+	 * whether the continuation could be built.
+	 *
+	 * A call overrides this to answer just its reification edge.  The call
+	 * must either return or reify, and its reification path builds a
+	 * continuation only from the state that held before the call.  If that
+	 * continuation can't be built, the contradiction predates the call, which
+	 * therefore can't be made.  A contradiction along the return edge may
+	 * instead stem from the value the call produced, so it doesn't decide.
+	 *
+	 * The edges that don't decide are
+	 * [reachability barriers][L2PcOperand.isReachabilityBarrier].
+	 */
+	open val reachabilityDecidingEdges: List<L2PcOperand>
+		get() = buildList {
+			edgesAndPurposesDo { edge, purpose ->
+				if (purpose != Purpose.REFERENCED_AS_INT) add(edge)
+			}
+		}
+
+	/**
+	 * Answer whether the given [L2ValueManifest] makes this instruction
+	 * impossible through what it writes.  A write with no [Purpose] happens
+	 * along every edge, so if its restriction is impossible, so is the
+	 * instruction.  A write with a `Purpose` happens only along the edges of
+	 * that `Purpose`, so its impossibility rules out just those edges, and the
+	 * instruction is impossible only if every one of its
+	 * [reachabilityDecidingEdges] is ruled out.  For example, an impossible
+	 * result of a call rules out its return edge, but not the call itself.
+	 *
+	 * @param manifest
+	 *   The [L2ValueManifest] in effect where the instruction would be
+	 *   emitted.
+	 * @return
+	 *   Whether the instruction's writes show it can't be reached.
+	 */
+	private fun hasImpossibleWritesAlongDecidingEdges(
+		manifest: L2ValueManifest
+	): Boolean
+	{
+		val impossiblePurposes = mutableSetOf<Purpose?>()
+		writesAndPurposesDo { write, purpose ->
+			if (manifest.restrictionFor(write).isImpossible)
+			{
+				impossiblePurposes.add(purpose)
+			}
+		}
+		if (impossiblePurposes.isEmpty()) return false
+		if (null in impossiblePurposes) return true
+		val decidingEdges = reachabilityDecidingEdges
+		if (decidingEdges.isEmpty()) return false
+		var allRuledOut = true
+		edgesAndPurposesDo { edge, purpose ->
+			if (decidingEdges.any { it === edge }
+				&& purpose !in impossiblePurposes)
+			{
+				allRuledOut = false
+			}
+		}
+		return allRuledOut
+	}
 
 	/**
 	 * Answer whether this instruction produces any JVM code.  Examples of
@@ -1080,7 +1175,7 @@ constructor() :
 	{
 		val manifest = regenerator.currentManifest
 		if (readOperands.any { manifest.restrictionFor(it).isImpossible }
-			|| writeOperands.any { manifest.restrictionFor(it).isImpossible })
+			|| hasImpossibleWritesAlongDecidingEdges(manifest))
 		{
 			return regenerator.impossibleCodeInstruction()
 		}
@@ -1104,14 +1199,16 @@ constructor() :
 			}
 		if (impossible.isNotEmpty())
 		{
-			when (possible.size)
+			when
 			{
-				// All paths are impossible, and none are possible. Rewrite as
-				// an impossible instruction.
-				0 -> return regenerator.impossibleCodeInstruction()
+				// Every path that decides reachability is impossible, so this
+				// instruction can't be reached.  Rewrite it as impossible.
+				reachabilityDecidingEdges.all { edge ->
+					impossible.any { it === edge }
+				} -> return regenerator.impossibleCodeInstruction()
 				// At least one edge is impossible, but there's only one that's
 				// still possible, so rewrite it as a jump.
-				1 if canReduceToJumpIfOnePathRemains() ->
+				possible.size == 1 && canReduceToJumpIfOnePathRemains() ->
 				{
 					return L2_JUMP(possible.single())
 						.transformedByRegenerator(regenerator)

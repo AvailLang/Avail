@@ -33,7 +33,6 @@
 package avail.interpreter.primitive
 
 import avail.descriptor.numbers.IntegerDescriptor.Companion.fromInt
-import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.typeIntersection
@@ -104,12 +103,7 @@ interface Foldable
 	 * or the [fallback] when the values happen not to be ints.
 	 *
 	 * @param callSite
-	 *   The [L2CallSite] that coordinates the larger messege send.
-	 * @param functionToCallReg
-	 *   The [L2ReadBoxedOperand] capable to producing the function to be
-	 *   called.
-	 * @param rawFunction
-	 *   The raw function that [functionToCallReg]'s value will have closed.
+	 *   The [L2CallSite] of the call or run being generated.
 	 * @param arguments
 	 *   The list of [L2ReadBoxedOperand]s providing arguments to the primitive.
 	 * @param argumentTypes
@@ -132,10 +126,10 @@ interface Foldable
 	 *   [outputOutOfRange][BinaryIntGeneratorHelper.outputOutOfRange] when the
 	 *   result is known not to fit, in which case the helper's
 	 *   [answerRestriction][BinaryNonIntGeneratorHelper.answerRestriction]
-	 *   excludes the [range].  By default it invokes the function, which the
-	 *   primitive may again generate code in place of when the graph is
-	 *   regenerated, under whatever is then known about the arguments and the
-	 *   answer.
+	 *   excludes the [range].  By default it falls back to the primitive's own
+	 *   general invocation (see [L2CallSite.generateFallback]), which is not
+	 *   asked to generate code in place again; the count of arguments in the
+	 *   range, named before the unboxing, records why it fell back.
 	 * @param range
 	 *   The range of integers to unbox the arguments into, and to which the
 	 *   unboxed result is restricted.  This is [i32] unless both lambdas read
@@ -143,29 +137,27 @@ interface Foldable
 	 */
 	fun attemptToGenerateTwoIntToIntPrimitive(
 		callSite: L2CallSite,
-		functionToCallReg: L2ReadBoxedOperand,
-		rawFunction: A_RawFunction?,
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		ifOutputIsInt: BinaryIntGeneratorHelper.() -> Unit,
 		ifOutputIsPossiblyInt: BinaryIntGeneratorHelper.() -> Unit,
 		fallback: BinaryNonIntGeneratorHelper.() -> Unit =
-			{
-				callSite.generateGeneralFunctionInvocation(
-					functionToCallReg,
-					tryToGenerateSpecialPrimitiveInvocation = false,
-					arguments = arguments,
-					answerRestriction = answerRestriction,
-					mayGenerateInPlaceLater = true)
-			},
+			{ callSite.generateFallback(arguments, answerRestriction) },
 		range: A_Type = i32
 	): Boolean = callSite.generator.run {
 		val (boxedA, boxedB) = arguments
 		val (aType, bType) = argumentTypes
-		if (!callSite.answerRestriction.intersectsType(range))
+		val valueA = boxedA.semanticValue()
+		val valueB = boxedB.semanticValue()
+		val semanticPrimitive = semanticInvocation(valueA, valueB)
+		val knownAnswer = callSite.answerRestriction.intersectionWithType(
+			currentManifest.narrowedType(
+				listOf(semanticPrimitive), callSite.answerRestriction.type))
+		if (!knownAnswer.intersectsType(range))
 		{
 			// The answer is already known not to fit in the range, as on the
-			// fallback path of an overflow, so the unboxed code is pointless.
+			// path where the unboxed operation overflowed, which records that
+			// on the result, so the unboxed code is pointless.
 			return false
 		}
 		// Name the count of arguments in the range.  Where the unboxing below
@@ -194,8 +186,6 @@ interface Foldable
 		}
 
 		// Attempt to unbox the arguments.
-		val valueA = boxedA.semanticValue()
-		val valueB = boxedB.semanticValue()
 		val intSuccess = createBasicBlock("output is in $range")
 		val intFallback = createBasicBlock("fall back to boxed")
 		val outputOutOfRange = createBasicBlock("output is not in $range")
@@ -206,8 +196,7 @@ interface Foldable
 		// The happy path is reachable.  Generate the most efficient available
 		// unboxed arithmetic.
 		val restrictionIfInts = thisPrimitive.guaranteedRestriction(
-			rawFunction, listOf(aInRange.type, bInRange.type))
-		val semanticPrimitive = semanticInvocation(valueA, valueB)
+			null, listOf(aInRange.type, bInRange.type))
 		val intWriter = intWrite(
 			setOf(semanticPrimitive),
 			restrictionIfInts.intersectionWithType(range))

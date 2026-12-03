@@ -32,6 +32,7 @@
 package avail.interpreter.levelTwo.operand
 
 import avail.descriptor.representation.AvailObject
+import avail.descriptor.representation.Descriptor.Companion.brief
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operation.L2_MOVE
 import avail.interpreter.levelTwo.operation.L2_PHI
@@ -134,7 +135,11 @@ protected constructor(
 			// The register has been replaced by a fresh one with no definition,
 			// which later passes recognize as being a constant read at the
 			// point of usage.
-			"const[${register().constant}]"
+			buildString {
+				append("const[")
+				brief { append(register().constant.toString()) }
+				append("]")
+			}
 		}
 		else
 		{
@@ -311,7 +316,7 @@ protected constructor(
 			sourceInstruction = manifest.producibleInvocationFor(semanticValue)
 				?.let { invocation ->
 					L2_RUN_INFALLIBLE_PRIMITIVE(
-						invocation.foldable,
+						invocation.foldable.thisPrimitive,
 						L2ReadBoxedVectorOperand(
 							invocation.argumentSemanticValues.map {
 								L2ReadBoxedOperand(it)

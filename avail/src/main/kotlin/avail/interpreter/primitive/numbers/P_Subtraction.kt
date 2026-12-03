@@ -35,10 +35,8 @@ import avail.descriptor.numbers.AbstractNumberDescriptor
 import avail.descriptor.numbers.AbstractNumberDescriptor.Companion.binaryNumericOperationTypeBound
 import avail.descriptor.numbers.InfinityDescriptor.Companion.negativeInfinity
 import avail.descriptor.numbers.InfinityDescriptor.Companion.positiveInfinity
-import avail.descriptor.numbers.IntegerDescriptor.Companion.one
 import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_Number.Companion.minusCanDestroy
-import avail.descriptor.representation.A_Number.Companion.plusCanDestroy
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.lowerBound
@@ -49,7 +47,7 @@ import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeType
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeTypeWithInfinities
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.NUMBER
 import avail.exceptions.ArithmeticException
 import avail.exceptions.AvailErrorCode.E_CANNOT_SUBTRACT_LIKE_INFINITIES
@@ -118,11 +116,8 @@ object P_Subtraction : PrimitiveIsolated2(CanInline), Foldable
 					positiveInfinity.isInstanceOf(aType)
 						|| negativeInfinity.isInstanceOf(bType)
 				return restrictionForType(
-					integerRangeType(
-						low.minusCanDestroy(one, false),
-						includesNegativeInfinity,
-						high.plusCanDestroy(one, false),
-						includesInfinity))
+					integerRangeTypeWithInfinities(
+						low, high, includesNegativeInfinity, includesInfinity))
 			}
 		}
 		catch (e: ArithmeticException)
@@ -152,16 +147,12 @@ object P_Subtraction : PrimitiveIsolated2(CanInline), Foldable
 		}
 	}
 
-	override fun L2GeneratorInterface.tryToGenerateSpecialPrimitiveInvocation(
-		functionToCallReg: L2ReadBoxedOperand,
-		rawFunction: A_RawFunction,
+	override fun L2GeneratorInterface.tryToGenerateInPlace(
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		callSite: L2CallSite
 	): Boolean = attemptToGenerateTwoIntToIntPrimitive(
 		callSite,
-		functionToCallReg,
-		rawFunction,
 		arguments,
 		argumentTypes,
 		ifOutputIsInt = {

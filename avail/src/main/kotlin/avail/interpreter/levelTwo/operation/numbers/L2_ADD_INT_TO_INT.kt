@@ -35,6 +35,7 @@ package avail.interpreter.levelTwo.operation.numbers
 import avail.descriptor.representation.A_Number.Companion.minusCanDestroy
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.lowerBound
+import avail.descriptor.representation.A_Type.Companion.typeIntersection
 import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
@@ -76,6 +77,15 @@ class L2_ADD_INT_TO_INT(
 	): Unit = manifest.run {
 		sum.restrict { i64Restriction }
 		super.instructionWasAdded(manifest)
+		// The sum overflowed, so it is one of the possible sums outside i64.
+		// Recording that lets the code along the overflow path, such as a
+		// fallback to the boxed addition, know not to try i64 again.
+		val sums = P_Addition.binaryBound(augend.type, addend.type)
+		sum.semanticValues().forEach { semanticSum ->
+			outOfRange.manifest().updateRestriction(semanticSum) {
+				intersectionWithType(sums).minusType(i64)
+			}
+		}
 		addend.constantOrNull?.let { addendValue ->
 			// By virtue of the overflow and the fact that the addend is
 			// constant, we can compute a tighter constraint on the augend: it
@@ -104,12 +114,20 @@ class L2_ADD_INT_TO_INT(
 
 	override fun L2GeneratorInterface.emitTransformedInstruction()
 	{
-		val outputRange = P_Addition.binaryBound(augend.type, addend.type)
+		val outputRange = currentManifest.narrowedType(
+			sum.semanticValues(),
+			P_Addition.binaryBound(augend.type, addend.type))
 		if (outputRange.isSubtypeOf(i64))
 		{
 			// It can't overflow, so use the unchecked addition.
 			+L2_BIT_LOGIC_OP(Add, augend, addend, sum)
 			jumpTo(inRange.targetBlock())
+			return
+		}
+		if (outputRange.typeIntersection(i64).isVacuousType)
+		{
+			// It must overflow, so the in-range path is unreachable.
+			jumpTo(outOfRange.targetBlock())
 			return
 		}
 		+this@L2_ADD_INT_TO_INT
