@@ -46,10 +46,10 @@ import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ATOM
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.MODULE
 import avail.exceptions.AvailErrorCode.E_SPECIAL_ATOM
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer the [module][ModuleDescriptor] that issued the
@@ -58,7 +58,7 @@ import avail.interpreter.primitive.PrimitiveIsolated1
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */
 @Suppress("unused")
-object P_AtomIssuingModule : PrimitiveIsolated1(CanInline), Foldable
+object P_AtomIssuingModule : PrimitiveIsolated1(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

@@ -47,11 +47,11 @@ import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ATOM
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.METHOD
 import avail.exceptions.MalformedMessageException
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanFold
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer the [method][MethodDescriptor] associated with the
@@ -61,7 +61,7 @@ import avail.interpreter.primitive.PrimitiveIsolated1
  * simply fail.
  */
 @Suppress("unused")
-object P_MethodFromName : PrimitiveIsolated1(CanInline), Foldable
+object P_MethodFromName : PrimitiveIsolated1(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

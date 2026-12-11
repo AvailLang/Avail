@@ -69,7 +69,6 @@ import avail.interpreter.levelTwo.register.L2BoxedRegister
 import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.levelTwo.register.RegisterKind
 import avail.optimizer.DeadCodeAnalyzer
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2ControlFlowGraph
 import avail.optimizer.L2Generator
@@ -271,12 +270,6 @@ constructor() :
 		newInstruction.basicBlock = block
 		block.instructions()[index] = newInstruction
 		newInstruction.justInserted()
-		// Removing a control flow instruction cleared the block's flag, so
-		// restore it if the replacement also alters control flow.
-		if (newInstruction.altersControlFlow)
-		{
-			block.hasControlFlowAtEnd = true
-		}
 	}
 
 
@@ -449,7 +442,7 @@ constructor() :
 
 	/**
 	 * Whether this instruction can run in a chunk's
-	 * [freeze][ExecutableChunk.freeze] method, which has no [Interpreter].  A
+	 * [freeze][Chunk.freeze] method, which has no [Interpreter].  A
 	 * postponed instruction that cannot is forced before an
 	 * [L2_CREATE_CONTINUATION]'s freeze edge, so that it never reaches a
 	 * freeze subgraph.
@@ -501,11 +494,25 @@ constructor() :
 		false
 
 	/**
-	 * Answer whether, upon discovering all edges out of this instruction but
-	 * one have become impossible, the instruction may be replaced with a simple
-	 * [L2_JUMP] along  the remaining edge.
+	 * Answer an equivalent of this instruction that lacks the given
+	 * [impossible] edges, which are among its [targetEdges] and can never be
+	 * taken, or answer the instruction itself if it has no such form.  The
+	 * answer may reuse this instruction's operands, including its remaining
+	 * edges, and is not yet in any block.
+	 *
+	 * By default the instruction itself is answered, keeping its impossible
+	 * edges, each of which then leads only to impossible code.  A conditional
+	 * jump with a single possible edge reduces to an [L2_JUMP] along it.
+	 *
+	 * @param impossible
+	 *   The edges of this instruction that can never be taken.  At least one
+	 *   of its [reachabilityDecidingEdges] is not among them.
+	 * @return
+	 *   The reduced instruction, or this instruction.
 	 */
-	open fun canReduceToJumpIfOnePathRemains(): Boolean = false
+	open fun withoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): L2Instruction = this
 
 	/**
 	 * Answer the [targetEdges] whose impossibility makes this instruction
@@ -1008,18 +1015,10 @@ constructor() :
 		oldBlock.instructions().remove(this)
 		basicBlock = newBlock
 		newBlock.instructions().add(index, this)
-		if (altersControlFlow)
-		{
-			assert(index == newBlock.instructions().size - 1)
-			assert (oldBlock.hasControlFlowAtEnd)
-			oldBlock.hasControlFlowAtEnd = false
-			assert (!newBlock.hasControlFlowAtEnd)
-			newBlock.hasControlFlowAtEnd = true
-			targetEdges.forEach { edge ->
-				oldBlock.removeSuccessorEdge(edge)
-				newBlock.addSuccessorEdge(edge)
-			}
-		}
+		// A control flow instruction must end its new block.  The blocks'
+		// successor edges follow from their final instructions.
+		assert(!altersControlFlow
+			|| index == newBlock.instructions().size - 1)
 	}
 
 	/**
@@ -1188,31 +1187,26 @@ constructor() :
 				layout.updateOperands(clone, regenerator::transformOperand)
 			}
 		}
-		// See if all but one path was deemed impossible in a previous pass.
-		// Note that this isn't appropriaate for L2_JUMP_IF_UNBOX_INT, since the
-		// in-range path still has to do the unboxing anyhow, so it overrides
-		// this method.
-		val (impossible, possible) =
-			targetEdges.partition { originalEdge ->
-				originalEdge.targetBlock().instructions().last() is
-					L2_IMPOSSIBLE_CODE
-			}
+		// See if some paths were found to be impossible in a previous pass.
+		val impossible = targetEdges.filter { originalEdge ->
+			originalEdge.targetBlock().instructions().last() is
+				L2_IMPOSSIBLE_CODE
+		}
 		if (impossible.isNotEmpty())
 		{
-			when
-			{
-				// Every path that decides reachability is impossible, so this
-				// instruction can't be reached.  Rewrite it as impossible.
-				reachabilityDecidingEdges.all { edge ->
+			// Every path that decides reachability is impossible, so this
+			// instruction can't be reached.  Rewrite it as impossible.
+			if (reachabilityDecidingEdges.all { edge ->
 					impossible.any { it === edge }
-				} -> return regenerator.impossibleCodeInstruction()
-				// At least one edge is impossible, but there's only one that's
-				// still possible, so rewrite it as a jump.
-				possible.size == 1 && canReduceToJumpIfOnePathRemains() ->
-				{
-					return L2_JUMP(possible.single())
-						.transformedByRegenerator(regenerator)
-				}
+				})
+			{
+				return regenerator.impossibleCodeInstruction()
+			}
+			// Otherwise rewrite it without the impossible edges, if it can be.
+			val reduced = withoutImpossibleEdges(impossible)
+			if (reduced !== this)
+			{
+				return reduced.transformedByRegenerator(regenerator)
 			}
 		}
 		readOperands.forEach { read ->
@@ -1376,16 +1370,23 @@ constructor() :
 	}
 
 	/**
-	 * If the source instruction has no side effects and isn't a phi, check if
-	 * its sole write has a semantic value equivalent to a value already in the
-	 * manifest.  If so, emit a move into the not-yet-populated semantic values,
-	 * and answer `true`.  Otherwise answer `false`.
+	 * Try to produce the value written by this instruction, from a previous
+	 * graph, without regenerating the instruction itself.  This applies only
+	 * to an instruction that [canBePostponed], which has no side effects and
+	 * a single write.  If the write names a constant, or its restriction is
+	 * one, emit a constant move into those of its semantic values that are
+	 * not yet live.  Otherwise, if some semantic value of the write has an
+	 * equivalent that is live in the current manifest, emit a move from it
+	 * into those that are not yet live, or, if all of them are live already,
+	 * merge their synonyms.  In each of these cases answer `true`.
+	 * Otherwise generate nothing, and answer `false`, so that the caller
+	 * regenerates the instruction.
 	 *
 	 * @receiver
 	 *   The [L2GeneratorInterface] on which emission should occur if possible.
 	 * @return
-	 *   Whether the writes that this original instruction (from a previous
-	 *   graph) were replaced by moves from equivalent registers.
+	 *   Whether the value this instruction writes was produced without
+	 *   regenerating the instruction.
 	 */
 	open fun L2GeneratorInterface.populateFromSourceInstructionIfPossible(
 	): Boolean

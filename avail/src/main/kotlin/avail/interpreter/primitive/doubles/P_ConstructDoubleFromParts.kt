@@ -45,11 +45,11 @@ import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.wholeNumbers
 import avail.descriptor.types.LiteralTokenTypeDescriptor.Companion.literalTokenType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.DOUBLE
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated3
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Construct a non-negative [double][A_Number] from parts
@@ -59,7 +59,7 @@ import avail.interpreter.primitive.PrimitiveIsolated3
  */
 @Suppress("unused")
 object P_ConstructDoubleFromParts
-	: PrimitiveIsolated3(CannotFail, CanInline), Foldable
+	: PrimitiveIsolated3(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

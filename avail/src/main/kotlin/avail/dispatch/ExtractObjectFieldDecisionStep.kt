@@ -49,6 +49,7 @@ import avail.interpreter.levelTwo.operand.L2ConstantOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_GET_OBJECT_FIELD
 import avail.interpreter.primitive.objects.P_GetObjectField
+import avail.interpreter.primitive.semanticInvocation
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2DispatchSite
 import avail.optimizer.L2GeneratorInterface

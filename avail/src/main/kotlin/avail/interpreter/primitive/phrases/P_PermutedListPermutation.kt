@@ -43,11 +43,11 @@ import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.naturalNumbers
 import avail.descriptor.types.PhraseTypeDescriptor.PhraseKind.PERMUTED_LIST_PHRASE
 import avail.descriptor.types.TupleTypeDescriptor.Companion.oneOrMoreOf
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive**: Answer the [permutation&#32;tuple][TupleDescriptor] of the
@@ -57,7 +57,7 @@ import avail.interpreter.primitive.PrimitiveIsolated1
  */
 @Suppress("unused")
 object P_PermutedListPermutation
-	: PrimitiveIsolated1(CannotFail, CanInline), Foldable
+	: PrimitiveIsolated1(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

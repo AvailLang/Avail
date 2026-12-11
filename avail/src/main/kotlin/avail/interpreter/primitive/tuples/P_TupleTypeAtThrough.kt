@@ -48,11 +48,11 @@ import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.naturalNumber
 import avail.descriptor.types.TupleTypeDescriptor
 import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleMeta
 import avail.descriptor.types.TypeDescriptor
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated3
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer the [type][TypeDescriptor] that is the union of the
@@ -62,7 +62,7 @@ import avail.interpreter.primitive.PrimitiveIsolated3
  */
 @Suppress("unused")
 object P_TupleTypeAtThrough
-	: PrimitiveIsolated3(CannotFail, CanInline), Foldable
+	: PrimitiveIsolated3(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

@@ -34,14 +34,14 @@ package avail.interpreter.primitive;
 
 import avail.descriptor.representation.A_BasicObject;
 import avail.interpreter.execution.Interpreter;
-import avail.optimizer.ExecutableChunk;
+import avail.interpreter.levelTwo.Chunk;
 import avail.optimizer.jvm.ReferencedInGeneratedCode;
 
 /**
  * An {@link Isolated} {@link Primitive} taking no arguments.  It implements
  * {@link #attemptIsolated}, which needs only a {@link PrimitiveContext},
  * instead of {@link #attempt0}, which needs an {@link Interpreter}, so it can
- * also run in a chunk's {@link ExecutableChunk#freeze freeze} method.
+ * also run in a chunk's {@link Chunk#freeze freeze} method.
  *
  * <p>This class is written in Java, like {@link Primitive0}, so that a
  * Kotlin subclass may name its parameters for what they mean without the

@@ -42,11 +42,11 @@ import avail.descriptor.types.IntegerRangeTypeDescriptor
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.extendedIntegers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.extendedIntegersMeta
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated4
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer the [integer&#32;range][IntegerRangeTypeDescriptor]
@@ -56,7 +56,7 @@ import avail.interpreter.primitive.PrimitiveIsolated4
  */
 @Suppress("unused")
 object P_CreateIntegerRange
-	: PrimitiveIsolated4(CannotFail, CanInline), Foldable
+	: PrimitiveIsolated4(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

@@ -50,10 +50,10 @@ import avail.descriptor.types.MapTypeDescriptor.Companion.mapTypeForSizesKeyType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ATOM
 import avail.descriptor.types.TypeDescriptor
 import avail.exceptions.AvailErrorCode.E_NO_SUCH_FIELD
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Convert an [object&#32;type][ObjectTypeDescriptor] into a
@@ -61,7 +61,7 @@ import avail.interpreter.primitive.PrimitiveIsolated1
  * [type][InstanceTypeDescriptor] to [types][TypeDescriptor].
  */
 @Suppress("unused")
-object P_ObjectTypeToMap : PrimitiveIsolated1(CanInline), Foldable
+object P_ObjectTypeToMap : PrimitiveIsolated1(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

@@ -41,17 +41,17 @@ import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.EnumerationTypeDescriptor.Companion.booleanType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.SetTypeDescriptor.Companion.mostGeneralSetType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Check if [set1][SetDescriptor] is a subset of `set2`.
  */
 @Suppress("unused")
-object P_SetIsSubset : PrimitiveIsolated2(CannotFail, CanInline), Foldable
+object P_SetIsSubset : PrimitiveIsolated2(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

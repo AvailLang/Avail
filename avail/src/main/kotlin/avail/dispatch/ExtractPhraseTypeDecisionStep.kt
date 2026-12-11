@@ -46,6 +46,7 @@ import avail.descriptor.types.InstanceMetaDescriptor.Companion.instanceMeta
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_GET_PHRASE_EXPRESSION_TYPE
 import avail.interpreter.primitive.phrases.P_PhraseExpressionType
+import avail.interpreter.primitive.semanticInvocation
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2DispatchSite
 import avail.optimizer.L2GeneratorInterface

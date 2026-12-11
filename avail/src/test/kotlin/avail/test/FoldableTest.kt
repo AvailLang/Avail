@@ -40,7 +40,6 @@ import avail.interpreter.primitive.controlflow.P_InvokeWithTuple
 import avail.interpreter.primitive.numbers.P_Addition
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -51,15 +50,12 @@ import org.junit.jupiter.api.Test
 class FoldableTest
 {
 	/**
-	 * A foldable primitive has the [CanFold] flag, and its
-	 * [Foldable.thisPrimitive] is the primitive itself, reached through the
-	 * member it inherits from its Java arity class.
+	 * A foldable primitive has the [CanFold] flag.
 	 */
 	@Test
-	fun foldablePrimitiveIsItselfAndCanFold()
+	fun foldablePrimitiveCanFold()
 	{
-		val foldable: Foldable = P_Addition
-		assertSame(P_Addition, foldable.thisPrimitive)
+		assertTrue((P_Addition as Any) is Foldable)
 		assertTrue(P_Addition.hasFlag(CanFold))
 	}
 
@@ -84,7 +80,7 @@ class FoldableTest
 		val primitives = PrimitiveHolder.holdersByName.values.map {
 			it.primitive
 		}
-		val foldable = primitives.filterIsInstance<Foldable>()
+		val foldable = primitives.filter { it is Foldable }
 		assertTrue(foldable.isNotEmpty())
 		primitives.forEach { primitive ->
 			assertEquals(
@@ -94,8 +90,8 @@ class FoldableTest
 		}
 		foldable.forEach {
 			assertTrue(
-				it.thisPrimitive.hasFlag(CanInline),
-				"${it.thisPrimitive.name} is Foldable without CanInline")
+				it.hasFlag(CanInline),
+				"${it.name} is Foldable without CanInline")
 		}
 	}
 }

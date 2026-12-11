@@ -53,11 +53,11 @@ import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.naturalNumber
 import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleMeta
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer the [type][A_Type] for the given element of
@@ -65,7 +65,7 @@ import avail.interpreter.primitive.PrimitiveIsolated2
  * [bottom][BottomTypeDescriptor] if out of range.
  */
 @Suppress("unused")
-object P_TupleTypeAt : PrimitiveIsolated2(CannotFail, CanInline), Foldable
+object P_TupleTypeAt : PrimitiveIsolated2(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

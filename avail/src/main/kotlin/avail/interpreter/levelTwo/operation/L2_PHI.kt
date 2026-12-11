@@ -31,6 +31,7 @@
  */
 package avail.interpreter.levelTwo.operation
 
+import avail.exceptions.unsupported
 import avail.interpreter.levelTwo.InstructionLayout
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2OperandType
@@ -241,12 +242,13 @@ sealed class L2_PHI<K: RegisterKind<K>> : L2Instruction()
 	): L2Instruction? = null
 
 	/**
-	 * Phi instructions cannot be replaced by moves in this way.  However,
-	 * pretend we wrote something, since it will be automatically generated as
-	 * needed.
+	 * A phi is never regenerated from a previous graph, since each merge
+	 * produces its own phis from the manifests of its incoming edges.  A
+	 * regeneration skips phis rather than asking them to produce their
+	 * values.
 	 */
 	override fun L2GeneratorInterface.populateFromSourceInstructionIfPossible(
-	): Boolean = true
+	): Boolean = unsupported
 
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,

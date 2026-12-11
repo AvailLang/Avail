@@ -42,11 +42,11 @@ import avail.descriptor.tuples.TupleDescriptor.Companion.emptyTuple
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.TupleTypeDescriptor.Companion.stringType
 import avail.exceptions.MalformedMessageException
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer a string describing why the given string is unsuitable
@@ -55,7 +55,7 @@ import avail.interpreter.primitive.PrimitiveIsolated1
  */
 @Suppress("unused")
 object P_DescribeNoncanonicalMessage
-	: PrimitiveIsolated1(CanInline, CannotFail), Foldable
+	: PrimitiveIsolated1(CanInline, CannotFail), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

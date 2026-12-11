@@ -40,11 +40,11 @@ import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.InstanceMetaDescriptor.Companion.anyMeta
 import avail.descriptor.types.PhraseTypeDescriptor.PhraseKind.SUPER_CAST_PHRASE
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Extract the lookup [type][A_Type] from a
@@ -53,7 +53,7 @@ import avail.interpreter.primitive.PrimitiveIsolated1
  */
 @Suppress("unused")
 object P_SuperCastLookupType
-	: PrimitiveIsolated1(CanInline, CannotFail), Foldable
+	: PrimitiveIsolated1(CanInline, CannotFail), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

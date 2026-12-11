@@ -674,6 +674,33 @@ class L2Optimizer internal constructor(
 	}
 
 	/**
+	 * Regenerate the graph, letting every instruction transform itself, with
+	 * no splitting and no other substitution.  Each instruction sees what the
+	 * manifest knows at its position in the new graph, so a lookup whose
+	 * arguments' types now determine the function collapses, and a call of a
+	 * known primitive function generates code in place of the call.  Those
+	 * expansions expose the conditions that a later code splitting pass can
+	 * preserve.
+	 */
+	fun regenerate()
+	{
+		regenerateGraph(
+			mode = BySemanticValue,
+			collapseUnconditionalJumps = true)
+		{ sourceInstruction ->
+			with(sourceInstruction) {
+				if (populateFromSourceInstructionIfPossible())
+					return@regenerateGraph
+			}
+			basicTransformInstruction(sourceInstruction)
+				.cloneFor(generator)
+				.run {
+					emitTransformedInstruction()
+				}
+		}
+	}
+
+	/**
 	 * Determine which registers are live-in for each block.  We distinguish
 	 * between always-live-in, where all future paths from the start of a block
 	 * lead to a use of the register, and sometimes-live-in, where at least one
@@ -862,12 +889,14 @@ class L2Optimizer internal constructor(
 			EmbeddableCallSite.ofOrNull(last)?.let { callSites[last] = it }
 		}
 		if (callSites.isEmpty()) return
+		val previousGraphSize = blocks.sumOf { it.instructions().size }
 		regenerateGraph(
 			mode = BySemanticValue,
 			collapseUnconditionalJumps = true)
 		{ sourceInstruction ->
 			val callSite = callSites[sourceInstruction]
-			if (callSite !== null && callSite.embed(this, generator))
+			if (callSite !== null
+				&& callSite.embed(this, generator, previousGraphSize))
 			{
 				return@regenerateGraph
 			}
@@ -2396,6 +2425,7 @@ class L2Optimizer internal constructor(
 		for (phase in OptimizationPhase.entries)
 		{
 			val before = AvailRuntimeSupport.captureNanos()
+			generator.trace { "phase ${phase.name}" }
 			try
 			{
 				phase.run(this)
@@ -2409,8 +2439,8 @@ class L2Optimizer internal constructor(
 				// failure, and the frames here are the only record of where the
 				// problem actually arose.
 				System.err.println(
-					"Unrecoverable problem during optimization, in phase " +
-						"${phase.name}:")
+					"Unrecoverable problem during optimization of " +
+						"${generator.debugName}, in phase ${phase.name}:")
 				e.printStackTrace()
 				throw e
 			}

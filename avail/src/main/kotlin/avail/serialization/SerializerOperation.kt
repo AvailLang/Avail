@@ -301,14 +301,14 @@ import avail.exceptions.AvailErrorCode.E_JAVA_METHOD_NOT_AVAILABLE
 import avail.exceptions.AvailRuntimeException
 import avail.exceptions.MalformedMessageException
 import avail.interpreter.LibraryClassLoader
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.AFTER_PRIMITIVE_FAILURE
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Primitive.PrimitiveHolder.Companion.primitiveByName
 import avail.interpreter.primitive.PrimitiveClassLoader
 import avail.interpreter.primitive.pojos.P_CreatePojoConstructorFunction
 import avail.interpreter.primitive.pojos.P_CreatePojoInstanceMethodFunction
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.AFTER_PRIMITIVE_FAILURE
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import avail.performance.Statistic
 import avail.performance.StatisticReport.DESERIALIZE
 import avail.performance.StatisticReport.SERIALIZE_TRACE
@@ -1761,7 +1761,7 @@ enum class SerializerOperation constructor(
 				nil,
 				pcInteger.extractInt,
 				stackpInteger.extractInt,
-				DefaultL1Chunk,
+				L1Chunk,
 				if (pcInteger.equalsInt(0)) AFTER_PRIMITIVE_FAILURE.offset
 				else REENTRY_FROM_REIFIED_CALL.offset,
 				toList(frameSlots),

@@ -41,11 +41,11 @@ import avail.descriptor.types.InstanceMetaDescriptor.Companion.topMeta
 import avail.descriptor.types.VariableTypeDescriptor
 import avail.descriptor.types.VariableTypeDescriptor.Companion.mostGeneralVariableMeta
 import avail.descriptor.types.VariableTypeDescriptor.Companion.variableReadWriteType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer a [variable&#32;type][VariableTypeDescriptor] with the
@@ -55,7 +55,7 @@ import avail.interpreter.primitive.PrimitiveIsolated2
  */
 @Suppress("unused")
 object P_CreateReadWriteVariableType : PrimitiveIsolated2(
-	CannotFail, CanInline), Foldable
+	CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

@@ -60,6 +60,7 @@ import avail.interpreter.levelTwo.register.RegisterKind
 import avail.interpreter.primitive.general.P_ExtractObjectVariantId
 import avail.interpreter.primitive.general.P_ExtractTagOrdinal
 import avail.interpreter.primitive.numbers.P_Addition
+import avail.interpreter.primitive.semanticInvocation
 import avail.interpreter.primitive.tuples.P_CreateTuple
 import avail.interpreter.primitive.tuples.P_TupleSize
 import avail.optimizer.L2Optimizer.GenerationMode.BySemanticValue

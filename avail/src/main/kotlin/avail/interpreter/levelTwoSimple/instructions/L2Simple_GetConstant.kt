@@ -37,13 +37,13 @@ import avail.descriptor.representation.A_Variable.Companion.getValue
 import avail.descriptor.representation.AvailObject
 import avail.exceptions.VariableGetException
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
 import avail.interpreter.levelTwoSimple.L2SimpleInstructionTransformer
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset.Companion.REIFY_NOW
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
 import avail.interpreter.levelTwoSimple.instructions.registers.Write
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
 
 /**
  * Read from a literal (module global) [A_Variable], writing its content in

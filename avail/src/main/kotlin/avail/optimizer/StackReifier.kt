@@ -119,7 +119,7 @@ class StackReifier constructor(
 	/**
 	 * The stack of lambdas that's accumulated as the call stack is popped.
 	 * After the call stack is empty, the outer [Interpreter] loop will execute
-	 * them in reverse order.  The typical action is to invoke some L2Chunk at
+	 * them in reverse order.  The typical action is to invoke some chunk at
 	 * an entry point, and the L2 code will cause one or more stack frames to be
 	 * generated and pushed onto the [Interpreter.setReifiedContinuation].
 	 */
@@ -202,7 +202,7 @@ class StackReifier constructor(
 			if (Interpreter.debugL2)
 			{
 				traceL2(
-					dummyContinuation.levelTwoChunk.executableChunk,
+					dummyContinuation.levelTwoChunk,
 					this,
 					dummyContinuation.levelTwoOffset,
 					"Starting a reifier action",
@@ -220,7 +220,7 @@ class StackReifier constructor(
 			chunk = newDummy.levelTwoChunk
 			setOffset(newDummy.levelTwoOffset)
 			chunk!!.beforeRunChunk(offset)
-			val result = chunk!!.executableChunk.runChunk(this, offset)
+			val result = chunk!!.runChunk(this, offset)
 			assert(result === null) { "Must not reify in dummy continuation!" }
 			// The dummy's code will have cleaned up the stack.  Let the
 			// next action run, or if exhausted, run the reifier's
@@ -228,7 +228,7 @@ class StackReifier constructor(
 			if (Interpreter.debugL2)
 			{
 				traceL2(
-					dummyContinuation.levelTwoChunk.executableChunk,
+					dummyContinuation.levelTwoChunk,
 					this,
 					dummyContinuation.levelTwoOffset,
 					"Finished a reifier action (offset is for "

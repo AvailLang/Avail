@@ -51,18 +51,14 @@ import avail.descriptor.types.InstanceMetaDescriptor.Companion.topMeta
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
-import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForConstant
-import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 import avail.optimizer.PostPhiData
-import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.L2SplitCondition.Companion.typeRestrictionConditions
 
@@ -70,7 +66,7 @@ import avail.optimizer.L2SplitCondition.Companion.typeRestrictionConditions
  * **Primitive:** How many instances does the specified [type][topMeta] have?
  */
 @Suppress("unused")
-object P_InstanceCount : PrimitiveIsolated1(CannotFail, CanInline), Foldable
+object P_InstanceCount : PrimitiveIsolated1(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -89,23 +85,52 @@ object P_InstanceCount : PrimitiveIsolated1(CannotFail, CanInline), Foldable
 		val type = argumentTypes[0]
 
 		if (type.equals(bottomMeta)) return restrictionForConstant(zero)
-		if (type.isInstanceMeta)
+		val general =
+			super.restrictionGuaranteedByVM(rawFunction, argumentTypes)
+		if (!type.isInstanceMeta) return general
+		val innerType = type.instance
+		val maxCount = when
 		{
-			val innerType = type.instance
-			if (innerType.isEnumeration && !innerType.isInstanceMeta)
-			{
-				// Say we statically have a metatype whose instance is an
-				// enumeration type of N non-types.  For example, boolean's type
-				// has the instance boolean, which is just an enumeration of the
-				// true and false atoms.  If a call site for this primitive has
-				// the argument typed as boolean's type, then it may be called
-				// at runtime with boolean, {true}ᵀ, {false}ᵀ, or ⊥. These would
-				// have an instance count of 2, 1, 1, and 0, respectively.
-				return restrictionForType(
-					inclusive(zero, innerType.instanceCount))
-			}
+			// The argument is a metatype or ⊥, with at most one instance.
+			innerType.isInstanceMeta -> one
+			// Say we statically have a metatype whose instance is an
+			// enumeration type of N non-types.  For example, boolean's type
+			// has the instance boolean, which is just an enumeration of the
+			// true and false atoms.  If a call site for this primitive has
+			// the argument typed as boolean's type, then it may be called at
+			// runtime with boolean, {true}ᵀ, {false}ᵀ, or ⊥.  These would
+			// have an instance count of 2, 1, 1, and 0, respectively.
+			innerType.isSubtypeOf(Types.NONTYPE()) -> innerType.instanceCount
+			else -> positiveInfinity
 		}
-		return super.restrictionGuaranteedByVM(rawFunction, argumentTypes)
+		return general.intersectionWithType(inclusive(zero, maxCount))
+	}
+
+	/**
+	 * A type other than `⊥` has at least one instance, so if the argument
+	 * cannot be `⊥`, neither can the count be zero.  A count that is then
+	 * determined is answered as that constant.
+	 */
+	override fun guaranteedRestrictionFromArguments(
+		rawFunction: A_RawFunction?,
+		argumentRestrictions: List<TypeRestriction>
+	): TypeRestriction
+	{
+		var restriction = super.guaranteedRestrictionFromArguments(
+			rawFunction, argumentRestrictions)
+		if (!argumentRestrictions[0].canBeBottom)
+		{
+			restriction = restriction.intersectionWithType(
+				inclusive(one, positiveInfinity))
+		}
+		val range = restriction.type
+		return when
+		{
+			range.isIntegerRangeType
+				&& range.lowerBound.equals(range.upperBound) ->
+				restrictionForConstant(range.lowerBound)
+			else -> restriction
+		}
 	}
 
 	override fun PostPhiData.interestingSplitConditions(
@@ -121,57 +146,6 @@ object P_InstanceCount : PrimitiveIsolated1(CannotFail, CanInline), Foldable
 					setOf(argument.register()),
 					restrictionForConstant(bottom)))
 		}
-	}
-
-	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
-	{
-		val instanceTypeRead = arguments.elements[0]
-		val restriction = instanceTypeRead.restriction
-		restriction.constantOrNull?.let { constant ->
-			currentManifest.agglomerateSynonym(
-				result.semanticValues(),
-				restrictionForConstant(constant.instanceCount))
-			return
-		}
-		val instanceType = restriction.type
-		if (instanceType.equals(bottomMeta))
-		{
-			currentManifest.agglomerateSynonym(
-				result.semanticValues(),
-				restrictionForConstant(zero))
-			return
-		}
-		val minCount = if (restriction.canBeBottom) zero else one
-		val innerType = instanceType.instance
-		val maxCount = when
-		{
-			innerType.isInstanceMeta -> one
-			// Say we statically have a metatype whose instance is an
-			// enumeration type of N non-types.  For example, boolean's type
-			// has the instance boolean, which is just an enumeration of the
-			// true and false atoms.  If a call site for this primitive has
-			// the argument typed as boolean's type, then it may be called
-			// at runtime with boolean, {true}ᵀ, {false}ᵀ, or ⊥. These would
-			// have an instance count of 2, 1, 1, and 0, respectively.
-			innerType.isSubtypeOf(Types.NONTYPE()) -> innerType.instanceCount
-			else -> positiveInfinity
-		}
-		val rangeRestriction = result.restriction().intersectionWithType(
-			inclusive(minCount, maxCount))
-		if (rangeRestriction.type.lowerBound
-			.equals(rangeRestriction.type.upperBound))
-		{
-			// There's only one value it can be.
-			currentManifest.agglomerateSynonym(
-				result.semanticValues(),
-				restrictionForConstant(rangeRestriction.type.lowerBound))
-			return
-		}
-		emitBasicInfalliblePrimitive(
-			arguments,
-			L2WriteBoxedOperand(result.semanticValues(), rangeRestriction))
 	}
 
 	override fun privateBlockTypeRestriction(): A_Type =

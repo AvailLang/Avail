@@ -74,10 +74,12 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionF
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.BitOperation.Shl
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.BitOperation.Shr
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
+import avail.interpreter.primitive.attemptToGenerateTwoIntToIntPrimitive
+import avail.interpreter.primitive.guaranteeFoldLimit
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
 import avail.utility.notNullAnd
@@ -90,7 +92,7 @@ import avail.utility.notNullAnd
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  */
 @Suppress("unused")
-object P_BitShiftLeft : PrimitiveIsolated2(CanInline), Foldable
+object P_BitShiftLeft : PrimitiveIsolated2(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -140,12 +142,14 @@ object P_BitShiftLeft : PrimitiveIsolated2(CanInline), Foldable
 	{
 		val (baseIntegers: A_Type, shiftFactors: A_Type) = argumentTypes
 		if (baseIntegers.isEnumeration
-			&& shiftFactors.isEnumeration)
+			&& shiftFactors.isEnumeration
+			&& shiftFactors.upperBound.lessOrEqual(analysisShiftLimit))
 		{
 			val bases = baseIntegers.instances
 			val leftShifts = shiftFactors.instances
 			// If there are sufficiently few combinations, compute them all.
-			if (bases.setSize.toLong() * leftShifts.setSize.toLong() <= 256L)
+			if (bases.setSize.toLong() * leftShifts.setSize.toLong() <=
+				guaranteeFoldLimit)
 			{
 				var results = emptySet
 				leftShifts.forEach { leftShift ->
@@ -181,15 +185,24 @@ object P_BitShiftLeft : PrimitiveIsolated2(CanInline), Foldable
 			// There are values < -1, which can grow in magnitude under shifts.
 			// If the left shift would be huge, estimate it as -∞ instead.
 			bounds.add(
-				if (mostLeftShift.greaterThan(fromInt(10000))) negativeInfinity
+				if (mostLeftShift.greaterThan(analysisShiftLimit))
+					negativeInfinity
 				else lowBase.bitShift(mostLeftShift, false))
 			// Now find the negative output with least magnitude.
 			val highBaseBelowNegativeOne =
 				if (highBase.lessThan(negativeOne)) highBase
 				else fromInt(-2)
 			bounds.add(
-				if (mostRightShift.equals(positiveInfinity)) negativeOne
-				else highBaseBelowNegativeOne.bitShift(leastLeftShift, false))
+				when
+				{
+					mostRightShift.equals(positiveInfinity) -> negativeOne
+					// A huge left shift only increases the magnitude, so the
+					// unshifted value bounds it.
+					leastLeftShift.greaterThan(analysisShiftLimit) ->
+						highBaseBelowNegativeOne
+					else ->
+						highBaseBelowNegativeOne.bitShift(leastLeftShift, false)
+				})
 		}
 		// Now for the strictly positives (>0).
 		if (highBase.greaterThan(zero))
@@ -197,21 +210,37 @@ object P_BitShiftLeft : PrimitiveIsolated2(CanInline), Foldable
 			// There are values > 0, which can grow in magnitude under shifts.
 			// If the left shift would be huge, estimate it as ∞ instead.
 			bounds.add(
-				if (mostLeftShift.greaterThan(fromInt(10000))) positiveInfinity
+				if (mostLeftShift.greaterThan(analysisShiftLimit))
+					positiveInfinity
 				else highBase.bitShift(mostLeftShift, false))
 			// Now find the positive output with least magnitude.
 			val lowBaseAboveZero =
 				if (lowBase.greaterThan(zero)) lowBase
 				else one
 			bounds.add(
-				if (mostRightShift.equals(positiveInfinity)) zero
-				else lowBaseAboveZero.bitShift(leastLeftShift, false))
+				when
+				{
+					mostRightShift.equals(positiveInfinity) -> zero
+					// A huge left shift only increases the magnitude, so the
+					// unshifted value bounds it.
+					leastLeftShift.greaterThan(analysisShiftLimit) ->
+						lowBaseAboveZero
+					else -> lowBaseAboveZero.bitShift(leastLeftShift, false)
+				})
 		}
 		val min = bounds.minWithOrNull(numericComparator)!!
 		val max = bounds.maxWithOrNull(numericComparator)!!
 		return restrictionForType(
 			integerRangeType(min, min.isFinite, max, max.isFinite))
 	}
+
+	/**
+	 * The largest left shift for which the result type is computed exactly.
+	 * Beyond it, the result is estimated as unbounded rather than computed,
+	 * since it could be too large to represent.  [P_BitShiftRight] shares
+	 * it, since a negative right shift is a left shift.
+	 */
+	val analysisShiftLimit = fromInt(10_000)
 
 	override fun L2GeneratorInterface.tryToGenerateInPlace(
 		arguments: List<L2ReadBoxedOperand>,

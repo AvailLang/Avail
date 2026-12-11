@@ -48,17 +48,17 @@ import avail.descriptor.types.MapTypeDescriptor.Companion.mapTypeForSizesKeyType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ATOM
 import avail.exceptions.AvailErrorCode.E_INVALID_FIELD_FOR_OBJECT
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Convert a [map][MapDescriptor] from fields to values into an
  * [object][ObjectDescriptor].
  */
 @Suppress("unused")
-object P_MapToObject : PrimitiveIsolated1(CanInline), Foldable
+object P_MapToObject : PrimitiveIsolated1(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

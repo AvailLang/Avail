@@ -37,7 +37,9 @@ import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.ReadsHiddenVariable
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
+import avail.optimizer.manifest.L2ValueManifest
 
 /**
  * Ask the [Interpreter] for its [Interpreter.getLatestResult], which is how
@@ -58,6 +60,21 @@ class L2_GET_LATEST_RETURN_VALUE(
 	 * instructions, this will work just fine.
 	 */
 	override val hasSideEffect: Boolean get() = true
+
+	/**
+	 * Where every path here leaves an invocation that cannot return (see
+	 * [L2ValueManifest.isDoomed]), no value can have been returned into the
+	 * frame, so this is unreachable.
+	 */
+	override fun L2GeneratorInterface.emitTransformedInstruction()
+	{
+		if (currentManifest.isDoomed)
+		{
+			addUnreachableCode()
+			return
+		}
+		+this@L2_GET_LATEST_RETURN_VALUE
+	}
 
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,

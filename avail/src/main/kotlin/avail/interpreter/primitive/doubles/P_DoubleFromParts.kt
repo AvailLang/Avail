@@ -45,11 +45,11 @@ import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.EnumerationTypeDescriptor.Companion.booleanType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.DOUBLE
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated4
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Construct a non-negative [double][A_Number] from parts
@@ -59,7 +59,7 @@ import avail.interpreter.primitive.PrimitiveIsolated4
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */
 @Suppress("unused")
-object P_DoubleFromParts : PrimitiveIsolated4(CannotFail, CanInline), Foldable
+object P_DoubleFromParts : PrimitiveIsolated4(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

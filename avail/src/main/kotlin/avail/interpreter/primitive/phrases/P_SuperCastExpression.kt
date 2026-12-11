@@ -41,11 +41,11 @@ import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.PhraseTypeDescriptor.PhraseKind.EXPRESSION_PHRASE
 import avail.descriptor.types.PhraseTypeDescriptor.PhraseKind.SUPER_CAST_PHRASE
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Extract the base expression from a
@@ -53,7 +53,7 @@ import avail.interpreter.primitive.PrimitiveIsolated1
  */
 @Suppress("unused")
 object P_SuperCastExpression
-	: PrimitiveIsolated1(CanInline, CannotFail), Foldable
+	: PrimitiveIsolated1(CanInline, CannotFail), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

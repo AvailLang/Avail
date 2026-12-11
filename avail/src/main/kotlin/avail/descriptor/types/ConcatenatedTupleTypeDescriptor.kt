@@ -576,8 +576,11 @@ class ConcatenatedTupleTypeDescriptor private constructor(
 					return bottom
 				}
 			}
+			// The size bounds of the first tuple type need not fit in an Int,
+			// though the index does.  A bound beyond the Int range exceeds the
+			// index.
 			val firstLower = firstSizeRange.lowerBound
-			if (index <= firstLower.extractInt)
+			if (!firstLower.isInt || index <= firstLower.extractInt)
 			{
 				return firstTupleType.typeAtIndex(index)
 			}
@@ -588,7 +591,7 @@ class ConcatenatedTupleTypeDescriptor private constructor(
 			val typeFromFirstTuple = firstTupleType.typeAtIndex(index)
 			val startIndex: Int = when
 			{
-				firstUpper.isFinite -> max(index - firstUpper.extractInt, 1)
+				firstUpper.isInt -> max(index - firstUpper.extractInt, 1)
 				else -> 1
 			}
 			val endIndex = index - firstLower.extractInt
@@ -642,9 +645,10 @@ class ConcatenatedTupleTypeDescriptor private constructor(
 			{
 				return tupleType2.defaultType
 			}
+			// An upper bound beyond the Int range is treated as unbounded.
 			val highIndexInB: Int = when
 			{
-				bRange.upperBound.isFinite -> bRange.upperBound.extractInt
+				bRange.upperBound.isInt -> bRange.upperBound.extractInt
 				else -> tupleType2.typeTuple.tupleSize + 1
 			}
 			return tupleType1.defaultType.typeUnion(

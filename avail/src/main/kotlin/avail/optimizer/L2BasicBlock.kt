@@ -44,6 +44,7 @@ import avail.optimizer.L2BasicBlock.BlockFlag.LoopHead
 import avail.optimizer.manifest.L2ValueManifest
 import avail.utility.bitfield.BitFlag
 import avail.utility.bitfield.PackedBits
+import avail.utility.notNullAnd
 import java.lang.Integer.toHexString
 
 /**
@@ -93,8 +94,7 @@ constructor(
 		LoopHead,
 		Cold,
 		Irremovable,
-		StartedGeneration,
-		ControlFlowAtEnd
+		StartedGeneration
 	}
 
 	/** Whether this block is the head of a loop. */
@@ -129,11 +129,12 @@ constructor(
 		private set
 
 	/**
-	 * Keeps track whether a control-flow altering instruction has been added
-	 * yet.  There must be one, and it must be the last instruction in the
-	 * block.
+	 * Whether the block's last instruction alters control flow.  A finished
+	 * block has exactly one such instruction, as its last, after which no
+	 * instruction may be added.
 	 */
-	var hasControlFlowAtEnd by BlockFlag.ControlFlowAtEnd
+	val hasControlFlowAtEnd: Boolean
+		get() = instructions.lastOrNull().notNullAnd { altersControlFlow }
 
 	/** A place to write notes for marking up a graph. */
 	val debugNote = StringBuilder()
@@ -147,13 +148,6 @@ constructor(
 
 	/** The sequence of instructions within this basic block. */
 	private val instructions = mutableListOf<L2Instruction>()
-
-	/**
-	 * The [L2PcOperand]s that point to basic blocks that follow this one, taken
-	 * in order from the last instruction.  This is kept synchronized with the
-	 * predecessor lists of the successor blocks.
-	 */
-	private val successorEdges = mutableListOf<L2PcOperand>()
 
 	/**
 	 * The [L2PcOperand]s that point to this basic block.  They capture their
@@ -231,6 +225,16 @@ constructor(
 	fun predecessorEdges(): List<L2PcOperand> = predecessorEdges
 
 	/**
+	 * Whether no value can be returned into the frame in this block, since the
+	 * manifest of every edge reaching it is
+	 * [doomed][L2ValueManifest.isDoomed].  An edge whose manifest has been
+	 * stripped counts as not doomed.
+	 */
+	val isDoomed: Boolean
+		get() = predecessorEdges.isNotEmpty()
+			&& predecessorEdges.all { it.manifestOrNull()?.isDoomed == true }
+
+	/**
 	 * Add a predecessor, due to an earlier basic block adding an instruction
 	 * that reaches this basic block.  Also allow backward edges to attach to
 	 * a loop head after code generation has already taken place in the target.
@@ -285,18 +289,24 @@ constructor(
 				instruction.replaceWith(instruction.phiWithoutIndex(index))
 			}
 		}
-		predecessorEdges.remove(predecessorEdge)
+		else
+		{
+			predecessorEdges.remove(predecessorEdge)
+		}
 	}
 
 	/**
-	 * Answer the non-modifiable [List] of successor edges that this block has.
-	 * The underlying [MutableList] might be changed by other operations, so be
-	 * aware that it's not truly immutable, just an immutable view.
+	 * Answer the [List] of edges leaving this block, which are the
+	 * [targetEdges][L2Instruction.targetEdges] of its final,
+	 * control-flow-altering instruction.  A block that has no such instruction
+	 * yet has no successors.
 	 *
 	 * @return
-	 *   The successors, as a non-modifiable list.
+	 *   The successors.
 	 */
-	fun successorEdges(): List<L2PcOperand> = successorEdges
+	fun successorEdges(): List<L2PcOperand> =
+		instructions.lastOrNull()?.takeIf { it.altersControlFlow }?.targetEdges
+			?: emptyList()
 
 	/**
 	 * Whether every path into this block crosses a
@@ -309,29 +319,6 @@ constructor(
 		get() = predecessorEdges.run {
 			isNotEmpty() && all(L2PcOperand::isReachabilityBarrier)
 		}
-
-	/**
-	 * Add a successor edge.
-	 *
-	 * @param successorEdge
-	 *   The [L2PcOperand] leaving this block.
-	 */
-	fun addSuccessorEdge(successorEdge: L2PcOperand)
-	{
-		successorEdges.add(successorEdge)
-	}
-
-	/**
-	 * Remove a successor edge.
-	 *
-	 * @param successorEdge
-	 *   The [L2PcOperand] that no longer leaves this block.
-	 */
-	fun removeSuccessorEdge(successorEdge: L2PcOperand)
-	{
-		val success = successorEdges.remove(successorEdge)
-		assert(success)
-	}
 
 	/**
 	 * Having completed code generation in each of its predecessors, prepare
@@ -409,7 +396,6 @@ constructor(
 			instructions.add(instruction)
 		}
 		hasStartedCodeGeneration = true
-		hasControlFlowAtEnd = instruction.altersControlFlow
 	}
 
 	/**
@@ -445,41 +431,6 @@ constructor(
 		instructions.add(index, instruction)
 		hasStartedCodeGeneration = true
 		instruction.justInserted()
-	}
-
-	/**
-	 * One of my successors has been replaced.  Update my list of successors
-	 * to account for this change.
-	 *
-	 * @param oldSuccessorEdge
-	 *   The [L2PcOperand] that used to be a successor edge.
-	 * @param newSuccessorEdge
-	 *   The [L2PcOperand] that is a replacement successor edge.
-	 */
-	fun replaceSuccessorEdge(
-		oldSuccessorEdge: L2PcOperand,
-		newSuccessorEdge: L2PcOperand)
-	{
-		successorEdges[successorEdges.indexOf(oldSuccessorEdge)] =
-			newSuccessorEdge
-	}
-
-	/**
-	 * The final instruction of the block altered control flow, and it has just
-	 * been removed.  Subsequent code generation may take place in this block.
-	 */
-	fun removedControlFlowInstruction()
-	{
-		hasControlFlowAtEnd = false
-	}
-
-	/**
-	 * The final instruction of the block altered control flow, it was removed
-	 * and later re-added to the instructions list directly.
-	 */
-	fun readdedControlFlowInstruction()
-	{
-		hasControlFlowAtEnd = true
 	}
 
 	/**

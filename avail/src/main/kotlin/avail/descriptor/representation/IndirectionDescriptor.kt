@@ -516,11 +516,11 @@ import avail.descriptor.representation.A_Type.Companion.instanceTag
 import avail.descriptor.representation.A_Type.Companion.instances
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.isSupertypeOfCompiledCodeType
-import avail.descriptor.representation.A_Type.Companion.isSupertypeOfLabelType
 import avail.descriptor.representation.A_Type.Companion.isSupertypeOfEnumerationType
 import avail.descriptor.representation.A_Type.Companion.isSupertypeOfFiberType
 import avail.descriptor.representation.A_Type.Companion.isSupertypeOfFunctionType
 import avail.descriptor.representation.A_Type.Companion.isSupertypeOfIntegerRangeType
+import avail.descriptor.representation.A_Type.Companion.isSupertypeOfLabelType
 import avail.descriptor.representation.A_Type.Companion.isSupertypeOfListNodeType
 import avail.descriptor.representation.A_Type.Companion.isSupertypeOfLiteralTokenType
 import avail.descriptor.representation.A_Type.Companion.isSupertypeOfMapType
@@ -551,10 +551,10 @@ import avail.descriptor.representation.A_Type.Companion.tupleOfTypesFromTo
 import avail.descriptor.representation.A_Type.Companion.typeAtIndex
 import avail.descriptor.representation.A_Type.Companion.typeIntersection
 import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfCompiledCodeType
-import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfLabelType
 import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfFiberType
 import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfFunctionType
 import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfIntegerRangeType
+import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfLabelType
 import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfListNodeType
 import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfLiteralTokenType
 import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfMapType
@@ -571,10 +571,10 @@ import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfVariab
 import avail.descriptor.representation.A_Type.Companion.typeTuple
 import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.A_Type.Companion.typeUnionOfCompiledCodeType
-import avail.descriptor.representation.A_Type.Companion.typeUnionOfLabelType
 import avail.descriptor.representation.A_Type.Companion.typeUnionOfFiberType
 import avail.descriptor.representation.A_Type.Companion.typeUnionOfFunctionType
 import avail.descriptor.representation.A_Type.Companion.typeUnionOfIntegerRangeType
+import avail.descriptor.representation.A_Type.Companion.typeUnionOfLabelType
 import avail.descriptor.representation.A_Type.Companion.typeUnionOfListNodeType
 import avail.descriptor.representation.A_Type.Companion.typeUnionOfLiteralTokenType
 import avail.descriptor.representation.A_Type.Companion.typeUnionOfMapType
@@ -635,7 +635,7 @@ import avail.exceptions.SignatureException
 import avail.exceptions.VariableGetException
 import avail.exceptions.VariableSetException
 import avail.interpreter.execution.AvailLoader
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.primitive.Primitive
 import avail.io.TextInterface
@@ -644,7 +644,6 @@ import avail.persistence.cache.record.NamesIndex
 import avail.persistence.cache.record.PhrasePathRecord
 import avail.persistence.cache.record.StylingRecord
 import avail.serialization.SerializerOperation
-import org.availlang.json.JSONWriter
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.util.Deque
@@ -656,6 +655,7 @@ import java.util.function.Consumer
 import java.util.function.IntConsumer
 import java.util.stream.IntStream
 import java.util.stream.Stream
+import org.availlang.json.JSONWriter
 
 /**
  * An [AvailObject] with an [IndirectionDescriptor] keeps track of its target,
@@ -943,7 +943,7 @@ class IndirectionDescriptor private constructor(
 
 	override fun o_AddDependentChunk(
 		self: AvailObject,
-		chunk: L2Chunk
+		chunk: Chunk
 	) = self { addDependentChunk(chunk) }
 
 	@Throws(SignatureException::class)
@@ -1752,7 +1752,7 @@ class IndirectionDescriptor private constructor(
 
 	override fun o_RemoveDependentChunk(
 		self: AvailObject,
-		chunk: L2Chunk
+		chunk: Chunk
 	) = self { removeDependentChunk(chunk) }
 
 	override fun o_RemoveFrom(
@@ -1831,7 +1831,7 @@ class IndirectionDescriptor private constructor(
 
 	override fun o_SetStartingChunkAndReoptimizationCountdown(
 		self: AvailObject,
-		chunk: L2Chunk,
+		chunk: Chunk,
 		countdown: Long
 	) = self {
 		setStartingChunkAndReoptimizationCountdown(chunk, countdown)
@@ -2247,7 +2247,7 @@ class IndirectionDescriptor private constructor(
 	override fun o_KeyType(self: AvailObject): A_Type =
 		self { keyType }
 
-	override fun o_LevelTwoChunk(self: AvailObject): L2Chunk =
+	override fun o_LevelTwoChunk(self: AvailObject): Chunk =
 		self { levelTwoChunk }
 
 	override fun o_LevelTwoOffset(self: AvailObject): Int =
@@ -2360,7 +2360,7 @@ class IndirectionDescriptor private constructor(
 	override fun o_Start(self: AvailObject): Int =
 		self { start() }
 
-	override fun o_StartingChunk(self: AvailObject): L2Chunk =
+	override fun o_StartingChunk(self: AvailObject): Chunk =
 		self { startingChunk }
 
 	override fun o_String(self: AvailObject): A_String =

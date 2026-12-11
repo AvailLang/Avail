@@ -70,11 +70,11 @@ import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.tuples.L2_APPEND_TO_TUPLE
 import avail.interpreter.levelTwo.operation.tuples.L2_CONCATENATE_TUPLES
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
 import avail.utility.notNullAnd
@@ -84,7 +84,7 @@ import avail.utility.notNullAnd
  * a single tuple.
  */
 @Suppress("unused")
-object P_ConcatenateTuples : PrimitiveIsolated1(CannotFail, CanInline), Foldable
+object P_ConcatenateTuples : PrimitiveIsolated1(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

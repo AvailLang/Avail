@@ -53,11 +53,14 @@ import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive.Flag.Private
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolatedN
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Create a
  * [global&#32;variable&#32;or&#32;constant][VariableSharedGlobalDescriptor],
- * registering it with the given module.
+ * registering it with the given module.  It is [Foldable] but not [Stable],
+ * since each call creates a new variable, and variables are compared by
+ * identity.
  */
 object P_PrivateCreateModuleVariable
 	: PrimitiveIsolatedN(5, CanInline, Private, CannotFail), Foldable

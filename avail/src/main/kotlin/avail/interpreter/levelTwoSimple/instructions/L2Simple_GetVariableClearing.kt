@@ -36,6 +36,7 @@ import avail.descriptor.representation.A_Variable.Companion.getValue
 import avail.descriptor.representation.A_Variable.Companion.getValueClearing
 import avail.exceptions.VariableGetException
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
 import avail.interpreter.levelTwoSimple.L2SimpleInstructionTransformer
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
@@ -43,7 +44,6 @@ import avail.interpreter.levelTwoSimple.instructions.registers.Offset.Companion.
 import avail.interpreter.levelTwoSimple.instructions.registers.Read
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
 import avail.interpreter.levelTwoSimple.instructions.registers.Write
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
 
 /**
  * Read from the local variable `registers[fromVariable]`, and write the result

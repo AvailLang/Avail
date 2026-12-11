@@ -139,8 +139,8 @@ import avail.exceptions.MethodDefinitionException
 import avail.exceptions.MethodDefinitionException.Companion.extractUniqueMethod
 import avail.exceptions.SignatureException
 import avail.exceptions.unsupported
-import avail.interpreter.levelTwo.L2Chunk
-import avail.interpreter.levelTwo.L2Chunk.InvalidationReason.DEPENDENCY_CHANGED
+import avail.interpreter.levelTwo.Chunk
+import avail.interpreter.levelTwo.Chunk.InvalidationReason.DEPENDENCY_CHANGED
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.anyRestriction
 import avail.interpreter.primitive.Primitive
@@ -191,7 +191,6 @@ import avail.performance.StatisticReport.DYNAMIC_LOOKUP_BY_TARGET
 import avail.serialization.SerializerOperation
 import avail.utility.atomicUpdater
 import avail.utility.update
-import org.availlang.json.JSONWriter
 import java.util.Collections.emptyList
 import java.util.Collections.nCopies
 import java.util.Collections.newSetFromMap
@@ -199,6 +198,7 @@ import java.util.Collections.synchronizedSet
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
 import kotlin.concurrent.withLock
+import org.availlang.json.JSONWriter
 
 /**
  * A method maintains all [A_Definition]s that have the same name.  At compile
@@ -285,11 +285,11 @@ class MethodDescriptor private constructor(
 
 	/**
 	 * A weak set (implemented as the [key&#32;set][Map.keys] of a
-	 * [WeakHashMap]) of [L2Chunk]s that depend on the membership of this
+	 * [WeakHashMap]) of [Chunk]s that depend on the membership of this
 	 * method.  A change to the membership will invalidate all such chunks.
 	 * This field is initially `null`.
 	 */
-	private var dependentChunksWeakSet: MutableSet<L2Chunk>? = null
+	private var dependentChunksWeakSet: MutableSet<Chunk>? = null
 
 	/**
 	 * The layout of integer slots for my instances.
@@ -468,13 +468,13 @@ class MethodDescriptor private constructor(
 
 	override fun o_AddDependentChunk(
 		self: AvailObject,
-		chunk: L2Chunk
+		chunk: Chunk
 	) {
 		// The set of dependents is only ever accessed within the monitor.
 		synchronized(self) {
 			var set = dependentChunksWeakSet
 			if (set === null) {
-				set = synchronizedSet(newSetFromMap(mutableMapOf()))
+				set = synchronizedSet(newSetFromMap(WeakHashMap()))
 				dependentChunksWeakSet = set
 			}
 			set!!.add(chunk)
@@ -686,7 +686,7 @@ class MethodDescriptor private constructor(
 	override fun o_MethodAddDefinition(
 		self: AvailObject,
 		definition: A_Definition
-	) = L2Chunk.invalidationLock.withLock {
+	) = Chunk.invalidationLock.withLock {
 		val paramTypes = definition.bodySignature().argsTupleType
 		val seals: A_Tuple = self[SEALED_ARGUMENTS_TYPES_TUPLE]
 		seals.forEach { seal: A_Tuple ->
@@ -727,7 +727,7 @@ class MethodDescriptor private constructor(
 	override fun o_RemoveDefinition(
 		self: AvailObject,
 		definition: A_Definition
-	) = L2Chunk.invalidationLock.withLock {
+	) = Chunk.invalidationLock.withLock {
 		assert(definition.definitionModule().notNil)
 		self.atomicUpdateSlot(DEFINITIONS_TUPLE) {
 			tupleWithout(this, definition)
@@ -745,9 +745,9 @@ class MethodDescriptor private constructor(
 	 */
 	override fun o_RemoveDependentChunk(
 		self: AvailObject,
-		chunk: L2Chunk
+		chunk: Chunk
 	) = synchronized(self) {
-		assert(L2Chunk.invalidationLock.isHeldByCurrentThread)
+		assert(Chunk.invalidationLock.isHeldByCurrentThread)
 		val set = dependentChunksWeakSet
 		if (set !== null) {
 			set.remove(chunk)
@@ -819,18 +819,18 @@ class MethodDescriptor private constructor(
 	/**
 	 * The membership of this [method][MethodDescriptor] has changed. Invalidate
 	 * anything that depended on the previous membership, including the
-	 * [methodTestingTree] and any [L2Chunk]s in the [dependentChunksWeakSet].
+	 * [methodTestingTree] and any [Chunk]s in the [dependentChunksWeakSet].
 	 *
 	 * @param self
 	 *   The method that changed.
 	 */
 	override fun o_MembershipChanged(self: AvailObject) {
-		assert(L2Chunk.invalidationLock.isHeldByCurrentThread)
+		assert(Chunk.invalidationLock.isHeldByCurrentThread)
 		// Invalidate any affected level two chunks.
 		// Copy the set of chunks to avoid modification during iteration.
-		val dependentsCopy: List<L2Chunk>
+		val dependentsCopy: List<Chunk>
 		synchronized(self) {
-			val set: Set<L2Chunk?>? = dependentChunksWeakSet
+			val set: Set<Chunk?>? = dependentChunksWeakSet
 			dependentsCopy =
 				if (set === null) emptyList()
 				else dependentChunksWeakSet!!.toList()

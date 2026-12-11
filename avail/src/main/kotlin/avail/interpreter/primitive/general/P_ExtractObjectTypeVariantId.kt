@@ -40,23 +40,21 @@ import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_Number.Companion.extractInt
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_Type
-import avail.descriptor.representation.A_Type.Companion.instance
 import avail.descriptor.representation.A_Type.Companion.objectTypeVariant
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
-import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i31
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.dispatch.L2_EXTRACT_OBJECT_TYPE_VARIANT_ID
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive.Flag.Private
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticPrimitiveInvocation
 import avail.optimizer.values.L2SemanticValue
@@ -80,7 +78,7 @@ import avail.optimizer.values.L2SemanticValue
  */
 @Suppress("unused")
 object P_ExtractObjectTypeVariantId
-	: PrimitiveIsolated1(Private, CannotFail, CanInline), Foldable
+	: PrimitiveIsolated1(Private, CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -101,9 +99,11 @@ object P_ExtractObjectTypeVariantId
 			when
 			{
 				isBottom -> bottom
-				// The exact object type is known, so its variant is too.
-				isInstanceMeta && !instance.isBottom ->
-					instanceType(fromInt(instance.objectTypeVariant.variantId))
+				// A metatype does *not* determine the variant of its
+				// instances, since it has every subtype of its object type as
+				// an instance, and a subtype that adds fields has a variant of
+				// its own.  An exactly known object type is a constant, so its
+				// variant is folded instead.
 				else -> i31
 			})
 	}

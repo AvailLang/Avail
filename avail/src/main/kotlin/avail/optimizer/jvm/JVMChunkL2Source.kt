@@ -31,15 +31,14 @@
  */
 package avail.optimizer.jvm
 
-import avail.interpreter.levelTwo.L2Chunk
-import avail.optimizer.ExecutableChunk
+import avail.interpreter.levelTwo.Chunk
 import avail.optimizer.L2ControlFlowGraph
 import java.nio.file.Path
 
 /**
  * `JVMChunkL2Source` captures an [absolute][Path.isAbsolute] [path][Path] to
- * the [L2ControlFlowGraph] of the [L2Chunk] that serves as the basis for the
- * annotated [method][ExecutableChunk.runChunk], making it available in
+ * the [L2ControlFlowGraph] of the [Chunk] that serves as the basis for the
+ * annotated [method][Chunk.runChunk], making it available in
  * generated class files. This annotation is only attached if
  * [JVMTranslator.debugJVM] is enabled.
  *
@@ -47,16 +46,16 @@ import java.nio.file.Path
  *
  * @property sourcePath
  *   An [absolute][Path.isAbsolute] [path][Path] to the [L2ControlFlowGraph] of
- *   the [L2Chunk] that serves as the basis for the annotated
- *   [method][ExecutableChunk.runChunk].
+ *   the [Chunk] that serves as the basis for the annotated
+ *   [method][Chunk.runChunk].
  *
  * @constructor
  * Construct a [JVMChunkL2Source].
  *
  * @param sourcePath
  *   An [absolute][Path.isAbsolute] [path][Path] to the [L2ControlFlowGraph] of
- *   the [L2Chunk] that serves as the basis for the annotated
- *   [method][ExecutableChunk.runChunk].
+ *   the [Chunk] that serves as the basis for the annotated
+ *   [method][Chunk.runChunk].
  */
 @Retention(AnnotationRetention.RUNTIME)
 @Target(

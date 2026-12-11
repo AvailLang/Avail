@@ -44,11 +44,11 @@ import avail.descriptor.types.EnumerationTypeDescriptor.Companion.booleanType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ATOM
 import avail.exceptions.MalformedMessageException
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Is the specified [atom][A_Atom] a canonical method name?
@@ -57,7 +57,7 @@ import avail.interpreter.primitive.PrimitiveIsolated1
  */
 @Suppress("unused")
 object P_IsCanonicalMessage
-	: PrimitiveIsolated1(CannotFail, CanInline), Foldable
+	: PrimitiveIsolated1(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

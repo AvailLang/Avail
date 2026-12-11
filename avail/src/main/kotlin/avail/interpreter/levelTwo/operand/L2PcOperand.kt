@@ -36,8 +36,11 @@ import avail.descriptor.functions.RegisterDumpDescriptor.Companion.emptyRegister
 import avail.descriptor.representation.A_RegisterDump
 import avail.descriptor.representation.AvailObject
 import avail.exceptions.unsupported
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
+import avail.interpreter.levelTwo.L2JVMChunk
 import avail.interpreter.levelTwo.L2OperandDispatcher
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.L2OperandType.Companion.PC
@@ -46,17 +49,14 @@ import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
 import avail.interpreter.levelTwo.register.L2Register
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2GeneratorInterface
-import avail.optimizer.jvm.JVMChunk
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2Liveness
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticValue
-import org.objectweb.asm.Opcodes
 import java.util.concurrent.atomic.LongAdder
+import org.objectweb.asm.Opcodes
 
 /**
  * An [L2PcOperand] is an operand of type [L2OperandType.PC].
@@ -123,7 +123,7 @@ constructor (
 	 * optimize for space, run time, or compile time; that sort of thing.  The
 	 * counter itself (a [LongAdder]) is passed as a constant through a
 	 * special class loader, and captured as a final constant within the
-	 * [L2Chunk]'s class.
+	 * [Chunk]'s class.
 	 *
 	 * Most edges don't benefit from having a counter, and a final optimized
 	 * form has no need for any counters, so this field can be `null`.
@@ -186,7 +186,6 @@ constructor (
 		manifest: L2ValueManifest)
 	{
 		super.instructionWasAdded(manifest)
-		instruction.basicBlock().addSuccessorEdge(this)
 		this.manifest = L2ValueManifest(manifest)
 		targetBlock.addPredecessorEdge(this)
 	}
@@ -195,20 +194,13 @@ constructor (
 		newInstruction: L2Instruction)
 	{
 		super.instructionWasInserted(newInstruction)
-		newInstruction.basicBlock().addSuccessorEdge(this)
 		manifest = L2ValueManifest(manifest())
 		targetBlock.addPredecessorEdge(this)
 	}
 
 	override fun instructionWasRemoved()
 	{
-		val sourceBlock = instruction.basicBlock()
-		sourceBlock.removeSuccessorEdge(this)
 		targetBlock.removePredecessorEdge(this)
-		if (instruction.altersControlFlow)
-		{
-			sourceBlock.removedControlFlowInstruction()
-		}
 		super.instructionWasRemoved()
 	}
 
@@ -342,7 +334,7 @@ constructor (
 	 * @receiver
 	 *   The [JVMTranslator] in which to record the saved register dump.
 	 * @param fallbackDefaultEntryPoint
-	 *   The [DefaultEntryPoint] to jump to in the [DefaultL1Chunk] if the
+	 *   The [DefaultEntryPoint] to jump to in the [L1Chunk] if the
 	 *   continuation becomes immutable or shared and later resumed.
 	 */
 	fun JVMTranslator.createAndPushRegisterDump(
@@ -379,7 +371,7 @@ constructor (
 		// Now create the array of longs, including both ints and doubles.
 		if (layout.longCount == 0)
 		{
-			load(JVMChunk.noLongsField)
+			load(L2JVMChunk.noLongsField)
 		}
 		else
 		{

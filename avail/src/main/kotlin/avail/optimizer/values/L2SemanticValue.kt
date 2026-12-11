@@ -37,8 +37,8 @@ import avail.descriptor.representation.AvailObject
 import avail.descriptor.types.TypeTag
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.register.RegisterKind
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive
+import avail.interpreter.primitive.Stable
 import avail.optimizer.L2Synonym
 import avail.optimizer.ValueClass
 import avail.optimizer.manifest.L2ValueManifest
@@ -266,21 +266,28 @@ protected constructor(
 		 */
 		fun constant(value: Int): L2SemanticValue =
 			L2SemanticConstant(fromInt(value))
+
 		/**
 		 * Answer a semantic value representing the result of invoking a
-		 * foldable primitive.
+		 * stable primitive.
 		 *
 		 * @param primitive
-		 *   The [Foldable] primitive that was executed.
+		 *   The [Stable] [Primitive] that was executed.
 		 * @param argumentSemanticValues
 		 *   `L2SemanticValue`s that supplied the arguments to the primitive.
 		 * @return
 		 *   The semantic value representing the primitive result.
 		 */
-		fun primitiveInvocation(
-			primitive: Foldable,
+		fun <P> primitiveInvocation(
+			primitive: P,
 			argumentSemanticValues: List<L2SemanticValue>
-		) = L2SemanticPrimitiveInvocation(
-			primitive, argumentSemanticValues.cast())
+		): L2SemanticPrimitiveInvocation
+			where
+				P: Primitive,
+				P: Stable
+		{
+			return L2SemanticPrimitiveInvocation(
+				primitive, argumentSemanticValues.cast())
+		}
 	}
 }

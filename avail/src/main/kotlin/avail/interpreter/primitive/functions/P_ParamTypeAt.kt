@@ -58,13 +58,13 @@ import avail.exceptions.AvailErrorCode.E_SUBSCRIPT_OUT_OF_BOUNDS
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operation.L2_GET_TYPE
 import avail.interpreter.levelTwo.register.BOXED_KIND
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
 
@@ -73,7 +73,7 @@ import avail.optimizer.L2GeneratorInterface
  * given functionType.
  */
 @Suppress("unused")
-object P_ParamTypeAt : PrimitiveIsolated2(CanInline), Foldable
+object P_ParamTypeAt : PrimitiveIsolated2(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

@@ -34,38 +34,39 @@ package avail.interpreter.primitive.types
 import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_Type
-import avail.descriptor.representation.A_Type.Companion.instance
-import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottomMeta
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
+import avail.descriptor.types.InstanceMetaDescriptor.Companion.instanceMeta
 import avail.descriptor.types.InstanceMetaDescriptor.Companion.topMeta
+import avail.descriptor.types.PrimitiveTypeDescriptor.Types.TOP
 import avail.descriptor.types.TypeDescriptor
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForConstant
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_TYPE_UNION
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.L2SplitCondition.Companion.typeRestrictionConditions
 import avail.optimizer.PostPhiData
+import avail.utility.notNullAnd
 
 /**
  * **Primitive:** Answer the type union of the specified
  * [types][TypeDescriptor].
  */
 @Suppress("unused")
-object P_TypeUnion : PrimitiveIsolated2(CannotFail, CanInline), Foldable
+object P_TypeUnion : PrimitiveIsolated2(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -96,12 +97,16 @@ object P_TypeUnion : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 	): List<L2SplitCondition?> = buildList {
 		val (arg1, arg2) = readBoxedOperands
 		// Since we can optimize based on whether ⊥ is possible for one or the
-		// other argument, and also whether only ⊥ is present, try to avoid
-		// merges that destroy that information.
+		// other argument, whether only ⊥ is present, and whether only ⊤ is
+		// present, try to avoid merges that destroy that information.
 		addAll(
 			typeRestrictionConditions(
 				setOf(arg1.register(), arg2.register()),
 				restrictionForConstant(bottom)))
+		addAll(
+			typeRestrictionConditions(
+				setOf(arg1.register(), arg2.register()),
+				restrictionForConstant(TOP())))
 		addAll(
 			typeRestrictionConditions(
 				setOf(arg1.register(), arg2.register()),
@@ -118,46 +123,39 @@ object P_TypeUnion : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 	{
 		val (arg1, arg2) = arguments
 		val (argType1, argType2) = argumentTypes
+		val restriction1 = arg1.restriction
+		val restriction2 = arg2.restriction
 		val const1 = arg1.constantOrNull
 		val const2 = arg2.constantOrNull
-		var resultCanBeBottom = true
-		when
+		val answer = when
 		{
-			// ⊥ ∪ x = x
-			argType1.equals(bottomMeta) ->
-			{
-				callSite.useAnswer(arg2)
-				return true
-			}
-			// x ∪ ⊥ = x
-			argType2.equals(bottomMeta) ->
-			{
-				callSite.useAnswer(arg1)
-				return true
-			}
-			// fold constant types
+			// ⊥ ∪ t = t.
+			const1.notNullAnd { isBottom } -> arg2
+			// t ∪ ⊥ = t.
+			const2.notNullAnd { isBottom } -> arg1
+			// Fold constant types.
 			const1 !== null && const2 !== null ->
-				callSite.useAnswer(
-					boxedConstant(const1.typeUnion(const2)))
-			// t ∪ x = t, if t is a constant type subsuming x
-			const1 !== null && argType2.instance.isSubtypeOf(const1) ->
-				callSite.useAnswer(arg1)
-			// x ∪ t = t, if t is a constant type subsuming x
-			const2 !== null && argType1.instance.isSubtypeOf(const2) ->
-				callSite.useAnswer(arg2)
-			// if x≠⊥ ∧ y≠⊥, then (x∪y)≠⊥.
-			!arg1.restriction.containsEntireType(bottomMeta) &&
-				!arg2.restriction.containsEntireType(bottomMeta) ->
-			{
-				resultCanBeBottom = false
-			}
+				boxedConstant(const1.typeUnion(const2))
+			// Every t ⊆ const1, so const1 ∪ t = const1.
+			const1 !== null
+				&& restriction2.containedByType(instanceMeta(const1)) -> arg1
+			// Every t ⊆ const2, so t ∪ const2 = const2.
+			const2 !== null
+				&& restriction1.containedByType(instanceMeta(const2)) -> arg2
+			else -> null
+		}
+		if (answer !== null)
+		{
+			callSite.useAnswer(answer)
+			return true
 		}
 		// Compute the union of the metatypes (the argTypes), which will be the
 		// bound for the resulting type (arg1 ∪ arg2), due to metacovariance.
-		// As a potential performance nicety, exclude bottom if neither argument
-		// could be bottom.
+		// If neither argument can be ⊥, neither can their union, so exclude
+		// it as a potential performance nicety.
 		var restriction = restrictionForType(argType1.typeUnion(argType2))
-		if (!resultCanBeBottom)
+		if (!restriction1.containsEntireType(bottomMeta)
+			&& !restriction2.containsEntireType(bottomMeta))
 		{
 			restriction = restriction.minusValue(bottom)
 		}

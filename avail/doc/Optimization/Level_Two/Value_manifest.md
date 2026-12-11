@@ -540,7 +540,10 @@ in one of four ways:
   the merge (see [Implicit values](#implicit-values)).  Never at a loop
   head.
 
-A slice that is none of the last three is supplied in registers.
+A slice that is none of the last three is supplied in registers.  The
+postponed and implicit slices are then [grounded](#implicit-values), which
+supplies in registers any of them that could only be produced from one
+another.
 
 **Phase one: agreement.**  Each edge lacking a register of the chosen kind
 for a slice supplied in registers has the value produced there, by code
@@ -607,15 +610,57 @@ invocation, at its own merge.  Such a group is supplied in registers
 instead, each edge producing it in its own way.
 
 The group can be carried only if the new manifest can produce it, which
-needs every argument of one of its invocations to be producible there.
-Every slice that survives the merge is producible in the new manifest,
-whichever way it is supplied, so it suffices that each argument survives,
-or is a semantic constant.  A group with an argument that does not survive
-is supplied in registers like any other.  At a loop head, where phis are
+needs every argument of one of its invocations to be producible there.  A
+group with an argument that neither survives nor is a semantic constant is
+supplied in registers like any other.  At a loop head, where phis are
 forced, nothing is carried implicitly.
+
+Surviving is decided edge by edge, though, and is not enough on its own.
+A slice supplied as a constant or in registers is producible in the new
+manifest outright, but one supplied implicitly, or by a postponed
+instruction, is producible only if what it reads is, and two slices can
+each survive only through the other.  An embedded frame's function, for
+example, is made by closing its code over an outer, and the outer is
+extracted from the function.  On each edge the outer may be a different
+constant, so both survive there, but after the merge neither is a
+constant, and neither can be produced first.
+
+So the slices are then *grounded*.  A slice supplied as a constant or in
+registers is grounded.  A postponed slice is grounded once everything its
+instructions read is a semantic constant or in a grounded slice, and an
+implicit slice once the arguments of one of its invocations are.  A slice
+still not grounded when nothing more can be is part of a cycle, so the
+one on which the most others of them depend is supplied in registers
+instead, and grounding resumes, until every slice is grounded.  In the
+example, one of the two is supplied in registers, each edge producing its
+own copy for a phi, and the other remains implicit, produced from it
+wherever it is read.
 
 In the register-connected modes, there are no postponed instructions, and
 the merge is computed from the registers common to the incoming edges.
+
+### Doomed positions
+
+Besides its values, a manifest records whether it is *doomed*: whether no
+value can ever be returned into the frame at that position.  An `L2_INVOKE`
+that cannot return, because what it invokes can only fail or never returns,
+has no return edge and no result.  It may still reify, as when the code it
+runs raises an exception, so its reification path still captures the frame
+as a continuation.  But nothing can be returned into that continuation
+either, so resuming it is impossible.
+
+The invoke marks the manifest doomed as it is added, before its edges copy
+it, so the flag travels along the reification path, through the
+`L2_SAVE_ALL_AND_PC_TO_INT` that captures the frame, into the block that
+resumes it.  It ends at the `L2_CREATE_CONTINUATION` that captures that
+frame, since what follows builds the frames around it, and a value may
+still be returned into those: the invoked code may exit the doomed frame
+itself with a value, returning it to the frame's caller.  A merge is doomed
+only if every incoming edge is, and clearing a manifest clears the flag.
+Regenerating an `L2_GET_LATEST_RETURN_VALUE` where the manifest is doomed
+produces unreachable code instead, right after the entry point, which keeps
+the reification path from rejoining the code after the call.  The
+visualizer marks a block reached only by doomed edges with a skull.
 
 ## Equivalence search
 

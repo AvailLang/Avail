@@ -140,8 +140,13 @@ import avail.interpreter.execution.Interpreter.Companion.debugIntoFiberDebugLog
 import avail.interpreter.execution.Interpreter.Companion.maxUnreifiedCallDepth
 import avail.interpreter.execution.Interpreter.Companion.timeSliceTicks
 import avail.interpreter.execution.Interpreter.SuspendedPrimitiveHelper.Completed
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.INITIAL_ENTRY
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.UNREACHABLE_ENTRY
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPointCatalog
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L1InstructionStepper
-import avail.interpreter.levelTwo.L2Chunk
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_REIFY.StatisticCategory
@@ -157,13 +162,6 @@ import avail.interpreter.primitive.controlflow.P_CatchException
 import avail.interpreter.primitive.fibers.P_AttemptJoinFiber
 import avail.interpreter.primitive.fibers.P_ParkCurrentFiber
 import avail.interpreter.primitive.variables.P_SetValue
-import avail.optimizer.DefaultL1ExecutableChunk
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.INITIAL_ENTRY
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.UNREACHABLE_ENTRY
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPointCatalog
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.L1Translator
 import avail.optimizer.L2Generator
 import avail.optimizer.L2SplitCondition
@@ -184,8 +182,6 @@ import avail.performance.StatisticReport
 import avail.performance.StatisticReport.TOP_LEVEL_STATEMENTS
 import avail.utility.Strings.tab
 import avail.utility.iterableWith
-import org.jetbrains.annotations.CheckReturnValue
-import org.jetbrains.annotations.Debug.Renderer
 import java.text.MessageFormat
 import java.util.concurrent.ForkJoinWorkerThread
 import java.util.concurrent.atomic.AtomicBoolean
@@ -193,9 +189,11 @@ import java.util.function.Supplier
 import java.util.logging.Level
 import java.util.logging.Logger
 import kotlin.math.min
+import org.jetbrains.annotations.CheckReturnValue
+import org.jetbrains.annotations.Debug.Renderer
 
 /**
- * This class is used to execute [Level&#32;Two&#32;code][L2Chunk], which is a
+ * This class is used to execute [Level&#32;Two&#32;code][Chunk], which is a
  * translation of the Level One nybblecodes found in
  * [raw&#32;functions][A_RawFunction].
  *
@@ -304,7 +302,7 @@ final class Interpreter(
 	 * the running interpreters to get an indication of which [A_RawFunction]s
 	 * are taking up time.  Those raw functions have their countdowns decreased
 	 * by a big jump, being careful not to reach or cross zero.  That way, the
-	 * logic for creating an optimized [L2Chunk]s for it remains within the
+	 * logic for creating an optimized [Chunk]s for it remains within the
 	 * execution mechanism.
 	 *
 	 * This method runs *in a foreign thread*, not the interpreter thread.  It
@@ -448,7 +446,7 @@ final class Interpreter(
 			add("L2 chunk = $prefix${activeChunk.name}" to activeChunk)
 			val entryPointAddendum = when (activeChunk)
 			{
-				DefaultL1ExecutableChunk ->
+				L1Chunk ->
 				{
 					DefaultEntryPointCatalog.allEntryPoints.firstOrNull {
 						it.offset() == offset
@@ -457,8 +455,6 @@ final class Interpreter(
 				else -> ""
 			}
 			add("L2 offset = $offset$entryPointAddendum" to null)
-			// Produce the current chunk's L2 instructions...
-			add("L2 instructions" to activeChunk.instructions)
 		}
 
 		// Extract the current arguments, which may or may not have been
@@ -1567,7 +1563,7 @@ final class Interpreter(
 					val off = continuation.levelTwoOffset
 					when
 					{
-						continuation.levelTwoChunk == DefaultL1Chunk ->
+						continuation.levelTwoChunk == L1Chunk ->
 							"(L1) pc=$pc of $name"
 						else ->
 							"(L2) off=$off pc=$pc of $name"
@@ -1575,7 +1571,7 @@ final class Interpreter(
 				}
 			}
 			traceL2(
-				(chunk?.executableChunk ?: DefaultL1ExecutableChunk),
+				(chunk ?: L1Chunk),
 				this,
 				offset,
 				"Set continuation",
@@ -1613,7 +1609,7 @@ final class Interpreter(
 				append(ptr.levelTwoOffset)
 				append(" in ")
 				val ch = ptr.levelTwoChunk
-				if (ch === DefaultL1Chunk)
+				if (ch === L1Chunk)
 				{
 					append("(L1) - ")
 					append(ptr.function.code().methodName)
@@ -1627,7 +1623,7 @@ final class Interpreter(
 			if (ptr.notNil) append("\n\t\t...")
 		}
 		traceL2(
-			(chunk?.executableChunk ?: DefaultL1ExecutableChunk),
+			(chunk ?: L1Chunk),
 			this,
 			-100000,
 			"POPPING CONTINUATION from",
@@ -1650,13 +1646,13 @@ final class Interpreter(
 	@Volatile
 	var function: A_Function? = null
 
-	/** The [L2Chunk] being executed. */
+	/** The [Chunk] being executed. */
 	@ReferencedInGeneratedCode
 	@JvmField
-	var chunk: L2Chunk? = null
+	var chunk: Chunk? = null
 
 	/**
-	 * The current zero-based L2 offset within the current L2Chunk's
+	 * The current zero-based L2 offset within the current chunk's
 	 * instructions.
 	 */
 	@ReferencedInGeneratedCode
@@ -1716,7 +1712,7 @@ final class Interpreter(
 	 * * The runtime might request a safe point, to ensure no fibers are
 	 *   executing during a critical operation, such as adding a method
 	 *   definition.  This requires more than just a lock, since it will cause
-	 *   [L2Chunk]s that rely on that method to be invalidated, which would not
+	 *   [Chunk]s that rely on that method to be invalidated, which would not
 	 *   work if those chunks were running.  Reified continuations that get
 	 *   built for such chunks always check for validity when they're resumed,
 	 *   allowing them to downgrade safely to the default chunk that runs the L1
@@ -1807,7 +1803,7 @@ final class Interpreter(
 
 	/**
 	 * Check if the current chunk is still valid.  If so, return `true`.
-	 * Otherwise, set the current chunk to the [DefaultL1Chunk], set the
+	 * Otherwise, set the current chunk to the [L1Chunk], set the
 	 * offset to the specified offset within that chunk, and return `false`.
 	 *
 	 * If there is a debugger active, always treat an optimized chunk as
@@ -1819,10 +1815,10 @@ final class Interpreter(
 	 * for that frame (and any other reified frame being returned into).
 	 *
 	 * @param offsetInDefaultChunkIfInvalid
-	 *   The offset within the [DefaultL1Chunk] to resume execution at if the
+	 *   The offset within the [L1Chunk] to resume execution at if the
 	 *   current chunk is found to be invalid.
 	 * @return
-	 *   Whether the current chunk is still [valid][L2Chunk.isValid] (i.e., has
+	 *   Whether the current chunk is still [valid][Chunk.isValid] (i.e., has
 	 *   not been invalidated by a code change).
 	 */
 	@ReferencedInGeneratedCode
@@ -1836,7 +1832,7 @@ final class Interpreter(
 			if (debugL2)
 			{
 				traceL2(
-					chunk!!.executableChunk,
+					chunk!!,
 					this,
 					offset,
 					"Chunk was found to be invalidated.  Fallback L1 offset is",
@@ -1845,7 +1841,7 @@ final class Interpreter(
 			theReifiedContinuation!!.run {
 				if (notNil) createElidedVariables()
 			}
-			chunk = DefaultL1Chunk
+			chunk = L1Chunk
 			offset = offsetInDefaultChunkIfInvalid
 			false
 		}
@@ -1977,16 +1973,16 @@ final class Interpreter(
 	 * @param calledFunction
 	 *   The [A_Function] that's about to be invoked.
 	 * @return
-	 *   The [ExecutableChunk] that the calling code should invoke.
+	 *   The [Chunk] that the calling code should invoke.
 	 */
-	fun preinvokeHelper(calledFunction: A_Function): ExecutableChunk
+	fun preinvokeHelper(calledFunction: A_Function): Chunk
 	{
 		val ch = calledFunction.code().startingChunk
 		function = calledFunction
 		chunk = ch
 		adjustUnreifiedCallDepthBy(1)
 		ch.beforeRunChunk(0)
-		return ch.executableChunk
+		return ch
 	}
 
 	/**
@@ -1995,12 +1991,12 @@ final class Interpreter(
 	 * @param calledFunction
 	 *   The function to call.
 	 * @return
-	 *   The [ExecutableChunk] to invoke.
+	 *   The [Chunk] to invoke.
 	 */
 	@ReferencedInGeneratedCode
 	fun preinvoke0(
 		calledFunction: A_Function
-	): ExecutableChunk
+	): Chunk
 	{
 		argsBuffer.clear()
 		return preinvokeHelper(calledFunction)
@@ -2014,13 +2010,13 @@ final class Interpreter(
 	 * @param arg1
 	 *   The sole argument to the function.
 	 * @return
-	 *   The [ExecutableChunk] to invoke.
+	 *   The [Chunk] to invoke.
 	 */
 	@ReferencedInGeneratedCode
 	fun preinvoke1(
 		calledFunction: A_Function,
 		arg1: AvailObject
-	): ExecutableChunk
+	): Chunk
 	{
 		argsBuffer.clear()
 		argsBuffer.add(arg1)
@@ -2037,14 +2033,14 @@ final class Interpreter(
 	 * @param arg2
 	 *   The second argument to the function.
 	 * @return
-	 *   The [ExecutableChunk] to invoke.
+	 *   The [Chunk] to invoke.
 	 */
 	@ReferencedInGeneratedCode
 	fun preinvoke2(
 		calledFunction: A_Function,
 		arg1: AvailObject,
 		arg2: AvailObject
-	): ExecutableChunk
+	): Chunk
 	{
 		argsBuffer.clear()
 		argsBuffer.add(arg1)
@@ -2064,7 +2060,7 @@ final class Interpreter(
 	 * @param arg3
 	 *   The third argument to the function.
 	 * @return
-	 *   The [ExecutableChunk] to invoke.
+	 *   The [Chunk] to invoke.
 	 */
 	@ReferencedInGeneratedCode
 	fun preinvoke3(
@@ -2072,7 +2068,7 @@ final class Interpreter(
 		arg1: AvailObject,
 		arg2: AvailObject,
 		arg3: AvailObject
-	): ExecutableChunk
+	): Chunk
 	{
 		argsBuffer.clear()
 		argsBuffer.add(arg1)
@@ -2095,7 +2091,7 @@ final class Interpreter(
 	 * @param arg4
 	 *   The fourth argument to the function.
 	 * @return
-	 *   The [ExecutableChunk] to invoke.
+	 *   The [Chunk] to invoke.
 	 */
 	@ReferencedInGeneratedCode
 	fun preinvoke4(
@@ -2104,7 +2100,7 @@ final class Interpreter(
 		arg2: AvailObject,
 		arg3: AvailObject,
 		arg4: AvailObject
-	): ExecutableChunk
+	): Chunk
 	{
 		argsBuffer.clear()
 		argsBuffer.add(arg1)
@@ -2130,7 +2126,7 @@ final class Interpreter(
 	 * @param arg5
 	 *   The fifth argument to the function.
 	 * @return
-	 *   The [ExecutableChunk] to invoke.
+	 *   The [Chunk] to invoke.
 	 */
 	@ReferencedInGeneratedCode
 	fun preinvoke5(
@@ -2140,7 +2136,7 @@ final class Interpreter(
 		arg3: AvailObject,
 		arg4: AvailObject,
 		arg5: AvailObject
-	): ExecutableChunk
+	): Chunk
 	{
 		argsBuffer.clear()
 		argsBuffer.add(arg1)
@@ -2160,13 +2156,13 @@ final class Interpreter(
 	 * @param args
 	 *   The [arguments][AvailObject] to the function.
 	 * @return
-	 *   The [ExecutableChunk] to invoke.
+	 *   The [Chunk] to invoke.
 	 */
 	@ReferencedInGeneratedCode
 	fun preinvoke(
 		calledFunction: A_Function,
 		args: Array<AvailObject>
-	): ExecutableChunk
+	): Chunk
 	{
 		argsBuffer.clear()
 		argsBuffer.addAll(args)
@@ -2189,7 +2185,7 @@ final class Interpreter(
 	 */
 	@ReferencedInGeneratedCode
 	fun postinvoke(
-		callingChunk: L2Chunk,
+		callingChunk: Chunk,
 		callingFunction: A_Function,
 		result: AvailObject?
 	): AvailObject?
@@ -2256,11 +2252,11 @@ final class Interpreter(
 					// not, as that's a question to be asked by the target
 					// function being invoked.  Just make sure to drop to L1 to
 					// give it that chance.
-					chunk = DefaultL1Chunk
+					chunk = L1Chunk
 					offset = 0
 				}
 			}
-			return chunk!!.executableChunk.runChunk(this, 0)
+			return chunk!!.runChunk(this, 0)
 		}
 		finally
 		{
@@ -2427,7 +2423,7 @@ final class Interpreter(
 	}
 
 	/**
-	 * Run the current L2Chunk to completion.  Note that a reification request
+	 * Run the current chunk to completion.  Note that a reification request
 	 * may cut this short.  Also note that this interpreter indicates the offset
 	 * at which to start executing.  For an initial invocation, the argsBuffer
 	 * will have been set up for the call.  For a return into this continuation,
@@ -2436,7 +2432,7 @@ final class Interpreter(
 	 * continuation, the offset will point to code that also rebuilds the
 	 * register set from the top reified continuation, but it won't expect a
 	 * return value.  These re-entry points should perform validity checks on
-	 * the chunk, allowing an orderly off-ramp into the [DefaultL1Chunk]
+	 * the chunk, allowing an orderly off-ramp into the [L1Chunk]
 	 * (which simply interprets the L1 nybblecodes).
 	 *
 	 * @return
@@ -2446,7 +2442,7 @@ final class Interpreter(
 	@ReferencedInGeneratedCode
 	fun runChunk(): AvailObject?
 	{
-		return chunk!!.executableChunk.runChunk(this, offset)
+		return chunk!!.runChunk(this, offset)
 	}
 
 	override fun nameForDebugger() = toString()
@@ -2490,7 +2486,7 @@ final class Interpreter(
 	 * Note that if the handler ([HookType.RESULT_DISAGREED_WITH_EXPECTED_TYPE])
 	 * asks to reify, this method will construct a continuation representing the
 	 * Avail calling function.  The continuation frame can't be resumed, so it
-	 * will use the [DefaultL1Chunk]'s [DefaultEntryPoint.UNREACHABLE_ENTRY].
+	 * will use the [L1Chunk]'s [DefaultEntryPoint.UNREACHABLE_ENTRY].
 	 *
 	 * @param callerFunction
 	 *   The [A_Function] of the frame that received the value.
@@ -2544,7 +2540,7 @@ final class Interpreter(
 					emptyRegisterDump(UNREACHABLE_ENTRY.offset),
 					pc,
 					stackp,
-					DefaultL1Chunk,
+					L1Chunk,
 					UNREACHABLE_ENTRY.offset,
 					listOf(*slots),
 					0))
@@ -2579,7 +2575,7 @@ final class Interpreter(
 	 * This function can be called by optimized L2 code, and its return
 	 * value returned again by the L2 chunk.  It will cause the Interpreter
 	 * to continue running at the specified pc and stackp and slots, but
-	 * using the [DefaultL1Chunk].  Note that reification of the stack is
+	 * using the [L1Chunk].  Note that reification of the stack is
 	 * not necessary, as the continuation we construct for immediate
 	 * resumption uses [theReifiedContinuation] as its caller, even if there
 	 * are unreified JVM stack frames.  Any subsequent return or reification
@@ -2620,11 +2616,11 @@ final class Interpreter(
 				registerDump = nil,
 				pc = pc,
 				stackp = stackp,
-				levelTwoChunk = DefaultL1Chunk,
+				levelTwoChunk = L1Chunk,
 				levelTwoOffset = DefaultEntryPoint.RESUME.offset,
 				frameValues = slots.toList(),
 				zeroBasedStartIndex = 0))
-		chunk = DefaultL1Chunk
+		chunk = L1Chunk
 		offset = DefaultEntryPoint.RESUME.offset
 		return runChunk()
 	}
@@ -2900,8 +2896,8 @@ final class Interpreter(
 		 * If [callTraceL2AfterEveryInstruction] was true during code
 		 * generation, this method is invoked just prior to each L2 instruction.
 		 *
-		 * @param executableChunk
-		 *   The [ExecutableChunk] being executed.
+		 * @param chunk
+		 *   The [Chunk] being executed.
 		 * @param interpreter
 		 *   The [Interpreter] executing the chunk.
 		 * @param offset
@@ -2915,7 +2911,7 @@ final class Interpreter(
 		@ReferencedInGeneratedCode
 		@JvmStatic
 		fun traceL2(
-			executableChunk: ExecutableChunk,
+			chunk: Chunk,
 			interpreter: Interpreter,
 			offset: Int,
 			description: String,
@@ -2929,7 +2925,7 @@ final class Interpreter(
 					append("] L2 = ")
 					append(offset)
 					append(" of ")
-					append(executableChunk.name())
+					append(chunk.name)
 					append(" ")
 					append(description)
 					if (readValues.isNotEmpty())
@@ -3062,7 +3058,7 @@ final class Interpreter(
 		 */
 		val traceL2Method = staticMethod(
 			::traceL2,
-			ExecutableChunk::class.java,
+			Chunk::class.java,
 			Interpreter::class.java,
 			int,
 			String::class.java,
@@ -3270,7 +3266,7 @@ final class Interpreter(
 		 */
 		val postinvokeMethod = instanceMethod(
 			Interpreter::postinvoke,
-			L2Chunk::class.java,
+			Chunk::class.java,
 			A_Function::class.java,
 			AvailObject::class.java)
 

@@ -47,19 +47,28 @@ import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.instanceCount
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.lowerBound
+import avail.descriptor.representation.A_Type.Companion.objectTypeVariant
+import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.sets.SetDescriptor.Companion.set
 import avail.descriptor.sets.SetDescriptor.Companion.setFromCollection
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tupleFromList
+import avail.descriptor.tuples.StringDescriptor.Companion.stringFrom
+import avail.descriptor.tuples.TupleDescriptor.Companion.emptyTuple
+import avail.descriptor.tuples.TupleDescriptor.Companion.tupleFromIntegerList
 import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
+import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.InstanceMetaDescriptor.Companion.instanceMeta
+import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.naturalNumbers
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.TOP
+import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForSizesTypesDefaultType
 import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForTypes
 import avail.descriptor.types.TypeTag.BOTTOM_TYPE_TAG
 import avail.interpreter.execution.Interpreter
@@ -69,17 +78,23 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionF
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.doubles.P_DoubleToLongBits
 import avail.interpreter.primitive.functions.P_ParamsType
+import avail.interpreter.primitive.general.P_ExtractObjectTypeVariantId
 import avail.interpreter.primitive.general.P_ExtractTagOrdinal
+import avail.interpreter.primitive.integers.P_BitShiftLeft
+import avail.interpreter.primitive.integers.P_BitShiftRight
 import avail.interpreter.primitive.integers.P_BitShiftWithTruncation
 import avail.interpreter.primitive.numbers.P_Addition
 import avail.interpreter.primitive.numbers.P_Division
 import avail.interpreter.primitive.numbers.P_Subtraction
+import avail.interpreter.primitive.tuples.P_RepeatedElementTuple
+import avail.interpreter.primitive.tuples.P_TupleReplaceAt
 import avail.interpreter.primitive.types.P_Satisfactions
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
@@ -445,5 +460,198 @@ class GuaranteedRestrictionTest
 		assertEquals(
 			integerRangeType(fromInt(-1), true, fromInt(2), true),
 			guaranteed(P_Subtraction, oneToThree, oneToTwo))
+	}
+
+	/**
+	 * Shifting left by amounts too large to compute exactly bounds the
+	 * result by the unshifted bases, without computing any of the huge
+	 * results: a left shift only increases the magnitude.  This holds for
+	 * positive and negative bases alike.
+	 */
+	@Test
+	fun hugeLeftShiftsAreBoundedWithoutComputing()
+	{
+		val hugeShifts = integerRangeType(
+			fromInt(100_000), true, fromInt(100_001), true)
+		assertEquals(
+			integerRangeType(one, true, positiveInfinity, false),
+			guaranteed(
+				P_BitShiftLeft,
+				integerRangeType(one, true, fromInt(5), true),
+				hugeShifts))
+		assertEquals(
+			integerRangeType(negativeInfinity, false, fromInt(-2), true),
+			guaranteed(
+				P_BitShiftLeft,
+				integerRangeType(fromInt(-5), true, fromInt(-2), true),
+				hugeShifts))
+	}
+
+	/**
+	 * Shifting right by huge negative amounts is a huge left shift, and is
+	 * bounded the same way as one.
+	 */
+	@Test
+	fun hugeNegativeRightShiftsAreBoundedWithoutComputing()
+	{
+		assertEquals(
+			integerRangeType(one, true, positiveInfinity, false),
+			guaranteed(
+				P_BitShiftRight,
+				integerRangeType(one, true, fromInt(5), true),
+				integerRangeType(
+					fromInt(-100_001), true, fromInt(-100_000), true)))
+	}
+
+	/**
+	 * Even a single combination of constants is not computed exactly if its
+	 * shift is too large, since the result could be too large to represent.
+	 * The guarantee is estimated from the range of results instead.
+	 */
+	@Test
+	fun hugeConstantShiftsAreNotComputedExactly()
+	{
+		val three = intEnumeration(listOf(3))
+		assertEquals(
+			integerRangeType(fromInt(3), true, positiveInfinity, false),
+			guaranteed(P_BitShiftLeft, three, intEnumeration(listOf(100_000))))
+		assertEquals(
+			integerRangeType(fromInt(3), true, positiveInfinity, false),
+			guaranteed(
+				P_BitShiftRight, three, intEnumeration(listOf(-100_000))))
+	}
+
+	/**
+	 * Creating a repeated-element tuple fails for a size beyond the `Int`
+	 * range, so the guarantee, which describes only successful calls, counts
+	 * only sizes within it.  A size that can only be beyond it guarantees
+	 * nothing can be answered.
+	 */
+	@Test
+	fun repeatedElementTupleSizesBeyondIntRangeFail()
+	{
+		val huge = fromLong(1L shl 40)
+		val element = intEnumeration(listOf(5))
+		assertEquals(
+			bottom,
+			guaranteed(P_RepeatedElementTuple, instanceType(huge), element))
+		assertEquals(
+			tupleTypeForSizesTypesDefaultType(
+				integerRangeType(
+					fromInt(0), true, fromInt(Int.MAX_VALUE), true),
+				emptyTuple,
+				element),
+			guaranteed(
+				P_RepeatedElementTuple,
+				integerRangeType(fromInt(0), true, huge, true),
+				element))
+	}
+
+	/**
+	 * Answer the type that [P_TupleReplaceAt] guarantees for its result,
+	 * given the types of the tuple, the subscript, and the new element.  This
+	 * runs on the test's thread, which has no [Interpreter], so the answer is
+	 * what the VM guarantees, unnarrowed by folding.
+	 *
+	 * @param tupleType
+	 *   The type of the tuple whose element is replaced.
+	 * @param subscriptType
+	 *   The type of the subscript.
+	 * @param elementType
+	 *   The type of the new element.
+	 * @return
+	 *   The guaranteed type of the updated tuple.
+	 */
+	private fun replaced(
+		tupleType: A_Type,
+		subscriptType: A_Type,
+		elementType: A_Type
+	): A_Type =
+		P_TupleReplaceAt.guaranteedRestriction(
+			null, listOf(tupleType, subscriptType, elementType)).type
+
+	/**
+	 * Replacing the element at a single known subscript of a tuple whose
+	 * element types are known replaces that element's type, and leaves the
+	 * others as they were.  Updating `<1,2,3>` at `2` with `5` answers a tuple
+	 * whose second element is `5`, never `2`; an optimizer told otherwise
+	 * would prove that `<1,5,3>` is not the result.
+	 */
+	@Test
+	fun tupleReplaceAtReplacesTheLeadingType()
+	{
+		val original = tupleTypeForTypes(
+			intEnumeration(listOf(1)),
+			intEnumeration(listOf(2)),
+			intEnumeration(listOf(3)))
+		val two = intEnumeration(listOf(2))
+		val five = intEnumeration(listOf(5))
+		assertEquals(
+			tupleTypeForTypes(
+				intEnumeration(listOf(1)),
+				five,
+				intEnumeration(listOf(3))),
+			replaced(original, two, five))
+		val constant = tupleFromIntegerList(listOf(1, 2, 3))
+		val updated = tupleFromIntegerList(listOf(1, 5, 3))
+		assertTrue(
+			updated.isInstanceOf(replaced(instanceType(constant), two, five)))
+	}
+
+	/**
+	 * Replacing an element whose subscript is beyond a tuple type's leading
+	 * types still replaces that element's type, which would otherwise be
+	 * given by the default type.  Updating a tuple of three natural numbers
+	 * at `2` with a string answers a tuple whose second element is that
+	 * string.  Where the subscript is one of several, each element it could
+	 * name may hold either its old type or the new one.
+	 */
+	@Test
+	fun tupleReplaceAtReplacesBeyondTheLeadingTypes()
+	{
+		val three = integerRangeType(fromInt(3), true, fromInt(3), true)
+		val original = tupleTypeForSizesTypesDefaultType(
+			three, emptyTuple, naturalNumbers)
+		val foo = instanceType(stringFrom("foo"))
+		assertEquals(
+			tupleTypeForTypes(naturalNumbers, foo, naturalNumbers),
+			replaced(original, intEnumeration(listOf(2)), foo))
+		val either = naturalNumbers.typeUnion(foo)
+		assertEquals(
+			tupleTypeForTypes(either, either, naturalNumbers),
+			replaced(
+				original,
+				integerRangeType(fromInt(1), true, fromInt(2), true),
+				foo))
+	}
+
+	/**
+	 * Knowing that a value is some `reader` type does not determine its
+	 * object type variant.  The metatype `reader's type` has as instances
+	 * not only `reader`, but every subtype of it, such as a reader type that
+	 * adds an `element type` field, which has a variant of its own.  A
+	 * guarantee naming only `reader`'s own variant would exclude the variant
+	 * of that subtype, though it is a possible answer.
+	 */
+	@Test
+	fun objectTypeVariantOfAMetatypeIncludesSubtypeVariants()
+	{
+		val reader = helper.objectType("reader", explicit = true) { }
+		val integerReader = helper.objectType(
+			"integer reader", explicit = false, supertype = reader
+		) {
+			"element type"(instanceMeta(integers))
+		}
+		assertTrue(integerReader.isSubtypeOf(reader))
+		val readerVariant = reader.objectTypeVariant.variantId
+		val integerReaderVariant = integerReader.objectTypeVariant.variantId
+		assertNotEquals(readerVariant, integerReaderVariant)
+		val guaranteed = P_ExtractObjectTypeVariantId
+			.guaranteedRestriction(null, listOf(instanceMeta(reader)))
+			.type
+		assertTrue(
+			fromInt(integerReaderVariant).isInstanceOf(guaranteed),
+			"Expected the variant $integerReaderVariant of a subtype to be " +
+				"possible, but the guarantee was $guaranteed")
 	}
 }

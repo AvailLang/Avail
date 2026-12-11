@@ -32,13 +32,13 @@
 package avail.optimizer.jvm
 
 import avail.descriptor.representation.A_RawFunction
-import avail.optimizer.ExecutableChunk
+import avail.interpreter.levelTwo.Chunk
 import java.nio.file.Path
 
 /**
  * `JVMChunkL1Source` captures an [absolute][Path.isAbsolute] [path][Path] to
  * the disassembled L1 [code][A_RawFunction] that serves as the basis for the
- * annotated [method][ExecutableChunk.runChunk], making it available in
+ * annotated [method][Chunk.runChunk], making it available in
  * generated class files. This annotation is only attached if
  * [JVMTranslator.debugJVM] is enabled.
  *
@@ -47,7 +47,7 @@ import java.nio.file.Path
  * @property sourcePath
  *   An [absolute][Path.isAbsolute] [path][Path] to the disassembled L1
  *   [code][A_RawFunction] that serves as the basis for the annotated
- *   [method][ExecutableChunk.runChunk].
+ *   [method][Chunk.runChunk].
  *
  * @constructor
  * Construct a [JVMChunkL1Source].
@@ -55,7 +55,7 @@ import java.nio.file.Path
  * @param sourcePath
  *   An [absolute][Path.isAbsolute] [path][Path] to the disassembled L1
  *   [code][A_RawFunction] that serves as the basis for the annotated
- *   [method][ExecutableChunk.runChunk].
+ *   [method][Chunk.runChunk].
  */
 @Retention(AnnotationRetention.RUNTIME)
 @Target(

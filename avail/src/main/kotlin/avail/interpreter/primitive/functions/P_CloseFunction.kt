@@ -61,12 +61,12 @@ import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive.Flag.Private
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolatedN
+import avail.interpreter.primitive.Stable
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticPrimitiveInvocation
@@ -101,7 +101,7 @@ import org.objectweb.asm.Opcodes
  */
 @Suppress("unused")
 object P_CloseFunction
-	: PrimitiveIsolatedN(-1, Private, CannotFail, CanInline), Foldable
+	: PrimitiveIsolatedN(-1, Private, CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -165,8 +165,31 @@ object P_CloseFunction
 			?.semanticValues()
 			?.firstNotNullOfOrNull { value ->
 				(value as? L2SemanticPrimitiveInvocation)
-					?.takeIf { it.foldable === this }
+					?.takeIf { it.primitive === this }
 			}
+
+	/**
+	 * Answer the [L2SemanticValue] that the function held by the given
+	 * [L2SemanticValue] captured as the outer at the given index, if the
+	 * function is known in the given manifest to have been closed by this
+	 * primitive (see [closingIn]).  Otherwise answer `null`.  This is the
+	 * value that [P_FunctionOuter] reads from the function at that index.
+	 *
+	 * @param manifest
+	 *   The [L2ValueManifest] in which to look.
+	 * @param function
+	 *   The [L2SemanticValue] of the function.
+	 * @param index
+	 *   The one-based index of the outer.
+	 * @return
+	 *   The captured value's semantic value, or `null`.
+	 */
+	fun capturedOuterIn(
+		manifest: L2ValueManifest,
+		function: L2SemanticValue,
+		index: Int
+	): L2SemanticValue? =
+		closingIn(manifest, function)?.argumentSemanticValues?.getOrNull(index)
 
 	/**
 	 * Answer the [A_RawFunction] that the function held by the given

@@ -54,19 +54,18 @@ import avail.descriptor.types.PrimitiveTypeDescriptor.Types.NUMBER
 import avail.exceptions.ArithmeticException
 import avail.exceptions.AvailErrorCode.E_CANNOT_ADD_UNLIKE_INFINITIES
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
-import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.numbers.L2_ADD_INT_TO_INT
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.BitOperation.Add
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
+import avail.interpreter.primitive.attemptToGenerateTwoIntToIntPrimitive
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2GeneratorInterface
@@ -79,7 +78,7 @@ import avail.utility.notNullAnd
  * **Primitive:** Add two [numbers][AbstractNumberDescriptor].
  */
 @Suppress("unused")
-object P_Addition : PrimitiveIsolated2(CanInline), Foldable
+object P_Addition : PrimitiveIsolated2(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -157,86 +156,65 @@ object P_Addition : PrimitiveIsolated2(CanInline), Foldable
 		}
 	}
 
+	/**
+	 * Answer a sum that the arguments already determine, then the identities
+	 * `0 + x = x` and `x + 0 = x` for an extended integer `x`, which cannot
+	 * fail, and otherwise generate the unboxed forms, if the types allow.
+	 */
 	override fun L2GeneratorInterface.tryToGenerateInPlace(
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		callSite: L2CallSite
-	): Boolean = attemptToGenerateTwoIntToIntPrimitive(
-		callSite,
-		arguments,
-		argumentTypes,
-		ifOutputIsInt = {
-			+L2_BIT_LOGIC_OP(Add, intA, intB, intWrite)
-		},
-		ifOutputIsPossiblyInt = {
-			L2_ADD_INT_TO_INT(
-				augend = intA,
-				addend = intB,
-				sum = intWrite,
-				inRange = edgeTo(intSuccess),
-				outOfRange = edgeTo(outputOutOfRange)
-			).run { emitTransformedInstruction() }
-		},
-		range = i64)
-
-	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
+	): Boolean
 	{
-		val manifest = currentManifest
-		val (arg1, arg2) = arguments.elements
-		val restriction1 = manifest.restrictionFor(arg1.semanticValue())
-		val restriction2 = manifest.restrictionFor(arg2.semanticValue())
-
-		// See if both inputs are constant first.
-		val const1 = restriction1.constantOrNull
-		val const2 = restriction2.constantOrNull
-
-		val resultRestriction = result.restriction().intersection(
-			guaranteedRestriction(null, listOf(arg1.type, arg2.type)))
-		val resultType = resultRestriction.type
-		if (resultType.isIntegerRangeType &&
-			resultType.lowerBound.equals(resultType.upperBound))
+		val (arg1, arg2) = arguments
+		val resultType = callSite.answerRestriction.intersection(
+			guaranteedRestriction(null, argumentTypes)).type
+		if (resultType.isIntegerRangeType
+			&& resultType.lowerBound.equals(resultType.upperBound)
+			&& cannotFailAt(callSite, argumentTypes))
 		{
-			// The restriction already narrowed it down to a single value.
-			try
-			{
-				val sum = resultType.lowerBound
-				moveConstant(sum, result.semanticValues())
-				return
-			}
-			catch (e: ArithmeticException)
-			{
-				// This was supposed to be an infallible primitive invocation,
-				// so the code is wrong.
-				throw AssertionError(
-					"Infallible addition of constants failed ($const1, $const2)",
-					e)
-			}
+			// The arguments determine the sum.
+			callSite.useConstantAnswer(resultType.lowerBound)
+			return true
 		}
-
 		// Only check for identities if the inputs are extended integers.
-		if (restriction1.containedByType(extendedIntegers)
-			&& restriction2.containedByType(extendedIntegers))
+		if (arg1.restriction.containedByType(extendedIntegers)
+			&& arg2.restriction.containedByType(extendedIntegers))
 		{
-			if (const1.notNullAnd { equalsInt(0) })
+			if (arg1.constantOrNull.notNullAnd { equalsInt(0) })
 			{
 				// 0 + x = x  (since x is an extended integer).
-				move(arg2.semanticValue(), result.semanticValues())
-				return
+				callSite.useAnswer(arg2)
+				return true
 			}
-			if (const2.notNullAnd { equalsInt(0) })
+			if (arg2.constantOrNull.notNullAnd { equalsInt(0) })
 			{
 				// x + 0 = x  (since x is an extended integer).
-				move(arg1.semanticValue(), result.semanticValues())
-				return
+				callSite.useAnswer(arg1)
+				return true
 			}
 			// TODO We could look for chains of additions and subtractions where
 			//  every value was an integer, and commute/associate all the
 			//  constants together, folding them.
 		}
-		// Otherwise generate the unboxed forms, if the types allow.
-		emitExpandedInfalliblePrimitive(arguments, result)
+		return attemptToGenerateTwoIntToIntPrimitive(
+			callSite,
+			arguments,
+			argumentTypes,
+			ifOutputIsInt = {
+				+L2_BIT_LOGIC_OP(Add, intA, intB, intWrite)
+			},
+			ifOutputIsPossiblyInt = {
+				L2_ADD_INT_TO_INT(
+					augend = intA,
+					addend = intB,
+					sum = intWrite,
+					inRange = edgeTo(intSuccess),
+					outOfRange = edgeTo(outputOutOfRange)
+				).run { emitTransformedInstruction() }
+			},
+			range = i64)
 	}
 
 	override fun propagateManifestRestrictions(

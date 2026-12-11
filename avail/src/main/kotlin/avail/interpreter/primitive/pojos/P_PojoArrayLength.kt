@@ -41,10 +41,10 @@ import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.wholeNumbers
 import avail.descriptor.types.PojoTypeDescriptor.Companion.mostGeneralPojoArrayType
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive1
+import avail.interpreter.primitive.Stable
 import java.lang.reflect.Array
 
 /**
@@ -52,7 +52,7 @@ import java.lang.reflect.Array
  * [pojo&#32;array][PojoDescriptor].
  */
 @Suppress("unused")
-object P_PojoArrayLength : Primitive1(CannotFail, CanInline), Foldable
+object P_PojoArrayLength : Primitive1(CannotFail, CanInline), Stable
 {
 	override fun attempt1(
 		interpreter: Interpreter,

@@ -147,7 +147,7 @@ Test "suitable stack trace for ambiguous lookup" in message test suite is
 		|
 			e2[stack dump key]
 		];
-		Require: ↓stackDump's caller's function = callerFunction;
+		Require: stackDump's caller[1]'s function = callerFunction;
 
 		stackEntryStrings ::= cast e's stack summary into [s : string+ | s];
 		Require: "«failed method lookup»" ⊆ stackEntryStrings's last;

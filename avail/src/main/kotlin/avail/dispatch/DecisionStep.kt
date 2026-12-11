@@ -55,6 +55,7 @@ import avail.interpreter.levelTwo.register.INTEGER_KIND
 import avail.interpreter.primitive.general.P_Hash
 import avail.interpreter.primitive.integers.P_BitShiftRight
 import avail.interpreter.primitive.integers.P_BitwiseAnd
+import avail.interpreter.primitive.semanticInvocation
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2DispatchSite
 import avail.optimizer.L2GeneratorInterface

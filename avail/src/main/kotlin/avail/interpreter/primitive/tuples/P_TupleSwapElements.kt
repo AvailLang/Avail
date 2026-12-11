@@ -56,10 +56,10 @@ import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForSizesTyp
 import avail.exceptions.AvailErrorCode.E_SUBSCRIPT_OUT_OF_BOUNDS
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated3
+import avail.interpreter.primitive.Stable
 import kotlin.math.max
 import kotlin.math.min
 
@@ -68,7 +68,7 @@ import kotlin.math.min
  * the elements at the specified indices swapped.
  */
 @Suppress("unused")
-object P_TupleSwapElements : PrimitiveIsolated3(CanInline), Foldable
+object P_TupleSwapElements : PrimitiveIsolated3(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

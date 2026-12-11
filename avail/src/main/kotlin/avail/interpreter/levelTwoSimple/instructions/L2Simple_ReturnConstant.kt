@@ -34,15 +34,15 @@ package avail.interpreter.levelTwoSimple.instructions
 
 import avail.descriptor.representation.AvailObject
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwoSimple.L2SimpleExecutableChunk
 import avail.interpreter.levelTwoSimple.L2SimpleInstructionTransformer
+import avail.interpreter.levelTwoSimple.SimpleChunk
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset.Companion.RETURN_NOW
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
 
 /**
  * Return a constant value from the current frame.  The
- * [L2SimpleExecutableChunk] machinery expects the value to be in
+ * [SimpleChunk] machinery expects the value to be in
  * [Interpreter.latestResult], and returns from the invocation when it sees
  * [RETURN_NOW], which is what this instruction requires for its [nextOffset].
  */

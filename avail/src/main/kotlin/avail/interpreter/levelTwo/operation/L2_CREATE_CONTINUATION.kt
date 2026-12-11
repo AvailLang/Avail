@@ -195,9 +195,17 @@ constructor (
 			::caller)
 	}
 
+	/**
+	 * The frame whose continuation this creates is captured here, so a
+	 * [doomed][L2ValueManifest.isDoomed] manifest, which says only that no
+	 * value can be returned into that frame, is no longer doomed along the
+	 * edges.  What follows builds or resumes the frames around it, into which
+	 * values may still be returned.
+	 */
 	override fun instructionWasAdded(manifest: L2ValueManifest)
 	{
 		labelAddress.assertInt32(manifest)
+		manifest.isDoomed = false
 		super.instructionWasAdded(manifest)
 	}
 

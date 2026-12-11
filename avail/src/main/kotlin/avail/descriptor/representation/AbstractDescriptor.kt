@@ -101,7 +101,7 @@ import avail.exceptions.SignatureException
 import avail.exceptions.VariableGetException
 import avail.exceptions.VariableSetException
 import avail.interpreter.execution.AvailLoader
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.primitive.Primitive
 import avail.io.TextInterface
@@ -118,7 +118,6 @@ import avail.serialization.SerializerOperation
 import avail.utility.Strings.newlineTab
 import avail.utility.Strings.truncateTo
 import avail.utility.cast
-import org.availlang.json.JSONWriter
 import java.lang.reflect.InvocationTargetException
 import java.math.BigInteger
 import java.nio.ByteBuffer
@@ -145,6 +144,7 @@ import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.starProjectedType
 import kotlin.reflect.jvm.isAccessible
 import kotlin.reflect.jvm.javaField
+import org.availlang.json.JSONWriter
 
 /**
  * [AbstractDescriptor] is the base descriptor type.  An [AvailObject] contains
@@ -917,7 +917,7 @@ abstract class AbstractDescriptor protected constructor (
 		arguments: A_Tuple): Boolean
 
 	/**
-	 * Record the fact that the given [L2Chunk] depends on the object not
+	 * Record the fact that the given [Chunk] depends on the object not
 	 * changing in some way peculiar to the kind of object.  Most typically,
 	 * this is applied to [A_Method]s, triggering invalidation if
 	 * [A_Definition]s are added to or removed from the method, but at some
@@ -930,7 +930,7 @@ abstract class AbstractDescriptor protected constructor (
 	 *   A chunk that should be invalidated if the object changes.
 	 * @see AvailObject.addDependentChunk
 	 */
-	abstract fun o_AddDependentChunk (self: AvailObject, chunk: L2Chunk)
+	abstract fun o_AddDependentChunk (self: AvailObject, chunk: Chunk)
 
 	/**
 	 * Add a [definition][DefinitionDescriptor] to the receiver. Causes
@@ -1779,7 +1779,7 @@ abstract class AbstractDescriptor protected constructor (
 
 	abstract fun o_ReleaseFromDebugger(self: AvailObject)
 
-	abstract fun o_RemoveDependentChunk (self: AvailObject, chunk: L2Chunk)
+	abstract fun o_RemoveDependentChunk (self: AvailObject, chunk: Chunk)
 
 	abstract fun o_TakePostLoadFunctions (
 		self: AvailObject
@@ -1844,7 +1844,7 @@ abstract class AbstractDescriptor protected constructor (
 
 	abstract fun o_SetStartingChunkAndReoptimizationCountdown (
 		self: AvailObject,
-		chunk: L2Chunk,
+		chunk: Chunk,
 		countdown: Long)
 
 	abstract fun o_UpdateStylers (
@@ -2236,7 +2236,7 @@ abstract class AbstractDescriptor protected constructor (
 
 	abstract fun o_KeyType (self: AvailObject): A_Type
 
-	abstract fun o_LevelTwoChunk (self: AvailObject): L2Chunk
+	abstract fun o_LevelTwoChunk (self: AvailObject): Chunk
 
 	abstract fun o_LevelTwoOffset (self: AvailObject): Int
 
@@ -2322,7 +2322,7 @@ abstract class AbstractDescriptor protected constructor (
 
 	abstract fun o_Start (self: AvailObject): Int
 
-	abstract fun o_StartingChunk (self: AvailObject): L2Chunk
+	abstract fun o_StartingChunk (self: AvailObject): Chunk
 
 	abstract fun o_String (self: AvailObject): A_String
 

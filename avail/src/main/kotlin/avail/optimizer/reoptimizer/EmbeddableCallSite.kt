@@ -59,11 +59,13 @@ import avail.interpreter.levelTwo.operation.L2_UPDATE_SLOTS
 import avail.interpreter.levelTwo.operation.RewrittenCallSite
 import avail.interpreter.primitive.functions.P_CloseFunction
 import avail.optimizer.L2BasicBlock
+import avail.optimizer.L2ControlFlowGraph
 import avail.optimizer.L2Generator
 import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2Optimizer
+import avail.optimizer.reoptimizer.L2Inliner.Companion.embeddedInstructionWeight
 import avail.optimizer.reoptimizer.L2Inliner.Companion.inlinableChunkFor
-import avail.optimizer.reoptimizer.L2Inliner.Companion.maxBlocksForEmbedding
+import avail.optimizer.reoptimizer.L2Inliner.Companion.maxInstructionsForEmbedding
 import avail.optimizer.values.Frame
 import avail.optimizer.values.L2SemanticSlot
 import kotlin.math.max
@@ -108,8 +110,9 @@ import kotlin.math.max
  * @property rawFunction
  *   The [A_RawFunction] that the invoke is known to run.
  * @property calleeChunk
- *   The callee's [L2JVMChunk], whose [L2JVMChunk.inlinableGraph] is
- *   embedded.
+ *   The callee's [L2JVMChunk].
+ * @property calleeGraph
+ *   The callee chunk's [L2JVMChunk.inlinableGraph], which is embedded.
  * @property callerFrame
  *   The [Frame] that makes the call.
  * @property reificationComputations
@@ -145,6 +148,7 @@ internal class EmbeddableCallSite private constructor(
 	private val invoke: L2Instruction,
 	private val rawFunction: A_RawFunction,
 	private val calleeChunk: L2JVMChunk,
+	private val calleeGraph: L2ControlFlowGraph,
 	private val callerFrame: Frame,
 	private val reificationComputations: List<L2Instruction>,
 	private val callerContinuation: L2_CREATE_CONTINUATION,
@@ -155,20 +159,35 @@ internal class EmbeddableCallSite private constructor(
 	/**
 	 * Embed the callee in place of the [invoke], which the [regenerator] is
 	 * regenerating into the graph of the [generator].  Answer `false`, having
-	 * generated nothing, if the graph being generated has already reached
-	 * [maxBlocksForEmbedding] blocks.
+	 * generated nothing, if embedding would risk the chunk growing past
+	 * [maxInstructionsForEmbedding] instructions.  The estimate is the larger
+	 * of the graph being regenerated and the instructions generated so far,
+	 * plus the callee chunk's [instructions][L2JVMChunk.instructionCount]
+	 * weighted by [embeddedInstructionWeight], since embedded code is
+	 * specialized and split further.  The larger of the two sizes keeps call
+	 * sites early in the graph from spending the whole budget before later
+	 * ones are reached.
 	 *
 	 * @param regenerator
 	 *   The [L2Regenerator] regenerating the graph that holds the [invoke].
 	 * @param generator
 	 *   The [L2Generator] of the graph being generated.
+	 * @param previousGraphSize
+	 *   The number of instructions in the graph being regenerated.
 	 * @return
 	 *   Whether the callee was embedded.
 	 */
-	fun embed(regenerator: L2Regenerator, generator: L2Generator): Boolean
+	fun embed(
+		regenerator: L2Regenerator,
+		generator: L2Generator,
+		previousGraphSize: Int
+	): Boolean
 	{
-		val blockCount = generator.controlFlowGraph.basicBlockOrder.size
-		if (blockCount >= maxBlocksForEmbedding) return false
+		val generatedSize = generator.controlFlowGraph.basicBlockOrder
+			.sumOf { it.instructions().size }
+		val estimate = max(previousGraphSize, generatedSize) +
+			embeddedInstructionWeight * calleeChunk.instructionCount
+		if (estimate > maxInstructionsForEmbedding) return false
 		with(regenerator) {
 			val call = basicTransformInstruction(invoke)
 			check(call is L2_INVOKE) { "not an invoke: $call" }
@@ -187,6 +206,7 @@ internal class EmbeddableCallSite private constructor(
 			val inliner = L2Inliner(
 				generator,
 				calleeChunk,
+				calleeGraph,
 				inlinedFrame,
 				call.calledFunction,
 				call.arguments.elements,
@@ -205,9 +225,9 @@ internal class EmbeddableCallSite private constructor(
 				RewrittenCallSite(
 					this,
 					call.calledFunction,
-					call.result,
+					call.resultOrNull!!,
 					call.returningFunction,
-					call.ifReturn
+					call.ifReturnOrNull!!
 				) {
 					edgeTo(call.ifReification.targetBlock())
 				}.useAnswer(readBoxed(inlinedFrame.result()))
@@ -282,7 +302,9 @@ internal class EmbeddableCallSite private constructor(
 		fun ofOrNull(instruction: L2Instruction): EmbeddableCallSite?
 		{
 			if (instruction !is L2_INVOKE) return null
-			val manifest = instruction.ifReturn.manifest()
+			// A call that cannot return is cold, and is not embedded.
+			val result = instruction.resultOrNull ?: return null
+			val manifest = instruction.ifReification.manifest()
 			val function: A_Function? = with(manifest) {
 				instruction.calledFunction.constantOrNull
 			}
@@ -290,7 +312,6 @@ internal class EmbeddableCallSite private constructor(
 				?: P_CloseFunction.rawFunctionIn(
 					manifest, instruction.calledFunction.semanticValue())
 				?: return null
-			val result = instruction.result
 			val ifReification = instruction.ifReification
 			val slot = result.semanticValues()
 				.filterIsInstance<L2SemanticSlot>()
@@ -303,8 +324,8 @@ internal class EmbeddableCallSite private constructor(
 			//  the call is passed, or the callee captures, a closure, label,
 			//  or local variable produced in the caller, since embedding lets
 			//  variable elision see through them.
-			val calleeChunk = inlinableChunkFor(rawFunction, callerFrame)
-				?: return null
+			val (calleeChunk, calleeGraph) =
+				inlinableChunkFor(rawFunction, callerFrame) ?: return null
 			val reificationComputations = mutableListOf<L2Instruction>()
 			val create = callerContinuationOrNull(
 				instruction, ifReification, reificationComputations
@@ -370,6 +391,7 @@ internal class EmbeddableCallSite private constructor(
 				instruction,
 				rawFunction,
 				calleeChunk,
+				calleeGraph,
 				callerFrame,
 				reificationComputations,
 				create,

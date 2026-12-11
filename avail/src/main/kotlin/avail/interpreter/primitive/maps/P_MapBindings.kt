@@ -50,10 +50,14 @@ import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer the bindings of this [map][MapDescriptor] as a
- * [tuple][TupleDescriptor] of 2-tuples of key and value.
+ * [tuple][TupleDescriptor] of 2-tuples of key and value, arbitrarily
+ * ordered.  Equal maps may order their bindings differently, so the primitive
+ * is [Foldable] but not [Stable], although it would be stable for maps of at
+ * most one binding.
  */
 @Suppress("unused")
 object P_MapBindings : PrimitiveIsolated1(CannotFail, CanInline), Foldable

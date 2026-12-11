@@ -50,13 +50,13 @@ import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.descriptor.types.TupleTypeDescriptor.Companion.zeroOrMoreOf
 import avail.exceptions.AvailErrorCode.E_INCORRECT_ARGUMENT_TYPE
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated3
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Create an
@@ -65,7 +65,7 @@ import avail.interpreter.primitive.PrimitiveIsolated3
  * @author Leslie Schultz &lt;leslie@availlang.org&gt;
  */
 @Suppress("unused")
-object P_IntegerIntervalTuple : PrimitiveIsolated3(CanInline), Foldable
+object P_IntegerIntervalTuple : PrimitiveIsolated3(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

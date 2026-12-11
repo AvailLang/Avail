@@ -36,13 +36,13 @@ import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.AvailObject
 import avail.exceptions.AvailErrorCode
 import avail.interpreter.execution.Interpreter
-import avail.optimizer.ExecutableChunk
+import avail.interpreter.levelTwo.Chunk
 
 /**
  * All that an [Isolated] primitive may ask of whatever runs it: a way to fail.
  * An isolated primitive computes its result from its arguments alone, so it
  * can run where there is no [Interpreter], such as in a chunk's
- * [freeze][ExecutableChunk.freeze] method, where it only ever
+ * [freeze][Chunk.freeze] method, where it only ever
  * runs at a call site that cannot fail.
  *
  * The [Interpreter] is the context of every primitive it runs, and

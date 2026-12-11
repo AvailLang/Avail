@@ -37,38 +37,43 @@ import avail.descriptor.representation.A_Continuation.Companion.caller
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
+import avail.descriptor.tuples.TupleDescriptor.Companion.emptyTuple
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types
-import avail.descriptor.types.VariableTypeDescriptor.Companion.variableTypeFor
-import avail.descriptor.variables.VariableDescriptor
-import avail.descriptor.variables.VariableDescriptor.Companion.newVariableWithContentType
-import avail.interpreter.primitive.Foldable
+import avail.descriptor.types.TupleTypeDescriptor.Companion.zeroOrOneOf
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
- * **Primitive:** Answer a [variable][VariableDescriptor] containing the caller
- * of the specified [continuation][ContinuationDescriptor]. The variable will be
- * unassigned if the continuation has no caller.
+ * **Primitive:** Answer the caller of the specified
+ * [continuation][ContinuationDescriptor], as a tuple of at most one
+ * continuation.  The tuple is empty if the continuation has no caller.  The
+ * freeze code may replace the caller of a mutable continuation, but only
+ * while no Avail code can have seen the old one, so the change cannot be
+ * observed, and the primitive is [Stable].
  */
 @Suppress("unused")
 object P_ContinuationCaller
-	: PrimitiveIsolated1(CannotFail, CanInline), Foldable
+	: PrimitiveIsolated1(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
 		con: AvailObject
 	): A_BasicObject?
 	{
-		return newVariableWithContentType(
-			Types.CONTINUATION(),
-			con.caller)
+		val caller = con.caller
+		return when
+		{
+			caller.isNil -> emptyTuple
+			else -> tuple(caller)
+		}
 	}
 
 	override fun privateBlockTypeRestriction(): A_Type =
 		functionType(
 			tuple(Types.CONTINUATION()),
-			variableTypeFor(Types.CONTINUATION()))
+			zeroOrOneOf(Types.CONTINUATION()))
 }

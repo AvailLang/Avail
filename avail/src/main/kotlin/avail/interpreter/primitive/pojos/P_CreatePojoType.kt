@@ -47,9 +47,9 @@ import avail.exceptions.AvailErrorCode.E_INCORRECT_NUMBER_OF_ARGUMENTS
 import avail.exceptions.AvailErrorCode.E_JAVA_CLASS_NOT_AVAILABLE
 import avail.exceptions.AvailRuntimeException
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive2
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer the [type][A_Type] that represents the Java [Class]
@@ -59,7 +59,7 @@ import avail.interpreter.primitive.Primitive2
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */
 @Suppress("unused")
-object P_CreatePojoType : Primitive2(CanInline), Foldable
+object P_CreatePojoType : Primitive2(CanInline), Stable
 {
 	override fun attempt2(
 		interpreter: Interpreter,

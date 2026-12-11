@@ -36,8 +36,8 @@ import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.addReoptimizationPressure
 import avail.descriptor.representation.A_RawFunction.Companion.countdownToReoptimize
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2SimpleChunk
 import avail.interpreter.levelTwoSimple.L2SimpleTranslator
+import avail.interpreter.levelTwoSimple.SimpleChunk
 import avail.optimizer.reoptimizer.L2Inliner
 
 /**
@@ -81,7 +81,7 @@ constructor(
 	},
 
 	/**
-	 * Translate the nybblecodes quickly into an [L2SimpleChunk].
+	 * Translate the nybblecodes quickly into an [SimpleChunk].
 	 */
 	SIMPLE_TRANSLATION(10_000L)
 	{

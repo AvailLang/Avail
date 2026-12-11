@@ -31,14 +31,14 @@
  */
 package avail.interpreter.levelTwo.operation
 
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2OperandType
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.jvm.JVMTranslator
 import org.objectweb.asm.Opcodes
 
 /**
  * The end of a freeze subgraph, which starts with an [L2_ENTER_FREEZE].
- * Return from the generated chunk's [freeze][ExecutableChunk.freeze] method.
+ * Return from the generated chunk's [freeze][Chunk.freeze] method.
  * The continuation being frozen has had its slots written by
  * [L2_UPDATE_SLOTS], and the frames of any enclosing inlined calls slid
  * beneath it by [L2_ADD_UNDER_FROZEN_FRAME], so there is nothing left to do

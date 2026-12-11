@@ -44,10 +44,10 @@ import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.descriptor.types.FunctionTypeDescriptor
 import avail.dispatch.LookupStatistics
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk
 import avail.interpreter.levelOne.L1Operation
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.primitive.Primitive
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import avail.optimizer.L2Generator
 import avail.optimizer.OptimizationLevel
 import avail.optimizer.jvm.CheckedMethod
@@ -424,7 +424,7 @@ interface A_RawFunction : A_BasicObject {
 			get() = dispatch { o_ReturnTypeIfPrimitiveFails(it) }
 
 		/**
-		 * Set the [chunk][L2Chunk] that implements this [A_RawFunction], and
+		 * Set the [chunk][Chunk] that implements this [A_RawFunction], and
 		 * the countdown to reoptimization by the [L2Generator].
 		 *
 		 * @param chunk
@@ -434,22 +434,22 @@ interface A_RawFunction : A_BasicObject {
 		 *   The countdown to reoptimization by the Level Two translator.
 		 */
 		fun A_RawFunction.setStartingChunkAndReoptimizationCountdown(
-			chunk: L2Chunk,
+			chunk: Chunk,
 			countdown: Long
 		) = dispatch {
 			o_SetStartingChunkAndReoptimizationCountdown(it, chunk, countdown)
 		}
 
 		/**
-		 * Answer the [L2Chunk] that the [interpreter][Interpreter] will run to
+		 * Answer the [Chunk] that the [interpreter][Interpreter] will run to
 		 * simulate execution of this [A_RawFunction].
 		 *
 		 * @return
 		 *   The backing chunk for this function implementation. This will be
-		 *   the special [DefaultL1Chunk] prior to conversion by the
+		 *   the special [L1Chunk] prior to conversion by the
 		 *   [L2Generator].
 		 */
-		val A_RawFunction.startingChunk: L2Chunk
+		val A_RawFunction.startingChunk: Chunk
 			get() = dispatch { o_StartingChunk(it) }
 
 		/**

@@ -57,11 +57,11 @@ import avail.descriptor.types.MapTypeDescriptor.Companion.mostGeneralMapType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated3
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer a new [map][MapDescriptor] like the given map, but also
@@ -69,7 +69,7 @@ import avail.interpreter.primitive.PrimitiveIsolated3
  * if the key is already present.
  */
 @Suppress("unused")
-object P_MapReplacingKey : PrimitiveIsolated3(CannotFail, CanInline), Foldable
+object P_MapReplacingKey : PrimitiveIsolated3(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

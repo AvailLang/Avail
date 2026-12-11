@@ -57,11 +57,11 @@ import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_SIZE
 import avail.interpreter.levelTwo.register.INTEGER_KIND
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.manifest.L2ValueManifest
@@ -72,7 +72,7 @@ import avail.optimizer.values.L2SemanticValue.Companion.primitiveInvocation
  * **Primitive:** Answer the size of the [tuple][TupleDescriptor].
  */
 @Suppress("unused")
-object P_TupleSize : PrimitiveIsolated1(CannotFail, CanInline), Foldable
+object P_TupleSize : PrimitiveIsolated1(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

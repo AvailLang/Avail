@@ -42,7 +42,7 @@ import avail.exceptions.AvailErrorCode
 import avail.exceptions.MethodDefinitionException
 import avail.exceptions.SignatureException
 import avail.interpreter.execution.AvailLoader
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.operand.TypeRestriction
 
 /**
@@ -89,8 +89,8 @@ interface A_Method : A_ChunkDependable {
 			get() = dispatch { o_SealedArgumentsTypesTuple(it) }
 
 		/**
-		 * Add the [definition][A_Definition] to this [A_Method]. Causes
-		 * dependent [chunks][L2Chunk] to be invalidated. Answer the
+		 * Add the [definition][A_Definition] to this [A_Method].  Causes
+		 * dependent [chunks][Chunk] to be invalidated.  Answer the
 		 * [A_DefinitionParsingPlan]s that were created for the new definition.
 		 *
 		 * @param definition
@@ -306,7 +306,7 @@ interface A_Method : A_ChunkDependable {
 		/**
 		 * The membership of this [method][MethodDescriptor] has changed.
 		 * Invalidate anything that depended on the previous membership,
-		 * including any [LookupTree]s or dependent [L2Chunk]s.
+		 * including any [LookupTree]s or dependent [Chunk]s.
 		 */
 		fun A_Method.membershipChanged() = dispatch { o_MembershipChanged(it) }
 

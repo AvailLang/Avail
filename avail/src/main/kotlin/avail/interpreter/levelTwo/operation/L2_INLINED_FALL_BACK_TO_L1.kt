@@ -34,6 +34,7 @@ package avail.interpreter.levelTwo.operation
 import avail.descriptor.representation.A_BasicObject
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.inlinedFallBackToL1Method
+import avail.interpreter.levelOne.L1Chunk
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_FUNCTION
 import avail.interpreter.levelTwo.HiddenVariable.LATEST_RETURN_VALUE
@@ -49,14 +50,13 @@ import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.reoptimizer.L2Inliner
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
 
 /**
- * Fall back to the L1 [DefaultL1Chunk] for a frame embedded by [L2Inliner]
+ * Fall back to the L1 [L1Chunk] for a frame embedded by [L2Inliner]
  * in the running chunk's frame, continuing the embedded frame with the data
  * provided for reconstituting it, through [Interpreter.inlinedFallBackToL1].
  *

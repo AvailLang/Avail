@@ -37,6 +37,7 @@ import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.instance
 import avail.descriptor.representation.A_Type.Companion.instances
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
+import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.sets.SetDescriptor.Companion.emptySet
@@ -47,19 +48,21 @@ import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.InstanceMetaDescriptor.Companion.topMeta
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
+import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
 import avail.descriptor.types.SetTypeDescriptor.Companion.mostGeneralSetType
 import avail.descriptor.types.SetTypeDescriptor.Companion.setTypeForSizesContentType
 import avail.exceptions.AvailErrorCode.E_NOT_AN_ENUMERATION
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
-import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForConstant
-import avail.interpreter.primitive.Foldable
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
+import avail.interpreter.primitive.semanticInvocation
+import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.L2SplitCondition.Companion.existsCondition
@@ -70,7 +73,7 @@ import avail.optimizer.PostPhiData
  * **Primitive:** Obtain the instances of the specified [type][topMeta].
  */
 @Suppress("unused")
-object P_Instances : PrimitiveIsolated1(CanInline), Foldable
+object P_Instances : PrimitiveIsolated1(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -108,40 +111,54 @@ object P_Instances : PrimitiveIsolated1(CanInline), Foldable
 						readBoxedOperands[0].semanticValue()))))
 	}
 
-	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
+	/**
+	 * Use what the manifest knows about the argument's instance count, which
+	 * code splitting may have sharpened beyond what the argument's type
+	 * says.  A count of zero means the argument is `⊥`, whose instances are
+	 * `∅`.  A finite count bounds the size of the answer, which the
+	 * primitive's own invocation then promises, and which may sharpen again
+	 * when the graph is next regenerated.
+	 */
+	override fun L2GeneratorInterface.tryToGenerateInPlace(
+		arguments: List<L2ReadBoxedOperand>,
+		argumentTypes: List<A_Type>,
+		callSite: L2CallSite
+	): Boolean
 	{
-		val argument = arguments.elements[0]
-
+		val argument = arguments[0]
 		val manifest = currentManifest
 		val countSemanticValue =
 			P_InstanceCount.semanticInvocation(argument.semanticValue())
-		manifest.equivalentSemanticValue(countSemanticValue)?.let {
-				equivalentCount ->
-			val countRange = manifest.restrictionFor(equivalentCount).type
-			if (countRange.isSubtypeOf(inclusive(zero, zero)))
-			{
-				// The input must be bottom, so the output should be ∅.
-				moveConstant(emptySet, result.semanticValues())
-				return
-			}
-			if (countRange.upperBound.isFinite)
-			{
-				// We've deduced the possible sizes of the set of instances.  We
-				// also proved it's finite, so the primitive won't fail.
-				emitBasicInfalliblePrimitive(
-					arguments,
-					boxedWrite(
-						result.semanticValues(),
-						result.restriction().intersectionWithType(
-							setTypeForSizesContentType(
-								countRange,
-								argument.type))))
-				return
-			}
+		val equivalentCount = manifest.equivalentSemanticValue(
+			countSemanticValue) ?: return false
+		val countRange = manifest.restrictionFor(equivalentCount).type
+		if (countRange.isSubtypeOf(inclusive(zero, zero)))
+		{
+			// The input must be bottom, so the output should be ∅.
+			callSite.useConstantAnswer(emptySet)
+			return true
 		}
-		emitBasicInfalliblePrimitive(arguments, result)
+		if (!countRange.upperBound.isFinite) return false
+		// We've deduced the possible sizes of the set of instances.  The
+		// elements are instances of the argument, which is a type that the
+		// argument's metatype admits.  Metatypes are covariant, so the
+		// argument may be any subtype of the types the metatype lists, and
+		// its instances are instances of their union.
+		val argumentMeta = argument.type
+		val elementType = when
+		{
+			argumentMeta.isEnumeration ->
+				argumentMeta.instances.fold(bottom) { union, type ->
+					union.typeUnion(type)
+				}
+			else -> ANY()
+		}
+		callSite.generateFallback(
+			arguments,
+			restrictionForType(
+				setTypeForSizesContentType(countRange, elementType)),
+			canExpand = true)
+		return true
 	}
 
 	override fun fallibilityForArgumentTypes(

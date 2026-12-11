@@ -34,7 +34,7 @@ package avail.interpreter.levelTwo.operation
 import avail.descriptor.representation.A_Continuation
 import avail.descriptor.representation.AvailObject
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
@@ -44,7 +44,7 @@ import org.objectweb.asm.Opcodes
 
 /**
  * Restart the given [continuation][A_Continuation], which already has the
- * correct program counter and level two offset (in case the [L2Chunk] is
+ * correct program counter and level two offset (in case the [Chunk] is
  * still valid).  The function will start at the beginning, using the supplied
  * arguments, rather than the ones that were captured within the continuation.
  *

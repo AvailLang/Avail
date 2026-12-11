@@ -82,7 +82,7 @@ import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_ALREADY_REIFIED
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
-import avail.interpreter.levelTwo.operation.L2_MOVE_OUTER_VARIABLE
+import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_REIFY_IF_INTERRUPT
 import avail.interpreter.levelTwo.operation.L2_RESTART_CONTINUATION_WITH_ARGUMENTS
 import avail.interpreter.levelTwo.operation.L2_RETURN
@@ -94,6 +94,7 @@ import avail.interpreter.levelTwo.operation.L2_TRY_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_UPDATE_SLOTS
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
 import avail.interpreter.primitive.Primitive.Flag
+import avail.interpreter.primitive.functions.P_FunctionOuter
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2ControlFlowGraph
 import avail.optimizer.L2Generator
@@ -122,7 +123,9 @@ import java.util.IdentityHashMap
  * A callee is embedded only if [inlinableChunkFor] finds its chunk suitable,
  * at an [OptimizationLevel] that
  * [inlines&#32;callees][OptimizationLevel.inlinesCallees], and while the
- * chunk being generated has fewer than [maxBlocksForEmbedding] blocks.  The
+ * chunk being generated is not expected to grow past
+ * [maxInstructionsForEmbedding] instructions (see [EmbeddableCallSite.embed]).
+ * The
  * callee's graph was kept when its own chunk was built, at
  * [OptimizationPhase.CAPTURE_INLINABLE_GRAPH], in SSA form and keyed by
  * semantic value.  Callees are embedded by [L2Optimizer.embedCallees], which
@@ -145,7 +148,7 @@ import java.util.IdentityHashMap
  * * [L2_ENTER_L2_CHUNK_FOR_CALL] binds the arguments of the call site to the
  *   callee's argument slots, and the function being invoked to the callee's
  *   function, if it captures it.  The callee's outers then come from where
- *   the caller made the function (see [L2_MOVE_OUTER_VARIABLE]).
+ *   the caller made the function (see [P_FunctionOuter]).
  * * [L2_STRIP_MANIFEST], which isolates a loop's back edge, only moves its
  *   inputs to its outputs, since an inlined callee has no loop.
  * * [L2_DECREMENT_COUNTER_AND_REOPTIMIZE_ON_ZERO] disappears; the callee is
@@ -181,7 +184,9 @@ import java.util.IdentityHashMap
  * is not embedded (see [inlinableChunkFor]).
  *
  * @property calleeChunk
- *   The callee's [L2JVMChunk], whose [L2JVMChunk.inlinableGraph] is embedded.
+ *   The callee's [L2JVMChunk].
+ * @property calleeGraph
+ *   The callee chunk's [L2JVMChunk.inlinableGraph], which is embedded.
  * @property inlinedFrame
  *   The [Frame] that the callee's values belong to once embedded.
  * @property function
@@ -205,16 +210,13 @@ import java.util.IdentityHashMap
 class L2Inliner internal constructor(
 	targetGenerator: L2Generator,
 	private val calleeChunk: L2JVMChunk,
+	private val calleeGraph: L2ControlFlowGraph,
 	private val inlinedFrame: Frame,
 	private val function: L2ReadBoxedOperand,
 	private val arguments: List<L2ReadBoxedOperand>,
 	private val reificationTarget: L2BasicBlock
 ) : L2Regenerator(targetGenerator, BySemanticValue)
 {
-	/** The callee's [L2JVMChunk.inlinableGraph], which is embedded. */
-	private val calleeGraph: L2ControlFlowGraph =
-		calleeChunk.inlinableGraph!!
-
 	/**
 	 * Each [Frame] of the callee's graph, mapped to the frame that replaces
 	 * it.  Frames compare by identity, so each must be translated exactly
@@ -428,6 +430,9 @@ class L2Inliner internal constructor(
 	{
 		when (sourceInstruction)
 		{
+			// Each merge in the embedded code produces its own phis from the
+			// manifests of its incoming edges.
+			is L2_PHI<*> -> Unit
 			is L2_ENTER_L2_CHUNK_FOR_CALL ->
 			{
 				sourceInstruction.writeArguments.elements
@@ -590,12 +595,22 @@ class L2Inliner internal constructor(
 		private const val maxEmbeddingDepth = 20
 
 		/**
-		 * The number of blocks the chunk being generated may reach before no
-		 * more callees are embedded in it.  The chunk is still completed,
-		 * calling whatever it has not yet embedded, so this bounds growth
-		 * without affecting correctness.
+		 * The number of instructions the chunk being generated is allowed to
+		 * be expected to reach by embedding a callee (see
+		 * [EmbeddableCallSite.embed]).  The chunk is still completed, calling
+		 * whatever it has not embedded, so this bounds growth without
+		 * affecting correctness.  It keeps the chunk's JVM method within the
+		 * JVM's limit on the size of a method.
 		 */
-		internal const val maxBlocksForEmbedding = 1000
+		internal const val maxInstructionsForEmbedding = 2000
+
+		/**
+		 * How many instructions each instruction of an embedded callee is
+		 * expected to become in the chunk being generated, after it is
+		 * specialized and split for the caller (see
+		 * [EmbeddableCallSite.embed]).
+		 */
+		internal const val embeddedInstructionWeight = 5
 
 		/**
 		 * The [HiddenVariable]s that describe the running frame: its
@@ -640,7 +655,6 @@ class L2Inliner internal constructor(
 			when (instruction)
 			{
 				is L2_ENTER_L2_CHUNK_FOR_CALL,
-				is L2_MOVE_OUTER_VARIABLE,
 				is L2_STRIP_MANIFEST,
 				is L2_DECREMENT_COUNTER_AND_REOPTIMIZE_ON_ZERO,
 				is L2_REIFY_IF_INTERRUPT,
@@ -700,12 +714,14 @@ class L2Inliner internal constructor(
 		 * @param callerFrame
 		 *   The [Frame] making the call.
 		 * @return
-		 *   The chunk whose graph to embed, or `null`.
+		 *   The chunk and the graph of it to embed, or `null`.  The graph is
+		 *   answered alongside the chunk because the chunk holds it only
+		 *   softly, so it could otherwise vanish before it is embedded.
 		 */
 		internal fun inlinableChunkFor(
 			rawFunction: A_RawFunction,
 			callerFrame: Frame
-		): L2JVMChunk?
+		): Pair<L2JVMChunk, L2ControlFlowGraph>?
 		{
 			if (rawFunction.codePrimitive() !== null) return null
 			val chunk = rawFunction.startingChunk as? L2JVMChunk ?: return null
@@ -746,17 +762,20 @@ class L2Inliner internal constructor(
 				}
 			}
 			if (reached.size > maxInlinedBlocks) return null
-			return chunk
+			return chunk to graph
 		}
 
 		/**
 		 * Answer whether a call of the given raw function could not be
 		 * embedded only because the raw function has not yet been optimized
-		 * enough: it has no primitive, but also no valid [L2JVMChunk] that
-		 * kept its [L2JVMChunk.inlinableGraph] (see [inlinableChunkFor]).
-		 * Such a call may be embedded by a later optimization of its caller,
-		 * once the callee has been optimized itself, so running it adds
-		 * reoptimization pressure to the caller.
+		 * enough: it has no primitive, but also no valid [L2JVMChunk] (see
+		 * [inlinableChunkFor]).  Such a call may be embedded by a later
+		 * optimization of its caller, once the callee has been optimized
+		 * itself, so running it adds reoptimization pressure to the caller.
+		 *
+		 * A valid [L2JVMChunk] whose [L2JVMChunk.inlinableGraph] has been
+		 * reclaimed does not await optimization, since reoptimizing the
+		 * caller would not bring the graph back.
 		 *
 		 * @param rawFunction
 		 *   The [A_RawFunction] being called.
@@ -767,7 +786,7 @@ class L2Inliner internal constructor(
 		{
 			if (rawFunction.codePrimitive() !== null) return false
 			val chunk = rawFunction.startingChunk as? L2JVMChunk ?: return true
-			return !chunk.isValid || chunk.inlinableGraph === null
+			return !chunk.isValid
 		}
 	}
 }

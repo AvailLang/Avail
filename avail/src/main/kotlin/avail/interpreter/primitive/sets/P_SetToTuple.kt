@@ -58,11 +58,14 @@ import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Convert a [set][SetDescriptor] into an arbitrarily ordered
  * [tuple][TupleDescriptor]. The conversion is unstable – two successive calls
- * may produce different orderings.
+ * may produce different orderings, even for equal sets.  So the primitive is
+ * [Foldable] but not [Stable], although it would be stable for sets of at
+ * most one element.
  */
 @Suppress("unused")
 object P_SetToTuple : PrimitiveIsolated1(CannotFail, CanInline), Foldable

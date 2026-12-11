@@ -1175,10 +1175,12 @@ interface A_BasicObject : JSONFriendly
 		 * non-nil receiver, or the result of the action.
 		 */
 		inline fun <A, B, C: A_BasicObject> A.ifNil(action: ()->B): C
-		where
-			A: C,
-			B: C
-		= if (this === nil) action() else this
+			where
+				A: C,
+				B: C
+		{
+			return if (this === nil) action() else this
+		}
 
 		/**
 		 * If the receiver is [notNil], evaluate the [action] with it.

@@ -52,7 +52,10 @@ import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.bottomRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.i64Restriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.topRestriction
-import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW
+import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
+import avail.interpreter.levelTwo.operation.L2_GET_LATEST_RETURN_VALUE
+import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
+import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_MOVE
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
 import avail.interpreter.levelTwo.operation.L2_NOP
@@ -696,6 +699,23 @@ class L2ValueManifest
 	val hasImpossibleRestriction: Boolean get() = impossibleRestrictionCount > 0
 
 	/**
+	 * Whether every path reaching this position leaves an invocation that
+	 * cannot return, along its return edge or its reification path, so that
+	 * no value can ever be returned into the frame here.  The frame may still
+	 * be reified, and must be captured consistently as a continuation, but
+	 * resuming that continuation with a returned value is impossible, so an
+	 * [L2_GET_LATEST_RETURN_VALUE] here is regenerated as unreachable code.
+	 *
+	 * The flag is set where an [L2_INVOKE] that cannot return is added, before
+	 * its edges copy the manifest, and travels with every copy.  At a merge,
+	 * it holds only if it holds on every incoming edge, and [clear] resets it.
+	 * It concerns only the invoking frame, so the [L2_CREATE_CONTINUATION]
+	 * that captures that frame resets it along its edges, since values may
+	 * still be returned into the frames around it.
+	 */
+	var isDoomed = false
+
+	/**
 	 * First [resolve] the given [valueClass], then look that up in the map of
 	 * [states].  It must be present.
 	 */
@@ -789,6 +809,7 @@ class L2ValueManifest
 			postponedReaders[readClass] = consumers.toMutableSet()
 		}
 		impossibleRestrictionCount = original.impossibleRestrictionCount
+		isDoomed = original.isDoomed
 		// Continue the original's numbering, so that a class minted here cannot
 		// collide with one inherited from it.
 		nextValueClassId = original.nextValueClassId
@@ -1043,9 +1064,9 @@ class L2ValueManifest
 					// synonym.  There won't be an *instruction* that would
 					// reconstruct this on subsequent regenerations, but the
 					// impossible restriction will avoid code generation for
-					// this basic block anyhow.
+					// this basic block anyhow, and the impossible code ends it.
 					agglomerateSynonym(values, restriction)
-					L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW()
+					L2_IMPOSSIBLE_CODE()
 				}
 				// Return a move from a defined value.
 				defined.isNotEmpty() ->
@@ -1287,11 +1308,57 @@ class L2ValueManifest
 	 */
 	private fun renarrowUser(usingClass: ValueClass)
 	{
-		val invocation = states[usingClass]
+		// Each invocation in the class may read the narrowed argument, and
+		// each says something true about the class, so ask them all.  Copy
+		// them first, since narrowing may merge the class with another.
+		states[usingClass]
 			?.members
 			?.filterIsInstance<L2SemanticPrimitiveInvocation>()
-			?.firstOrNull()
-			?: return
+			?.forEach(::narrowFromArguments)
+	}
+
+	/**
+	 * Narrow each [L2SemanticPrimitiveInvocation] among the given newly bound
+	 * [L2SemanticValue]s by what its primitive guarantees from its arguments'
+	 * current restrictions.  Narrowing an argument later
+	 * [renarrows][renarrowUser] the invocations already bound, but an
+	 * invocation may be bound with a restriction computed elsewhere, such as
+	 * one carried over from the graph it was regenerated from, while this
+	 * manifest already knows more about its arguments.  Without this, an
+	 * invocation whose arguments are constants here would not be known to be
+	 * the constant it folds to.
+	 *
+	 * @param semanticValues
+	 *   The [L2SemanticValue]s just bound.
+	 */
+	private fun narrowNewInvocations(
+		semanticValues: Iterable<L2SemanticValue>)
+	{
+		if (!caresAboutSemanticValues) return
+		semanticValues
+			.filterIsInstance<L2SemanticPrimitiveInvocation>()
+			.forEach { invocation ->
+				if (hasSemanticValue(invocation))
+				{
+					narrowFromArguments(invocation)
+				}
+			}
+	}
+
+	/**
+	 * Recompute what the [invocation]'s primitive guarantees about its result
+	 * from its arguments' restrictions (see
+	 * [Primitive.guaranteedRestrictionFromArguments]), and narrow the
+	 * invocation's synonym to match.  See [renarrowUser] for when this is
+	 * skipped.
+	 *
+	 * @param invocation
+	 *   The [L2SemanticPrimitiveInvocation] to narrow, which this manifest
+	 *   knows.
+	 */
+	private fun narrowFromArguments(
+		invocation: L2SemanticPrimitiveInvocation)
+	{
 		val primitive = invocation.primitive
 		val argumentRestrictions =
 			invocation.argumentSemanticValues.map(::restrictionFor)
@@ -1305,7 +1372,7 @@ class L2ValueManifest
 		{
 			return
 		}
-		updateRestriction(usingClass) {
+		updateRestriction(invocation) {
 			intersection(
 				primitive.guaranteedRestrictionFromArguments(
 					null, argumentRestrictions))
@@ -1347,6 +1414,7 @@ class L2ValueManifest
 					states.keys)
 			checkInvocationArgumentsAreKnown()
 			checkInvocationsAreNotTop()
+			checkConstantInvocationsAreFolded()
 			if (false)
 			{
 				// Too slow to leave on, even here.  Enable it when hunting a
@@ -1774,6 +1842,7 @@ class L2ValueManifest
 		// them under its arguments' classes again.
 		bind(loserState.members, winner)
 		mergeCongruentUsers(usingClasses)
+		mergeWithKnownEqualValues(usingClasses + winner)
 		if (restriction != winnerState.restriction
 			|| restriction != loserState.restriction)
 		{
@@ -1820,6 +1889,7 @@ class L2ValueManifest
 		// This joins the constant's class if the restriction is a constant.
 		updateRestriction(valueClass) { restriction }
 		mergeWithCongruentInvocations(semanticValues)
+		narrowNewInvocations(semanticValues)
 	}
 
 	/**
@@ -1857,6 +1927,51 @@ class L2ValueManifest
 					.firstOrNull { it != classFor(invocation) }
 					?.let { mergeValueClasses(it, classFor(invocation)) }
 			}
+		// A value just bound may be an invocation known to equal another
+		// value, or may tell the users of its class what they equal.
+		val boundClasses = semanticValues
+			.mapNotNullTo(mutableSetOf(), ::classOrNull)
+		mergeWithKnownEqualValues(
+			boundClasses + boundClasses.flatMap {
+				states[it]?.usingClasses.orEmpty()
+			})
+	}
+
+	/**
+	 * Merge the class of each [L2SemanticPrimitiveInvocation] among the
+	 * members of the given classes with the class of the value that the
+	 * invocation is known to equal (see [Primitive.knownEqualValueIn]), if
+	 * that value is known here.  This is how an outer of a function closed
+	 * over known values becomes a synonym of the value it captured, wherever
+	 * both are known, however each came to be known.
+	 *
+	 * It must be checked wherever an invocation is bound, and wherever what is
+	 * known about its arguments grows: when one of their classes is merged
+	 * with another, or gains a member.
+	 *
+	 * @param valueClasses
+	 *   The [ValueClass]es whose invocations to check, possibly stale.
+	 */
+	private fun mergeWithKnownEqualValues(valueClasses: Collection<ValueClass>)
+	{
+		if (!caresAboutSemanticValues) return
+		valueClasses.map(::resolve).distinct().forEach { valueClass ->
+			states[resolve(valueClass)]?.members.orEmpty()
+				.filterIsInstance<L2SemanticPrimitiveInvocation>()
+				.filter { it.primitive.canEqualKnownValue }
+				.forEach { invocation ->
+					val equal = invocation.primitive.knownEqualValueIn(
+						invocation.argumentSemanticValues, this)
+					val equalClass = equal?.let(::classOrNull)
+					val invocationClass = classOrNull(invocation)
+					if (equalClass !== null
+						&& invocationClass !== null
+						&& equalClass != invocationClass)
+					{
+						mergeValueClasses(equalClass, invocationClass)
+					}
+				}
+		}
 	}
 
 	/**
@@ -2534,6 +2649,7 @@ class L2ValueManifest
 				stateFromClass(resolve(survivor)).synonym.pickSemanticValue())
 		}
 		updateRestriction(resolve(survivor)) { restriction }
+		narrowNewInvocations(strandedValues)
 	}
 
 	/**
@@ -2561,6 +2677,7 @@ class L2ValueManifest
 		val valueClass = classFor(existingSynonym.pickSemanticValue())
 		states[valueClass] = states[valueClass]!!.withMembers(semanticValues)
 		bind(semanticValues, valueClass)
+		narrowNewInvocations(listOf(semanticValue))
 	}
 
 	/**
@@ -2946,6 +3063,7 @@ class L2ValueManifest
 		forward.clear()
 		states.clear()
 		impossibleRestrictionCount = 0
+		isDoomed = false
 		clearPostponedInstructions()
 		// Back to the state of a newly created manifest, [ValueClass] numbering
 		// included.  A generator reuses one manifest object for every block, so
@@ -3215,6 +3333,13 @@ class L2ValueManifest
 		// and each edge will be visited once.
 		val block = generator.currentBlock()
 		block.predecessorEdges().forEach { it.manifest().rewriteAllPostponed() }
+		// No value can be returned into the frame here if none can be along
+		// any incoming edge.  Deciding this before an impossible edge is
+		// removed below is conservative, since that edge can only make it
+		// false.
+		isDoomed = block.predecessorEdges().run {
+			isNotEmpty() && all { it.manifest().isDoomed }
+		}
 		if (generator.mode == BySemanticValue)
 		{
 			val slices = forceUntilEdgesAgree(generator, forcePhis) ?: return
@@ -3423,7 +3548,8 @@ class L2ValueManifest
 		 * instruction for it that is better than running its invocation (see
 		 * [L2Instruction.canBeLeftBehindAtMerge]), and it is named by an
 		 * invocation of an [Isolated] primitive whose arguments all survive
-		 * the merge, such as a [P_Satisfactions] count whose run was elided.
+		 * the merge without depending on it (see [groundSlices]), such as a
+		 * [P_Satisfactions] count whose run was elided.
 		 * The same invocation produces it on every edge, so the merged synonym
 		 * needs neither a register nor a postponed instruction, and is
 		 * produced once, after the merge, wherever it is first read
@@ -3580,7 +3706,7 @@ class L2ValueManifest
 				::mutableListOf
 			).add(sv)
 		}
-		return groups.values.map { values ->
+		val slices = groups.values.map { values ->
 			val pick = values[0]
 			val restriction = manifests
 				.map { it.restrictionFor(pick) }
@@ -3621,6 +3747,120 @@ class L2ValueManifest
 					MergeSlice(values, restriction, source)
 				}
 			}
+		}
+		return groundSlices(slices, manifests, forcePhis)
+	}
+
+	/**
+	 * Ensure that every [MergeSlice] supplied after the merge without a
+	 * register can actually be produced there, from slices that do not depend
+	 * on it.  Each edge decides survival on its own, so two slices can each
+	 * survive only through the other.  For example, an embedded frame's
+	 * function, made by closing its code over an outer, is producible from
+	 * that outer, and the outer is producible from the function by extracting
+	 * it.  On each edge one of them is a constant, but after the merge
+	 * neither is, and neither can be produced first.
+	 *
+	 * A [MergeSource.Constant] or [MergeSource.Registers] slice is grounded.
+	 * A [MergeSource.Postponed] slice is grounded once everything its
+	 * instructions read is a semantic constant or in a grounded slice, and a
+	 * [MergeSource.Implicit] slice once one of its invocations of an
+	 * [Isolated] primitive has only such arguments.  Whatever remains is
+	 * circular, so the slice on which the most of the remaining ones depend
+	 * is made to arrive in registers, which grounds it and perhaps others,
+	 * until none remains.  Every edge then produces that slice before the
+	 * merge (see [forceUntilEdgesAgree]).  See
+	 * doc/Optimization/Level_Two/Value_manifest.md §Control flow
+	 * merges.Implicit values.
+	 *
+	 * @param slices
+	 *   The [MergeSlice]s, as decided edge by edge.
+	 * @param manifests
+	 *   The [L2ValueManifest]s of the incoming edges.
+	 * @param forcePhis
+	 *   Whether phis are forced, as at a loop head.
+	 * @return
+	 *   The [MergeSlice]s, with each circular one arriving in registers.
+	 */
+	private fun groundSlices(
+		slices: List<MergeSlice>,
+		manifests: List<L2ValueManifest>,
+		forcePhis: Boolean
+	): List<MergeSlice>
+	{
+		val sliceIndex = mutableMapOf<L2SemanticValue, Int>()
+		slices.forEachIndexed { i, slice ->
+			slice.values.forEach { sliceIndex[it] = i }
+		}
+		// For each slice, the alternative sets of slices it can be produced
+		// from.  A grounded slice needs nothing, so it has one empty
+		// alternative.  A value outside every slice can't be read after the
+		// merge, so an alternative needing one is dropped.
+		val alternatives = slices.map { slice ->
+			val needs = { reads: List<L2SemanticValue> ->
+				when
+				{
+					reads.all { it.isConstant || it in sliceIndex } ->
+						reads
+							.filterNot(L2SemanticValue::isConstant)
+							.mapTo(mutableSetOf()) { sliceIndex[it]!! }
+					else -> null
+				}
+			}
+			when (val source = slice.source)
+			{
+				MergeSource.Constant, is MergeSource.Registers ->
+					listOf(emptySet<Int>())
+				is MergeSource.Postponed -> listOfNotNull(
+					needs(
+						source.instructionsByKind.values.flatMap { list ->
+							list.flatMap { instruction ->
+								instruction.readOperands
+									.map(L2ReadOperand<*>::semanticValue)
+							}
+						}))
+				MergeSource.Implicit -> slice.values
+					.filter(::isIsolatedInvocation)
+					.mapNotNull {
+						needs(
+							(it as L2SemanticPrimitiveInvocation)
+								.argumentSemanticValues)
+					}
+			}
+		}.toMutableList()
+		val result = slices.toMutableList()
+		while (true)
+		{
+			val grounded = BooleanArray(slices.size)
+			do
+			{
+				var changed = false
+				alternatives.forEachIndexed { i, options ->
+					if (!grounded[i]
+						&& options.any { it.all(grounded::get) })
+					{
+						grounded[i] = true
+						changed = true
+					}
+				}
+			}
+			while (changed)
+			val circular = slices.indices.filterNot { grounded[it] }
+			if (circular.isEmpty()) return result
+			// Ground the circular slice that the most others depend on.
+			val demoted = circular.maxBy { candidate ->
+				circular.count { other ->
+					alternatives[other].any { candidate in it }
+				}
+			}
+			val slice = slices[demoted]
+			result[demoted] = MergeSlice(
+				slice.values,
+				slice.restriction,
+				MergeSource.Registers(
+					chooseMergeKind(
+						slice.pick, manifests, slice.restriction, forcePhis)))
+			alternatives[demoted] = listOf(emptySet<Int>())
 		}
 	}
 
@@ -4322,6 +4562,62 @@ class L2ValueManifest
 					append("\n  Its synonym: ${state.members}")
 				}
 			}
+		}
+	}
+
+	/**
+	 * Check that every invocation of a primitive whose arguments are all
+	 * constants, and whose guaranteed restriction from those arguments is a
+	 * constant, is known to be that constant.  Narrowing an argument
+	 * [renarrows][renarrowUser] the invocations computed from it, so the
+	 * manifest is closed under folding.  An invocation that missed it still
+	 * carries a restriction from before its arguments became constants, which
+	 * may contradict the folded value without the manifest knowing it.
+	 */
+	private fun checkConstantInvocationsAreFolded()
+	{
+		states.values.forEach { state ->
+			if (state.restriction.isImpossible) return@forEach
+			state.members
+				.filterIsInstance<L2SemanticPrimitiveInvocation>()
+				.forEach { invocation ->
+					val argumentRestrictions = invocation
+						.argumentSemanticValues
+						.map(::restrictionFor)
+					if (argumentRestrictions.any {
+							it.constantOrNull === null
+						})
+					{
+						return@forEach
+					}
+					val primitive = invocation.primitive
+					val declaredTypes =
+						primitive.blockTypeRestriction().argsTupleType
+					if (argumentRestrictions.withIndex().any { (i, r) ->
+							!r.type.isSubtypeOf(
+								declaredTypes.typeAtIndex(i + 1))
+						})
+					{
+						return@forEach
+					}
+					val folded = primitive
+						.guaranteedRestrictionFromArguments(
+							null, argumentRestrictions)
+						.constantOrNull
+						?: return@forEach
+					assert(
+						folded.equals(state.restriction.constantOrNull))
+					{
+						buildString {
+							append("Manifest has not folded an invocation ")
+							append("of constants.")
+							append("\n  Invocation: $invocation")
+							append("\n  Folded value: $folded")
+							append("\n  Restriction: ${state.restriction}")
+							append("\n  Its synonym: ${state.members}")
+						}
+					}
+				}
 		}
 	}
 

@@ -44,11 +44,11 @@ import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RawFunction.Companion.module
 import avail.descriptor.representation.A_String.Companion.asNativeString
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2Chunk
-import avail.interpreter.levelTwo.L2SimpleChunk
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelTwo.Chunk
+import avail.interpreter.levelTwoSimple.SimpleChunk
 import avail.interpreter.primitive.controlflow.P_ExitContinuationIf
 import avail.interpreter.primitive.controlflow.P_RestartContinuationWithArguments
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.File
@@ -99,7 +99,7 @@ class ProfileCollector(
 	}
 
 	/**
-	 * A function has been called, and it's using the [DefaultL1Chunk].  Record
+	 * A function has been called, and it's using the [L1Chunk].  Record
 	 * the time of the event, and information about what [A_RawFunction] was
 	 * invoked.
 	 */
@@ -110,7 +110,7 @@ class ProfileCollector(
 	}
 
 	/**
-	 * A function has been called, and its chunk is an [L2SimpleChunk].  Record
+	 * A function has been called, and its chunk is an [SimpleChunk].  Record
 	 * the time of the event, and information about what [A_RawFunction] was
 	 * invoked.
 	 */
@@ -121,7 +121,7 @@ class ProfileCollector(
 	}
 
 	/**
-	 * A function has been called, and its chunk is an [L2Chunk].  Record the
+	 * A function has been called, and its chunk is an [Chunk].  Record the
 	 * time of the event, and information about what [A_RawFunction] was
 	 * invoked.
 	 */

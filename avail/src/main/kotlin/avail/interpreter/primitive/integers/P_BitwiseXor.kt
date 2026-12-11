@@ -56,16 +56,14 @@ import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
-import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.BitOperation.Xor
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
 import avail.utility.notNullAnd
@@ -78,7 +76,7 @@ import kotlin.math.min
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */
 @Suppress("unused")
-object P_BitwiseXor : PrimitiveIsolated2(CannotFail, CanInline), Foldable
+object P_BitwiseXor : PrimitiveIsolated2(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -145,40 +143,41 @@ object P_BitwiseXor : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 				false))
 	}
 
-	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
-	{
-		val (x, y) = arguments.elements
-		when
-		{
-			// x ⊕ 0 = x
-			(y.constantOrNull.notNullAnd { equalsInt(0) }) ->
-				move(x.semanticValue(), result.semanticValues())
-			// 0 ⊕ y = y
-			(x.constantOrNull.notNullAnd { equalsInt(0) }) ->
-				move(y.semanticValue(), result.semanticValues())
-			// x ⊕ x = 0
-			currentManifest.isEquivalentSemanticValue(
-				x.semanticValue(), y.semanticValue()
-			) -> moveConstant(zero, result.semanticValues())
-			else -> emitExpandedInfalliblePrimitive(arguments, result)
-		}
-	}
-
+	/**
+	 * Answer by the identities `x ⊕ 0 = x`, `0 ⊕ y = y`, and `x ⊕ x = 0`, and
+	 * otherwise generate the unboxed form, if the types allow.
+	 */
 	override fun L2GeneratorInterface.tryToGenerateInPlace(
 		arguments: List<L2ReadBoxedOperand>,
 		argumentTypes: List<A_Type>,
 		callSite: L2CallSite
-	): Boolean = Xor.run {
-		generateBinaryIntOperation(
-			this@P_BitwiseXor,
-			arguments,
-			argumentTypes,
-			callSite,
-			typeGuaranteeFunction = { restrictedArgTypes ->
-				guaranteedRestriction(null, restrictedArgTypes).type
-			})
+	): Boolean
+	{
+		val (x, y) = arguments
+		when
+		{
+			// x ⊕ 0 = x
+			y.constantOrNull.notNullAnd { equalsInt(0) } ->
+				callSite.useAnswer(x)
+			// 0 ⊕ y = y
+			x.constantOrNull.notNullAnd { equalsInt(0) } ->
+				callSite.useAnswer(y)
+			// x ⊕ x = 0
+			currentManifest.isEquivalentSemanticValue(
+				x.semanticValue(), y.semanticValue()
+			) -> callSite.useConstantAnswer(zero)
+			else -> return Xor.run {
+				generateBinaryIntOperation(
+					this@P_BitwiseXor,
+					arguments,
+					argumentTypes,
+					callSite,
+					typeGuaranteeFunction = { restrictedArgTypes ->
+						guaranteedRestriction(null, restrictedArgTypes).type
+					})
+			}
+		}
+		return true
 	}
 
 	override val semanticInfixOperatorString: String? get() = "Xor"

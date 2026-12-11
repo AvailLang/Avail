@@ -74,14 +74,13 @@ import avail.interpreter.execution.Interpreter.Companion.argsBufferField
 import avail.interpreter.execution.Interpreter.Companion.beforeAttemptPrimitiveMethod
 import avail.interpreter.levelOne.L1InstructionWriter
 import avail.interpreter.levelOne.L1Operation
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.HiddenVariable
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_FUNCTION
 import avail.interpreter.levelTwo.HiddenVariable.GLOBAL_STATE
 import avail.interpreter.levelTwo.HiddenVariable.LATEST_RETURN_VALUE
-import avail.interpreter.levelTwo.L2Chunk
 import avail.interpreter.levelTwo.L2Instruction
-import avail.interpreter.levelTwo.L2SimpleChunk
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2ReadIntOperand
@@ -89,10 +88,10 @@ import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteIntOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.levelTwo.operation.InfallibleRunCallSite
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.levelTwo.register.BOXED_KIND
 import avail.interpreter.levelTwoSimple.L2SimpleTranslator
+import avail.interpreter.levelTwoSimple.SimpleChunk
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.L2Simple_RunInfalliblePrimitiveNoCheck
 import avail.interpreter.levelTwoSimple.instructions.registers.Read
@@ -103,7 +102,6 @@ import avail.interpreter.primitive.Primitive.Flag.SpecialForm
 import avail.interpreter.primitive.controlflow.P_CatchException
 import avail.interpreter.primitive.hooks.P_SetImplicitObserveFunction
 import avail.interpreter.primitive.privatehelpers.P_PushConstant
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2Generator
@@ -164,7 +162,7 @@ import org.objectweb.asm.Opcodes.POP
  * In addition, the `Primitive` subclasses collaborate with the
  * [L2GeneratorInterface], whether translating or regenerating, to produce
  * appropriate [L2Instruction]s and ultimately JVM bytecode instructions within
- * a calling [ExecutableChunk].  Again, the [Flag]s
+ * a calling [Chunk].  Again, the [Flag]s
  * and some `Primitive` methods indicate general properties of the primitive,
  * like whether it can be applied ahead of time ([Flag.CanFold]) to constant
  * arguments, whether it could fail, given particular types of arguments, and
@@ -246,13 +244,6 @@ constructor(
 	}
 
 	/**
-	 * This primitive itself.  A [Foldable] primitive implements
-	 * [Foldable.thisPrimitive] with this inherited member, so code holding a
-	 * `Foldable` reaches all of the primitive's capabilities without a cast.
-	 */
-	val thisPrimitive: Primitive get() = this
-
-	/**
 	 * To simplify styling during bootstrapping, a method defined by the
 	 * [pragma][PragmaKind] mechanism can have its primitive declare a styler
 	 * primitive to plug in as that method definition's styler.
@@ -292,14 +283,14 @@ constructor(
 
 	/**
 	 * A performance metric indicating how long a successful nilpotent attempt
-	 * took in an [L2SimpleChunk].
+	 * took in an [SimpleChunk].
 	 */
 	val l2SimpleNilpotentSuccessStatistic = Statistic(
 		StatisticReport.L2SIMPLE_NILPOTENT, "success: $simpleName")
 
 	/**
 	 * A performance metric indicating how long an aborted nilpotent attempt
-	 * took in an [L2SimpleChunk].
+	 * took in an [SimpleChunk].
 	 */
 	val l2SimpleNilpotentAbortStatistic = Statistic(
 		StatisticReport.L2SIMPLE_NILPOTENT, "aborted: $simpleName")
@@ -447,7 +438,7 @@ constructor(
 		 * it simply computes a value or changes the state of something and does
 		 * not replace the current continuation in unusual ways. Thus, something
 		 * more specific than a general invocation can be embedded in the
-		 * calling [L2Chunk].  Since code for potential reification is
+		 * calling [Chunk].  Since code for potential reification is
 		 * still needed in the failure case, this flag is less useful than it
 		 * used to be when a continuation had to be reified on *every*
 		 * non-primitive call.
@@ -672,7 +663,7 @@ constructor(
 	 *
 	 * Only [guaranteedRestriction] can call this, since only it holds a
 	 * [Protected] context; everything else calls [guaranteedRestriction],
-	 * which narrows this answer further for a [Foldable] primitive.  An
+	 * which narrows this answer further for a [Stable] primitive.  An
 	 * override may still call `super`, whose context it already holds.
 	 *
 	 * @param rawFunction
@@ -695,14 +686,16 @@ constructor(
 	 * Answer the [TypeRestriction] on the result that a successful call of
 	 * this primitive will produce, given the argument types.  This is the
 	 * primitive's own [restrictionGuaranteedByVM], narrowed further when the
-	 * primitive is [Foldable] and every argument type is an enumeration other
+	 * primitive is [Stable] and every argument type is an enumeration other
 	 * than a metatype, whose instances combine in at most 256 ways: the
 	 * primitive is folded on every combination, and the answer is intersected
 	 * with the enumeration of the results.  A combination whose fold fails
 	 * contributes nothing, since the guarantee describes only successful
 	 * calls; if every one fails, the unnarrowed answer stands.  A metatype is
 	 * excluded because metatypes are covariant: its one instance is a type,
-	 * and the subtypes of that type are values it admits as well.
+	 * and the subtypes of that type are values it admits as well.  A primitive
+	 * that is [Foldable] but not stable is not narrowed, since a fold could
+	 * answer a new object, and no other call would produce that one.
 	 *
 	 * Folding runs the primitive, so it needs the current [Interpreter]; on a
 	 * thread without one, the answer is not narrowed.
@@ -724,7 +717,7 @@ constructor(
 		}
 		// Metatypes are covariant: a metatype's one instance, a type, stands
 		// for the type's subtypes as well, so it doesn't list every value.
-		if (this !is Foldable
+		if (this !is Stable
 			|| guaranteed.type.isBottom
 			|| !argumentTypes.all { it.isEnumeration && !it.isInstanceMeta })
 		{
@@ -1203,7 +1196,9 @@ constructor(
 		}
 		val semanticValue: L2SemanticValue
 		val self = this@Primitive
-		if (self is Foldable && !guaranteedType.isBottom)
+		// Only a stable primitive's run is named by its invocation, since
+		// equivalent invocations then share one result.
+		if (self is Stable && !guaranteedType.isBottom)
 		{
 			semanticValue = primitiveInvocation(
 				self,
@@ -1469,68 +1464,6 @@ constructor(
 	}
 
 	/**
-	 * Re-emit an infallible primitive invocation to the [L2GeneratorInterface]
-	 * in the implicit receiver, as the graph is regenerated.  Specific
-	 * primitives might strengthen the invocation into custom instructions due
-	 * to code splitting or other type strengthening, as by recognizing an
-	 * algebraic identity.  By default, and wherever an override finds nothing
-	 * more specific, the primitive is offered the run's [L2CallSite] (see
-	 * [emitExpandedInfalliblePrimitive]).
-	 *
-	 * Whatever is generated, the generator is left reachable, after the
-	 * [result] has been written, unless the run's answer cannot be produced.
-	 *
-	 * @receiver
-	 *   The [L2GeneratorInterface] on which to emit the instructions.
-	 * @param arguments
-	 *   The [L2ReadBoxedVectorOperand] containing the sources of the arguments
-	 *   being passed to the primitive function.
-	 * @param result
-	 *   The [L2WriteBoxedOperand] in which to store the result of the primitive
-	 *   invocation.
-	 */
-	open fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand
-	) = emitExpandedInfalliblePrimitive(arguments, result)
-
-	/**
-	 * Offer the primitive the [L2CallSite] of a run of it, through
-	 * [tryToGenerateInPlace], so that it may generate code in place
-	 * of the run, such as unboxed arithmetic, much as it would in place of a
-	 * call.  The paths that complete the run converge, and generation
-	 * continues from there.  If the primitive generates nothing, emit the run
-	 * itself (see [emitBasicInfalliblePrimitive]).
-	 *
-	 * This is the body of the default [emitTransformedInfalliblePrimitive],
-	 * which overrides call when they find nothing more specific, since an
-	 * instance method with an implied receiver can't be invoked with the super
-	 * syntax.
-	 *
-	 * @receiver
-	 *   The [L2GeneratorInterface] on which to emit the instructions.
-	 * @param arguments
-	 *   The [L2ReadBoxedVectorOperand] containing the sources of the arguments
-	 *   being passed to the primitive function.
-	 * @param result
-	 *   The [L2WriteBoxedOperand] in which to store the result of the primitive
-	 *   invocation.
-	 */
-	fun L2GeneratorInterface.emitExpandedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
-	{
-		val callSite = InfallibleRunCallSite(this, this@Primitive, result)
-		val elements = arguments.elements
-		if (tryToGenerateInPlace(elements, elements.map { it.type }, callSite))
-		{
-			callSite.finish()
-			return
-		}
-		emitBasicInfalliblePrimitive(arguments, result)
-	}
-
-	/**
 	 * Try to generate code in place of an invocation of this primitive that
 	 * needs nothing of the invoked function, ending each path that completes
 	 * the invocation through the [callSite].  Answer whether anything was
@@ -1539,10 +1472,12 @@ constructor(
 	 * The [callSite] may be that of a call (see
 	 * [tryToGenerateSpecialPrimitiveInvocation], which defers to this) or
 	 * that of a run of the primitive, which cannot fail (see
-	 * [emitExpandedInfalliblePrimitive]), so the code generated here is
-	 * equally available to both.  It may use the [callSite]'s answers and its
-	 * [fallback][L2CallSite.generateFallback], but not invoke another
-	 * function or restart a frame, which a run cannot do.
+	 * [L2_RUN_INFALLIBLE_PRIMITIVE.emitTransformedInstruction]), so the code
+	 * generated here is equally available to both.  It may use the
+	 * [callSite]'s answers and its [fallback][L2CallSite.generateFallback],
+	 * but not invoke another function or restart a frame, which a run cannot
+	 * do.  A call may still fail, so code that presumes success is generated
+	 * only where the primitive [cannotFailAt] the [callSite].
 	 *
 	 * @receiver
 	 *   The [L2GeneratorInterface] on which to emit code, if possible.
@@ -1562,29 +1497,28 @@ constructor(
 	): Boolean = false
 
 	/**
-	 * Generate an [L2_RUN_INFALLIBLE_PRIMITIVE] for this primitive, which may
-	 * generate code in place of the run when the graph is next regenerated.
+	 * Answer whether this primitive cannot fail at the given [callSite], with
+	 * arguments of the given types: either the site is a run, which cannot
+	 * fail by construction, or the [argumentTypes] rule failure out (see
+	 * [fallibilityForArgumentTypes]).  Code generated in place of a call that
+	 * presumes the primitive succeeded is only correct where this holds.
 	 *
-	 * @receiver
-	 *   The [L2GeneratorInterface] on which to emit the instructions.
-	 * @param arguments
-	 *   The [L2ReadBoxedVectorOperand] containing the sources of the arguments
-	 *   being passed to the primitive function.
-	 * @param result
-	 *   The [L2WriteBoxedOperand] in which to store the result of the primitive
-	 *   invocation.
+	 * @param callSite
+	 *   The [L2CallSite] of the call or run.
+	 * @param argumentTypes
+	 *   The [A_Type]s of the arguments.
+	 * @return
+	 *   Whether the primitive is sure to succeed there.
 	 */
-	fun L2GeneratorInterface.emitBasicInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
-	{
-		+L2_RUN_INFALLIBLE_PRIMITIVE(this@Primitive, arguments, result)
-	}
+	fun cannotFailAt(callSite: L2CallSite, argumentTypes: List<A_Type>) =
+		callSite.cannotFail
+			|| (fallibilityForArgumentTypes(argumentTypes)
+				== Fallibility.CallSiteCannotFail)
 
 	/**
-	 * A syntactic helper class for
-	 * [Foldable.attemptToGenerateTwoIntToIntPrimitive] to use as the receiver
-	 * when invoking its lambdas that produce code that operates on ints.
+	 * A syntactic helper class for [attemptToGenerateTwoIntToIntPrimitive] to
+	 * use as the receiver when invoking its lambdas that produce code that
+	 * operates on ints.
 	 *
 	 * Note that this class's val fields are visible to the lambdas.
 	 *
@@ -1620,10 +1554,9 @@ constructor(
 	) : L2GeneratorInterface by translator
 
 	/**
-	 * A syntactic helper class for
-	 * [Foldable.attemptToGenerateTwoIntToIntPrimitive] to use as the receiver
-	 * when invoking its fallback lambda, which produces code that operates on
-	 * the boxed values.
+	 * A syntactic helper class for [attemptToGenerateTwoIntToIntPrimitive] to
+	 * use as the receiver when invoking its fallback lambda, which produces
+	 * code that operates on the boxed values.
 	 *
 	 * Note that this class's val fields are visible to the lambdas.
 	 *
@@ -1934,6 +1867,56 @@ constructor(
 		// Do nothing by default.
 	}
 
+	/**
+	 * Answer a semantic value already known to the [manifest] that an
+	 * invocation of this primitive with the given semantic [arguments] is
+	 * known to equal, from what the manifest knows about those arguments, or
+	 * `null` if there is none.  Wherever the invocation and that value are
+	 * both known, the manifest makes them synonyms, as by a selector applied to
+	 * the value that built its argument, such as an outer of a function closed
+	 * over known values.
+	 *
+	 * @param arguments
+	 *   The argument [L2SemanticValue]s of the primitive invocation.
+	 * @param manifest
+	 *   The [L2ValueManifest] that knows about the arguments.
+	 * @return
+	 *   The [L2SemanticValue] that the invocation equals, or `null`.
+	 */
+	open fun knownEqualValueIn(
+		arguments: List<L2SemanticValue>,
+		manifest: L2ValueManifest
+	): L2SemanticValue? = null
+
+	/**
+	 * Whether [knownEqualValueIn] can answer anything for this primitive, so
+	 * that a manifest need only ask the primitives that can.
+	 */
+	open val canEqualKnownValue: Boolean get() = false
+
+	/**
+	 * Answer the [TypeRestriction] that an invocation of this primitive with
+	 * the given semantic [arguments] is known to satisfy before anything else
+	 * is known about it.  By default, that is the primitive's return type.
+	 *
+	 * @param arguments
+	 *   The argument [L2SemanticValue]s of the primitive invocation.
+	 * @return
+	 *   The [TypeRestriction] of a new invocation.
+	 */
+	open fun defaultRestrictionFor(
+		arguments: List<L2SemanticValue>
+	): TypeRestriction =
+		restrictionForType(blockTypeRestriction().returnType)
+
+	/**
+	 * The zero-based index of the argument of which this primitive's result is
+	 * a part, so that the result is immutable whenever that argument is, or
+	 * `null` if there is no such argument.  The result of such a primitive
+	 * need only be made immutable where that argument might still be mutable.
+	 */
+	open val resultImmutableWithArgument: Int? get() = null
+
 	override fun toString(): String
 	{
 		return this::class.java.simpleName
@@ -2120,8 +2103,8 @@ constructor(
 }
 
 /**
- * [Primitive.guaranteedRestriction] folds a [Foldable] primitive over the
+ * [Primitive.guaranteedRestriction] folds a [Stable] primitive over the
  * Cartesian product of its arguments' enumerations only when the product has
  * at most this many combinations, keeping type computation cheap.
  */
-private const val guaranteeFoldLimit = 256L
+const val guaranteeFoldLimit = 256L

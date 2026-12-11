@@ -107,7 +107,7 @@ interface L2OperandDispatcher
 
 	/**
 	 * Process an operand which is a constant level two offset into a
-	 * [level&#32;two&#32;chunk][L2Chunk]'s [L2Instruction] sequence.
+	 * [level&#32;two&#32;chunk][Chunk]'s [L2Instruction] sequence.
 	 *
 	 * @param operand
 	 *   An [L2PcOperand].

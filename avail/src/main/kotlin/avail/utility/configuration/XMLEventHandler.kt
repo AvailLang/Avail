@@ -70,9 +70,9 @@ internal class XMLEventHandler<
 constructor (
 	private val model: XMLDocumentModel<ConfigurationType, ElementType, StateType>,
 	private val state: StateType) : DefaultHandler()
-where
-	ElementType : Enum<ElementType>,
-	ElementType : XMLElement<ConfigurationType, ElementType, StateType>
+	where
+		ElementType : Enum<ElementType>,
+		ElementType : XMLElement<ConfigurationType, ElementType, StateType>
 {
 	/**
 	 * Answer a [SAXException].

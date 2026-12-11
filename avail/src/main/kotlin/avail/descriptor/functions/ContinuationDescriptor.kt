@@ -98,18 +98,16 @@ import avail.descriptor.types.VariableTypeDescriptor.Companion.mostGeneralVariab
 import avail.descriptor.variables.VariableDescriptor.Companion.newVariableWithContentType
 import avail.interpreter.JavaLibrary.int
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
 import avail.interpreter.levelOne.L1Disassembler
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L1InstructionStepper
-import avail.interpreter.levelTwo.L2Chunk
-import avail.interpreter.levelTwo.L2SimpleChunk
 import avail.interpreter.levelTwo.operation.L2_ADD_UNDER_FROZEN_FRAME
+import avail.interpreter.levelTwoSimple.SimpleChunk
 import avail.interpreter.primitive.continuations.P_ContinuationStackData
 import avail.interpreter.primitive.controlflow.P_CatchException
 import avail.io.TextInterface
-import avail.optimizer.DefaultL1ExecutableChunk
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.L2Optimizer
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
@@ -212,7 +210,7 @@ class ContinuationDescriptor private constructor(
 		FUNCTION,
 
 		/**
-		 * The [L2Chunk] which can be resumed directly by the [Interpreter] to
+		 * The [Chunk] which can be resumed directly by the [Interpreter] to
 		 * effect continued execution.
 		 */
 		LEVEL_TWO_CHUNK,
@@ -220,8 +218,8 @@ class ContinuationDescriptor private constructor(
 		/**
 		 * An instance of [RegisterDumpDescriptor], which holds a collection of
 		 * [AvailObject] and [Long] values. These values are stored in the
-		 * continuation for an [L2Chunk] to use as it wishes, but it's simply
-		 * ignored when a chunk becomes invalid, since the [DefaultL1Chunk]
+		 * continuation for an [Chunk] to use as it wishes, but it's simply
+		 * ignored when a chunk becomes invalid, since the [L1Chunk]
 		 * and its [L1InstructionStepper] always rely solely on the pure L1
 		 * state.
 		 *
@@ -302,9 +300,9 @@ class ContinuationDescriptor private constructor(
 	@Deprecated("unused")
 	override fun o_DeoptimizeForDebugger(self: AvailObject)
 	{
-		if (self.levelTwoChunk != DefaultL1Chunk)
+		if (self.levelTwoChunk != L1Chunk)
 		{
-			self[LEVEL_TWO_CHUNK] = DefaultL1Chunk.chunkPojo
+			self[LEVEL_TWO_CHUNK] = L1Chunk.chunkPojo
 			self[LEVEL_TWO_OFFSET] = DefaultEntryPoint.RESUME.offset
 		}
 	}
@@ -489,12 +487,12 @@ class ContinuationDescriptor private constructor(
 	 */
 	override fun o_Kind(self: AvailObject): A_Type = Types.CONTINUATION()
 
-	override fun o_LevelTwoChunk(self: AvailObject): L2Chunk
+	override fun o_LevelTwoChunk(self: AvailObject): Chunk
 	{
-		val chunk: L2Chunk =
+		val chunk: Chunk =
 			self.mutableSlot(LEVEL_TWO_CHUNK).javaObjectNotNull()
-		if (chunk != DefaultL1ExecutableChunk && chunk.isValid) {
-			L2Chunk.Generation.usedChunk(chunk)
+		if (chunk != L1Chunk && chunk.isValid) {
+			Chunk.Generation.usedChunk(chunk)
 		}
 		return chunk
 	}
@@ -647,13 +645,13 @@ class ContinuationDescriptor private constructor(
 		 *   The calling continuation of this continuation.
 		 * @param registerDump
 		 *   Either [nil] or a [RegisterDumpDescriptor] instance that an
-		 *   [L2Chunk] will use upon resumption.
+		 *   [Chunk] will use upon resumption.
 		 * @param pc
 		 *   The level one program counter.
 		 * @param stackp
 		 *   The level one operand stack depth.
 		 * @param levelTwoChunk
-		 *   The [level&#32;two&#32;chunk][L2Chunk] to execute.
+		 *   The [level&#32;two&#32;chunk][Chunk] to execute.
 		 * @param levelTwoOffset
 		 *   The level two chunk offset at which to resume.
 		 * @return
@@ -667,7 +665,7 @@ class ContinuationDescriptor private constructor(
 			registerDump: AvailObject,
 			pc: Int,
 			stackp: Int,
-			levelTwoChunk: L2Chunk,
+			levelTwoChunk: Chunk,
 			levelTwoOffset: Int
 		): AvailObject
 		{
@@ -692,14 +690,14 @@ class ContinuationDescriptor private constructor(
 			AvailObject::class.java,
 			int,
 			int,
-			L2Chunk::class.java,
+			Chunk::class.java,
 			int)
 
 		/**
 		 * Create a mutable continuation, except for its frame slots, for a
 		 * frame that is stopped at a call, exactly as the L1 interpreter
 		 * reifies one.  It has no caller and no register dump, and resumes in
-		 * the [DefaultL1Chunk] at
+		 * the [L1Chunk] at
 		 * [DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL], which checks the
 		 * returned value against the expected type that the frame holds at
 		 * its stack pointer.  A freeze uses it to build the frame of an
@@ -728,7 +726,7 @@ class ContinuationDescriptor private constructor(
 			nil,
 			pc,
 			stackp,
-			DefaultL1Chunk,
+			L1Chunk,
 			DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL.offset)
 
 		/** The [CheckedMethod] for [createL1CallContinuationExceptFrame]. */
@@ -782,13 +780,13 @@ class ContinuationDescriptor private constructor(
 		 *   The calling continuation of this continuation.
 		 * @param registerDump
 		 *   Either [nil] or a [RegisterDumpDescriptor] instance that an
-		 *   [L2Chunk] will use upon resumption.
+		 *   [Chunk] will use upon resumption.
 		 * @param pc
 		 *   The level one program counter.
 		 * @param stackp
 		 *   The level one operand stack depth.
 		 * @param levelTwoChunk
-		 *   The [level&#32;two&#32;chunk][L2Chunk] to execute.
+		 *   The [level&#32;two&#32;chunk][Chunk] to execute.
 		 * @param levelTwoOffset
 		 *   The level two chunk offset at which to resume.
 		 * @param frameValues
@@ -804,7 +802,7 @@ class ContinuationDescriptor private constructor(
 			registerDump: AvailObject,
 			pc: Int,
 			stackp: Int,
-			levelTwoChunk: L2Chunk,
+			levelTwoChunk: Chunk,
 			levelTwoOffset: Int,
 			frameValues: List<A_BasicObject>,
 			zeroBasedStartIndex: Int
@@ -824,7 +822,7 @@ class ContinuationDescriptor private constructor(
 		/**
 		 * Create a private continuation with the specified fields.  The
 		 * continuation will never be visible to level one code, but is used to
-		 * carry register state (and [L2Chunk] & offset) during stack unwinding
+		 * carry register state (and [Chunk] & offset) during stack unwinding
 		 * for a reification.  It will be executed (in the reverse of stack
 		 * order) to run L2 code that reconstitutes a real continuation, which
 		 * is pushed on the [Interpreter.getReifiedContinuation] stack.
@@ -837,7 +835,7 @@ class ContinuationDescriptor private constructor(
 		 *   this continuation, and information about how to create elided local
 		 *   variables if the continuation is made immutable or shared.
 		 * @param levelTwoChunk
-		 *   The [level&#32;two&#32;chunk][L2Chunk] to execute.
+		 *   The [level&#32;two&#32;chunk][Chunk] to execute.
 		 * @param levelTwoOffset
 		 *   The level two chunk offset at which to resume.
 		 * @return
@@ -849,7 +847,7 @@ class ContinuationDescriptor private constructor(
 		fun createDummyContinuation(
 			function: A_Function,
 			registerDump: A_RegisterDump,
-			levelTwoChunk: L2Chunk,
+			levelTwoChunk: Chunk,
 			levelTwoOffset: Int
 		): AvailObject = mutable.create {
 			setSlot(CALLER, nil)
@@ -866,7 +864,7 @@ class ContinuationDescriptor private constructor(
 			::createDummyContinuation,
 			A_Function::class.java,
 			A_RegisterDump::class.java,
-			L2Chunk::class.java,
+			Chunk::class.java,
 			int)
 
 		/** The mutable [ContinuationDescriptor]. */
@@ -893,7 +891,7 @@ class ContinuationDescriptor private constructor(
 		 * is being returned into after an L2 invalidation.
 		 *
 		 * Create any elided variables, by running the creating chunk's
-		 * [freeze][ExecutableChunk.freeze] method, which finds what it needs
+		 * [freeze][Chunk.freeze] method, which finds what it needs
 		 * in the [LEVEL_TWO_REGISTER_DUMP].  Also switch this continuation's
 		 * resumption chunk to the L1 interpreter, at the
 		 * [A_RegisterDump.fallbackEntryPoint], if the register dump is present
@@ -904,12 +902,12 @@ class ContinuationDescriptor private constructor(
 		{
 			// Unoptimized chunks don't elide variables.  If it's transitioning
 			// from immutable to shared, the earlier transition to immutable
-			// would have set levelTwoChunk to the unoptimizedChunk already when
+			// would have set levelTwoChunk to the L1Chunk already when
 			// it created the elided variables.
 			val chunk = levelTwoChunk
-			if (chunk === DefaultL1Chunk) return
+			if (chunk === L1Chunk) return
 			// L2Simple chunks don't postpone variable creation either.
-			if (chunk is L2SimpleChunk) return
+			if (chunk is SimpleChunk) return
 			val dump = this[LEVEL_TWO_REGISTER_DUMP]
 			// Without a register dump, it's the caller's responsibility to
 			// switch to L1.
@@ -923,12 +921,12 @@ class ContinuationDescriptor private constructor(
 			// past the continuation's creation, and build the frames of the
 			// calls that were inlined around this one, sliding them beneath
 			// it.  A register dump's freeze offset of -1 makes this a no-op.
-			chunk.executableChunk.freeze(this)
+			chunk.freeze(this)
 			// The L2 code cannot continue to run with those variables created,
 			// nor with those enclosing frames built (it would run them again
 			// after this frame returned into them), so we must fall back to
 			// L1.
-			this[LEVEL_TWO_CHUNK] = DefaultL1Chunk.chunkPojo
+			this[LEVEL_TWO_CHUNK] = L1Chunk.chunkPojo
 			this[LEVEL_TWO_OFFSET] = dump.fallbackEntryPoint
 		}
 

@@ -316,7 +316,7 @@ protected constructor(
 			sourceInstruction = manifest.producibleInvocationFor(semanticValue)
 				?.let { invocation ->
 					L2_RUN_INFALLIBLE_PRIMITIVE(
-						invocation.foldable.thisPrimitive,
+						invocation.primitive,
 						L2ReadBoxedVectorOperand(
 							invocation.argumentSemanticValues.map {
 								L2ReadBoxedOperand(it)

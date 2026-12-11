@@ -42,5 +42,13 @@ Test "LabelCaller ok" in primitive continuations test suite if supported is
 	/* Both labels' callers are frames of this test's function. */
 	answerLabel ::= [$self : label; self];
 	theLabel ::= answerLabel();
-	Require: (↓theLabel's caller)'s function = (↓here's caller)'s function;
+	Require: theLabel's caller[1]'s function = here's caller[1]'s function;
+];
+
+Test "LabelCaller stable" in primitive continuations test suite if supported is
+[
+	/* A label's caller is answered as an equal tuple each time. */
+	theLabel ::= here;
+	Require: |theLabel's caller| = 1;
+	Require: theLabel's caller = theLabel's caller;
 ];

@@ -33,7 +33,7 @@
 /*
  * GENERATED FILE
  * * Generator: avail.tools.bootstrap.BootstrapGenerator
- * * Last Generated: 11/25/26, 12:06 AM
+ * * Last Generated: 12/8/26, 12:32 AM
  *
  * DO NOT MODIFY MANUALLY. ALL MANUAL CHANGES WILL BE LOST.
  */
@@ -332,24 +332,22 @@ Primitive "_'s⁇character type number" is
 ] : character type number;
 
 /**
- * Construct and answer a variable that holds the caller of the specified
- * continuation. This variable will be unassigned if the continuation has no
- * caller.
+ * Answer the caller of the specified continuation, as a tuple of at most one
+ * continuation.  The tuple is empty if the continuation has no caller.
  *
- * @category "Primitives" "Continuations" "Variables" "Constructors"
+ * @category "Primitives" "Continuations" "Queries"
  * @method "_'s⁇caller"
  * @param "aContinuation" "continuation"
  *        A continuation.
- * @returns "↑continuation"
- *    A variable that, if assigned, holds the argument's caller. If unassigned,
- *    then the argument has no caller.
+ * @returns "continuation?"
+ *    A tuple holding the argument's caller, or empty if it has none.
  */
 Primitive "_'s⁇caller" is
 [
 	aContinuation : continuation
 |
 	Primitive ContinuationCaller;
-] : continuation variable;
+] : optional continuation;
 
 /**
  * Answer the current function of the specified continuation.
@@ -448,25 +446,24 @@ Primitive "$_" is
 ] : label meta;
 
 /**
- * Construct and answer a variable that holds the caller of the specified
- * label, which is the continuation that restarting or exiting the label returns
- * control to.  This variable will be unassigned if the label's function was the
+ * Answer the caller of the specified label, which is the continuation that
+ * restarting or exiting the label returns control to, as a tuple of at most
+ * one continuation.  The tuple is empty if the label's function was the
  * outermost frame of its fiber.
  *
- * @category "Primitives" "Continuations" "Variables" "Constructors"
+ * @category "Primitives" "Continuations" "Queries"
  * @method "_'s⁇caller"
  * @param "aLabel" "$[…]→⊥"
  *        A label.
- * @returns "↑continuation"
- *    A variable that, if assigned, holds the argument's caller.  If
- *    unassigned, then the argument has no caller.
+ * @returns "continuation?"
+ *    A tuple holding the argument's caller, or empty if it has none.
  */
 Primitive "_'s⁇caller" is
 [
 	aLabel : label
 |
 	Primitive LabelCaller;
-] : continuation variable;
+] : optional continuation;
 
 /**
  * Answer the function of the specified label.  This is the function that is

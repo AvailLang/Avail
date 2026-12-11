@@ -34,12 +34,12 @@ package avail.interpreter.primitive
 
 import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.AvailObject
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
-import avail.optimizer.ExecutableChunk
 
 /**
  * The [PrimitiveContext] of the [Isolated] primitives that a chunk's
- * [freeze][ExecutableChunk.freeze] method runs.  A freeze runs a primitive
+ * [freeze][Chunk.freeze] method runs.  A freeze runs a primitive
  * only as an [L2_RUN_INFALLIBLE_PRIMITIVE], at a call site where it cannot
  * fail, so a failure here is a broken invariant of the optimizer.
  */

@@ -121,7 +121,6 @@ import avail.descriptor.types.TupleTypeDescriptor.Companion.zeroOrOneOf
 import avail.descriptor.types.VariableTypeDescriptor.Companion.mostGeneralVariableMeta
 import avail.descriptor.types.VariableTypeDescriptor.Companion.mostGeneralVariableType
 import avail.descriptor.types.VariableTypeDescriptor.Companion.variableReadWriteType
-import avail.descriptor.types.VariableTypeDescriptor.Companion.variableTypeFor
 import avail.exceptions.AvailErrorCode.Companion.allNumericCodes
 
 /**
@@ -238,7 +237,7 @@ constructor(
 	PojoThrowable(pojoTypeForClass(Throwable::class.java)),
 	NullaryFunction(functionType(emptyTuple(), TOP())),
 	NullaryFunctionreturningBoolean(functionType(emptyTuple(), booleanType)),
-	ContinuationVariable(variableTypeFor(Types.CONTINUATION())),
+	OptionalContinuation(zeroOrOneOf(Types.CONTINUATION())),
 	MapFromAtomToAny(
 		mapTypeForSizesKeyTypeValueType(
 			wholeNumbers, Types.ATOM(), Types.ANY())),

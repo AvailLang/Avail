@@ -66,13 +66,13 @@ import avail.exceptions.AvailErrorCode.E_NEGATIVE_SIZE
 import avail.exceptions.AvailErrorCode.E_SUBSCRIPT_OUT_OF_BOUNDS
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated4
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Create a tuple from the original tuple, with the designated
@@ -86,7 +86,7 @@ import avail.interpreter.primitive.PrimitiveIsolated4
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  */
 @Suppress("unused")
-object P_TupleReplaceRange : PrimitiveIsolated4(CanInline), Foldable
+object P_TupleReplaceRange : PrimitiveIsolated4(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

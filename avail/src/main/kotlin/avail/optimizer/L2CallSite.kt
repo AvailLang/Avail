@@ -32,11 +32,14 @@
 package avail.optimizer
 
 import avail.descriptor.representation.A_BasicObject
+import avail.descriptor.representation.A_RawFunction
+import avail.descriptor.representation.A_RawFunction.Companion.returnTypeIfPrimitiveFails
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.anyRestriction
 import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
+import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.types.P_Satisfactions
 
@@ -84,6 +87,15 @@ interface L2CallSite
 	val answerRestriction: TypeRestriction
 
 	/**
+	 * Whether the invocation is already known to succeed, whatever its
+	 * argument types say.  A run of a primitive cannot fail, since it was
+	 * only generated where its primitive was proven to succeed, sometimes by
+	 * knowledge that its arguments' types do not carry.  A call has to check
+	 * its argument types (see [Primitive.cannotFailAt]).
+	 */
+	val cannotFail: Boolean
+
+	/**
 	 * Record that the call has produced its answer in the given register, and
 	 * end the current path.  The answer satisfies the VM's guarantees for the
 	 * call, but may not yet satisfy the type the call site expects, which the
@@ -114,21 +126,46 @@ interface L2CallSite
 	/**
 	 * Generate the primitive's own general invocation with the given
 	 * arguments, as the primitive's fallback where the code it generated in
-	 * place of the call does not apply, and end the current path.  The
-	 * fallback is never asked to generate code in place again (see
-	 * [L2_INVOKE.canExpand] and [L2_RUN_INFALLIBLE_PRIMITIVE.canExpand]), so
-	 * the primitive names the condition under which it falls back, as with
+	 * place of the call does not apply, and end the current path.  By
+	 * default the fallback is never asked to generate code in place again
+	 * (see [L2_INVOKE.canExpand] and [L2_RUN_INFALLIBLE_PRIMITIVE.canExpand]),
+	 * so the primitive names the condition under which it falls back, as with
 	 * [P_Satisfactions], for the code after the fallback to rely on.
+	 *
+	 * A primitive that falls back only to record what it learned about the
+	 * answer from the manifest, which the argument types alone would not
+	 * reveal, lets the fallback expand again, since a later regeneration may
+	 * know more.
 	 *
 	 * @param arguments
 	 *   The registers supplying the arguments.
 	 * @param answerRestriction
 	 *   What is known about the answer along this path, beyond the
 	 *   [answerRestriction] of the call itself.
+	 * @param canExpand
+	 *   Whether the fallback may generate code in place of itself when the
+	 *   graph is next regenerated.
 	 */
 	fun generateFallback(
 		arguments: List<L2ReadBoxedOperand>,
-		answerRestriction: TypeRestriction = anyRestriction)
+		answerRestriction: TypeRestriction = anyRestriction,
+		canExpand: Boolean = false)
+
+	/**
+	 * Generate the primitive's own general invocation with the given
+	 * arguments, where the primitive is known to fail for them, and end the
+	 * current path.  The primitive must be [Foldable], since a foldable
+	 * primitive's failure recurs just as its success does: the invocation
+	 * attempts the primitive again, which fails again, and runs the
+	 * function's code for a failed primitive.  The invocation therefore
+	 * answers only what that code answers (see
+	 * [A_RawFunction.returnTypeIfPrimitiveFails]), and if that code cannot
+	 * return, neither can the invocation.
+	 *
+	 * @param arguments
+	 *   The registers supplying the arguments.
+	 */
+	fun generateFailureFallback(arguments: List<L2ReadBoxedOperand>)
 
 	/**
 	 * Generate the invocation of some other function with the given

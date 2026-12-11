@@ -50,21 +50,20 @@ import avail.descriptor.types.PrimitiveTypeDescriptor.Types
 import avail.descriptor.types.TypeTag
 import avail.interpreter.JavaLibrary.int
 import avail.interpreter.JavaLibrary.long
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPointCatalog
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPointCatalog
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.ReferencedInGeneratedCode
 
 /**
  * A [RegisterDumpDescriptor] instance holds a collection of [AvailObject] and
- * [Long] slots for use by an [L2Chunk].  It's typically stored in the
+ * [Long] slots for use by an [Chunk].  It's typically stored in the
  * [A_Continuation.registerDump] slot of an [A_Continuation].  The
- * interpretation of its fields depends on the [L2Chunk] that's both creating
+ * interpretation of its fields depends on the [Chunk] that's both creating
  * and consuming it.
  *
  * An [L2_SAVE_ALL_AND_PC_TO_INT] creates the dump, saving the registers that
@@ -78,14 +77,14 @@ import avail.optimizer.jvm.ReferencedInGeneratedCode
  * @constructor
  * @property fallbackEntryPoint
  *   The [DefaultEntryPoint] at which to eventually re-enter the
- *   [DefaultL1Chunk], should the containing [A_Continuation] become immutable
+ *   [L1Chunk], should the containing [A_Continuation] become immutable
  *   or shared – at which time any elided local variables are first created by
- *   the chunk's [freeze][ExecutableChunk.freeze] method.
+ *   the chunk's [freeze][Chunk.freeze] method.
  *
  * @param mutability
  *   The [mutability][Mutability] of the new descriptor.
  * @param fallbackEntryPoint
- *   The [DefaultEntryPoint] for re-entry into the [DefaultL1Chunk].
+ *   The [DefaultEntryPoint] for re-entry into the [L1Chunk].
  *
  * @author Mark van Gulik&lt;mark@availlang.org&gt;
  */
@@ -104,7 +103,7 @@ class RegisterDumpDescriptor private constructor(
 	enum class IntegerSlots : IntegerSlotsEnum {
 		/**
 		 * The L2 offset at which the creating chunk's
-		 * [freeze][ExecutableChunk.freeze] method starts creating the elided
+		 * [freeze][Chunk.freeze] method starts creating the elided
 		 * variables of the continuation that holds this dump, or -1 if there
 		 * are none to create.  An [L2_CREATE_CONTINUATION] sets it after the
 		 * dump is created, and it never changes after that.
@@ -112,7 +111,7 @@ class RegisterDumpDescriptor private constructor(
 		FREEZE_OFFSET,
 
 		/**
-		 * A vector of [Long] slots, to be interpreted by the [L2Chunk] that
+		 * A vector of [Long] slots, to be interpreted by the [Chunk] that
 		 * both creates and consumes it.
 		 */
 		INTEGER_SLOTS_
@@ -124,7 +123,7 @@ class RegisterDumpDescriptor private constructor(
 	enum class ObjectSlots : ObjectSlotsEnum
 	{
 		/**
-		 * A vector of [AvailObject] slots, to be interpreted by the [L2Chunk]
+		 * A vector of [AvailObject] slots, to be interpreted by the [Chunk]
 		 * that both creates and consumes it.
 		 */
 		OBJECT_SLOTS_
@@ -172,7 +171,7 @@ class RegisterDumpDescriptor private constructor(
 		/**
 		 * Mutable instances, keyed by 1 + the offset of the [DefaultEntryPoint]
 		 * at which a continuation having this register dump would resume in the
-		 * [DefaultL1Chunk] if the continuation becomes immutable or shared.
+		 * [L1Chunk] if the continuation becomes immutable or shared.
 		 *
 		 * It's offset by 1 so that [DefaultEntryPoint.TRANSIENT] can have -1 as
 		 * its offset (indicating invalid), while still being included in this
@@ -183,7 +182,7 @@ class RegisterDumpDescriptor private constructor(
 		/**
 		 * Immutable instances, keyed by 1 + the offset of the
 		 * [DefaultEntryPoint] at which a continuation having this register dump
-		 * would resume in the [DefaultL1Chunk] if the continuation becomes
+		 * would resume in the [L1Chunk] if the continuation becomes
 		 * immutable or shared.
 		 */
 		private val immutables: Array<RegisterDumpDescriptor?>
@@ -191,14 +190,14 @@ class RegisterDumpDescriptor private constructor(
 		/**
 		 * Shared instances, keyed by 1 + the offset of the [DefaultEntryPoint]
 		 * at which a continuation having this register dump would resume in the
-		 * [DefaultL1Chunk] if the continuation becomes immutable or shared.
+		 * [L1Chunk] if the continuation becomes immutable or shared.
 		 */
 		private val shareds: Array<RegisterDumpDescriptor?>
 
 		/**
 		 * An array of empty register dump, keyed by 1 + the offset of the
 		 * [DefaultEntryPoint] used as the fallback offset into the
-		 * [DefaultL1Chunk].
+		 * [L1Chunk].
 		 */
 		private val emptyRegisterDumps: Array<AvailObject?>
 
@@ -233,7 +232,7 @@ class RegisterDumpDescriptor private constructor(
 		 *
 		 * @param fallbackEntryPoint
 		 *   The offset of the [DefaultEntryPoint] at which to resume in the
-		 *   [DefaultL1Chunk] if the continuation becomes immutable or shared.
+		 *   [L1Chunk] if the continuation becomes immutable or shared.
 		 * @param objects
 		 *   The array of [AvailObject]s to capture.
 		 * @param longs
@@ -297,7 +296,7 @@ class RegisterDumpDescriptor private constructor(
 		/**
 		 * Record in the given freshly created, still mutable register dump the
 		 * L2 offset at which the creating chunk's
-		 * [freeze][ExecutableChunk.freeze] method starts creating the elided
+		 * [freeze][Chunk.freeze] method starts creating the elided
 		 * variables of its continuation.
 		 *
 		 * @param dump
@@ -392,7 +391,7 @@ class RegisterDumpDescriptor private constructor(
 
 		/**
 		 * Answer an empty register dump that uses the given fallback entry
-		 * point into the [DefaultL1Chunk].
+		 * point into the [L1Chunk].
 		 */
 		fun emptyRegisterDump(fallbackEntryPoint: Int) =
 			emptyRegisterDumps[fallbackEntryPoint + 1]!!

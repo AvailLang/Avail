@@ -40,7 +40,6 @@ import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionMeta
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.mostGeneralFunctionType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
@@ -49,11 +48,13 @@ import avail.interpreter.primitive.PrimitiveIsolated2
 /**
  * **Primitive:** Construct a [function][FunctionDescriptor] that conforms to
  * the specified [function][FunctionDescriptor]. When applied, it applies the
- * specified function and answers that function's result.
+ * specified function and answers that function's result.  Each call creates
+ * a new raw function, and raw functions are compared by identity, so this
+ * primitive is not folded.
  */
 @Suppress("unused")
 object P_CreateStubFunction
-	: PrimitiveIsolated2(CannotFail, CanInline), Foldable
+	: PrimitiveIsolated2(CannotFail, CanInline)
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

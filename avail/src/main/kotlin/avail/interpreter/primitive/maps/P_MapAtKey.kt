@@ -50,17 +50,17 @@ import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
 import avail.exceptions.AvailErrorCode.E_KEY_NOT_FOUND
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Look up the key in the [map][A_Map], answering the
  * corresponding value.
  */
 @Suppress("unused")
-object P_MapAtKey : PrimitiveIsolated2(CanInline), Foldable
+object P_MapAtKey : PrimitiveIsolated2(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

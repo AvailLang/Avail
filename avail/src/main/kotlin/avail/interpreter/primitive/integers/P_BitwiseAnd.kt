@@ -65,9 +65,7 @@ import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.u32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.wholeNumbers
 import avail.dispatch.TestForConstantsDecisionStep
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
-import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2ReadIntOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.dispatch.L2_MULTIWAY_JUMP
@@ -75,11 +73,11 @@ import avail.interpreter.levelTwo.operation.dispatch.ShiftedHashSplitter
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.BitOperation.And
 import avail.interpreter.levelTwo.register.INTEGER_KIND
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
 import avail.interpreter.primitive.general.P_Hash
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2CallSite
@@ -97,7 +95,7 @@ import avail.utility.notNullAnd
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */
 @Suppress("unused")
-object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Foldable
+object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -196,6 +194,7 @@ object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 			callSite.useAnswer(boxedConstant(bound.lowerBound))
 			return true
 		}
+		if (tryIdentities(arguments[0], arguments[1], callSite)) return true
 		val (range1, range2) = argumentTypes
 		// Check if one value (x) is bounded to n bits and the other (y) is a
 		// mask consisting of at least those n lowest bits.  In that event, the
@@ -243,49 +242,80 @@ object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 		}
 	}
 
-	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
+	/**
+	 * Answer by the identities `x & 0 = 0`, `0 & y = 0`, and `x & x = x`, or
+	 * by masking an [i63] value with a nonnegative constant in unboxed form,
+	 * and answer whether any of these applied.
+	 *
+	 * @receiver
+	 *   The [L2GeneratorInterface] on which to emit code.
+	 * @param x
+	 *   The first argument.
+	 * @param y
+	 *   The second argument.
+	 * @param callSite
+	 *   The [L2CallSite] of the call or run.
+	 * @return
+	 *   Whether code was generated.
+	 */
+	private fun L2GeneratorInterface.tryIdentities(
+		x: L2ReadBoxedOperand,
+		y: L2ReadBoxedOperand,
+		callSite: L2CallSite
+	): Boolean
 	{
-		val (x, y) = arguments.elements
 		when
 		{
 			// x & 0 = 0
 			y.constantOrNull.notNullAnd { equalsInt(0) } ->
-				moveConstant(zero, result.semanticValues())
+				callSite.useConstantAnswer(zero)
 			// 0 & y = 0
 			x.constantOrNull.notNullAnd { equalsInt(0) } ->
-				moveConstant(zero, result.semanticValues())
+				callSite.useConstantAnswer(zero)
 			// x & x = x
 			currentManifest.isEquivalentSemanticValue(
 				x.semanticValue(), y.semanticValue()
-			) -> move(x.semanticValue(), result.semanticValues())
+			) -> callSite.useAnswer(x)
 			// x & k, where x ∈ i63 & k ≥ 0, -> x & (k & maxLong)
 			x.restriction.type.isSubtypeOf(i63)
-				&& y.constantOrNull.notNullAnd { greaterOrEqual(zero) }
-			-> +L2_BIT_LOGIC_OP(
-				And,
-				readIntNoFail(x.semanticValue()),
-				unboxedIntConstant(
-					y.constantOrNull!!.bitwiseAnd(
-						i63.upperBound,
-						true
-					).extractLong),
-				intWrite(result.semanticValues(), x.restriction))
+				&& y.constantOrNull.notNullAnd { greaterOrEqual(zero) } ->
+				maskedAnd(x, y.constantOrNull!!, callSite)
 			// k & y, where y ∈ i63 & k ≥ 0, -> (k & maxLong) & y
 			y.restriction.type.isSubtypeOf(i63)
-				&& x.constantOrNull.notNullAnd { greaterOrEqual(zero) }
-			-> +L2_BIT_LOGIC_OP(
-				And,
-				readIntNoFail(y.semanticValue()),
-				unboxedIntConstant(
-					x.constantOrNull!!.bitwiseAnd(
-						i63.upperBound,
-						true
-					).extractLong),
-				intWrite(result.semanticValues(), y.restriction))
-			else -> emitExpandedInfalliblePrimitive(arguments, result)
+				&& x.constantOrNull.notNullAnd { greaterOrEqual(zero) } ->
+				maskedAnd(y, x.constantOrNull!!, callSite)
+			else -> return false
 		}
+		return true
+	}
+
+	/**
+	 * Answer the bitwise and of an [i63] value and a nonnegative constant,
+	 * computed in unboxed form with the constant masked to 63 bits, which
+	 * leaves the answer unchanged.
+	 *
+	 * @receiver
+	 *   The [L2GeneratorInterface] on which to emit code.
+	 * @param value
+	 *   The argument known to be in [i63].
+	 * @param constant
+	 *   The other argument, a nonnegative constant.
+	 * @param callSite
+	 *   The [L2CallSite] of the call or run.
+	 */
+	private fun L2GeneratorInterface.maskedAnd(
+		value: L2ReadBoxedOperand,
+		constant: AvailObject,
+		callSite: L2CallSite)
+	{
+		val answer = newTemp("masked and")
+		+L2_BIT_LOGIC_OP(
+			And,
+			readIntNoFail(value.semanticValue()),
+			unboxedIntConstant(
+				constant.bitwiseAnd(i63.upperBound, true).extractLong),
+			intWrite(setOf(answer), value.restriction))
+		callSite.useAnswer(readBoxed(answer))
 	}
 
 	/**

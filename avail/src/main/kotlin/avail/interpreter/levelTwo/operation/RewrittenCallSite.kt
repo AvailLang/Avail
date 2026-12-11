@@ -32,14 +32,19 @@
 package avail.interpreter.levelTwo.operation
 
 import avail.descriptor.representation.A_BasicObject
+import avail.descriptor.representation.A_RawFunction.Companion.returnTypeIfPrimitiveFails
 import avail.descriptor.representation.A_Type.Companion.returnType
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
 import avail.interpreter.levelTwo.operand.L2PcOperand
+import avail.interpreter.levelTwo.operand.L2PcVectorOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.bottomRestriction
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
+import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2Generator.Companion.edgeTo
@@ -67,12 +72,14 @@ import avail.optimizer.reoptimizer.L2Regenerator
  * @property calledFunction
  *   The function that the call invokes, as read at the call.
  * @property result
- *   The call's write of its result.
+ *   The call's write of its result, or `null` if the call cannot return (see
+ *   [L2_INVOKE.canReturn]), in which case no answer can reach it.
  * @property returningFunction
  *   The call's write of the function that returned its result, if the result
  *   must be checked (see [L2_INVOKE.returningFunction]).
  * @property ifReturn
- *   The call's edge for a normal return.
+ *   The call's edge for a normal return, or `null` if the call cannot
+ *   return.
  * @property offramp
  *   A function that answers a new edge to the call's reification path, for
  *   each nested call that may reify.
@@ -82,9 +89,9 @@ import avail.optimizer.reoptimizer.L2Regenerator
 internal class RewrittenCallSite(
 	override val generator: L2GeneratorInterface,
 	override val calledFunction: L2ReadBoxedOperand,
-	private val result: L2WriteBoxedOperand,
+	private val result: L2WriteBoxedOperand?,
 	private val returningFunction: L2WriteBoxedVectorOperand,
-	private val ifReturn: L2PcOperand,
+	private val ifReturn: L2PcOperand?,
 	private val offramp: () -> L2PcOperand
 ) : L2CallSite
 {
@@ -92,7 +99,7 @@ internal class RewrittenCallSite(
 		answer: L2ReadBoxedOperand,
 		calledFunction: L2ReadBoxedOperand?
 	) = generator.run {
-		if (answer.type.isBottom)
+		if (answer.type.isBottom || result === null || ifReturn === null)
 		{
 			// The VM says the answer cannot actually be produced.
 			addUnreachableCode()
@@ -116,19 +123,98 @@ internal class RewrittenCallSite(
 	override fun useConstantAnswer(constantAnswer: A_BasicObject) =
 		generator.run {
 			if (!currentlyReachable()) return@run
+			if (result === null || ifReturn === null)
+			{
+				// The VM says the call cannot return.
+				addUnreachableCode()
+				return@run
+			}
 			moveConstant(constantAnswer, result.semanticValues())
 			jumpTo(ifReturn.targetBlock())
 		}
 
-	/** What the call promises about its answer, as its result says. */
+	/**
+	 * What the call promises about its answer, as its result says, or
+	 * [bottomRestriction] if it cannot return.
+	 */
 	override val answerRestriction: TypeRestriction
-		get() = result.restriction()
+		get() = result?.restriction() ?: bottomRestriction
 
+	/** A call may fail unless its argument types rule failure out. */
+	override val cannotFail: Boolean get() = false
+
+	/**
+	 * Run the primitive directly where it cannot fail for these arguments
+	 * (see [Primitive.tryToGenerateGeneralPrimitiveInvocation]), and
+	 * otherwise invoke the function.  Neither may generate code in place
+	 * again unless [canExpand] says so.  The run's answer is narrowed to the
+	 * [answerRestriction] known along this path, just as the invocation's
+	 * result would be.
+	 */
 	override fun generateFallback(
 		arguments: List<L2ReadBoxedOperand>,
-		answerRestriction: TypeRestriction
+		answerRestriction: TypeRestriction,
+		canExpand: Boolean
 	): Unit = generator.run {
-		+nestedInvoke(calledFunction, arguments, answerRestriction, false)
+		val rawFunction = determineRawFunction(calledFunction)!!
+		val primitive = rawFunction.codePrimitive()!!
+		val narrowingSite = object : L2CallSite by this@RewrittenCallSite
+		{
+			override fun useAnswer(
+				answer: L2ReadBoxedOperand,
+				calledFunction: L2ReadBoxedOperand?)
+			{
+				val semanticValue = answer.semanticValue()
+				val narrowed = currentManifest.restrictionFor(semanticValue)
+					.intersection(answerRestriction)
+				if (narrowed.type.isBottom)
+				{
+					addUnreachableCode()
+					return
+				}
+				currentManifest.setRestriction(semanticValue, narrowed)
+				this@RewrittenCallSite.useAnswer(
+					readBoxed(semanticValue), calledFunction)
+			}
+		}
+		val ran = primitive.run {
+			tryToGenerateGeneralPrimitiveInvocation(
+				rawFunction,
+				arguments,
+				arguments.map { it.type },
+				narrowingSite,
+				canExpand)
+		}
+		if (!ran)
+		{
+			+nestedInvoke(
+				calledFunction, arguments, answerRestriction, canExpand)
+		}
+	}
+
+	/**
+	 * Invoke the function without running its primitive in place, since the
+	 * primitive would fail here.  The answer is narrowed to what the code for
+	 * a failed primitive answers, and if that code cannot return, neither can
+	 * the invocation (see [L2_INVOKE.canReturn]).
+	 */
+	override fun generateFailureFallback(
+		arguments: List<L2ReadBoxedOperand>
+	): Unit = generator.run {
+		val rawFunction = determineRawFunction(calledFunction)!!
+		assert(rawFunction.codePrimitive() is Foldable) {
+			"only a foldable primitive's failure is sure to recur"
+		}
+		val failureType = rawFunction.returnTypeIfPrimitiveFails
+		val canReturn = result !== null
+			&& !result.restriction().intersectionWithType(failureType)
+				.type.isBottom
+		+nestedInvoke(
+			calledFunction,
+			arguments,
+			restrictionForType(failureType),
+			false,
+			canReturn)
 	}
 
 	override fun generateGeneralFunctionInvocation(
@@ -152,6 +238,10 @@ internal class RewrittenCallSite(
 	 * @param canExpand
 	 *   Whether the function's primitive may generate code in place of the
 	 *   invocation (see [L2_INVOKE.canExpand]).
+	 * @param canReturn
+	 *   Whether the invocation can return, which it cannot if the function's
+	 *   type says so.  One that cannot has no result and no return edge (see
+	 *   [L2_INVOKE.canReturn]).
 	 * @return
 	 *   The new [L2_INVOKE], not yet added to the graph.
 	 */
@@ -159,28 +249,41 @@ internal class RewrittenCallSite(
 		functionToCall: L2ReadBoxedOperand,
 		arguments: List<L2ReadBoxedOperand>,
 		answerRestriction: TypeRestriction,
-		canExpand: Boolean
+		canExpand: Boolean,
+		canReturn: Boolean = true
 	): L2_INVOKE = generator.run {
+		val returnType = functionToCall.type.returnType
+		if (!canReturn
+			|| result === null
+			|| ifReturn === null
+			|| returnType.isVacuousType)
+		{
+			return@run L2_INVOKE(
+				functionToCall,
+				L2ReadBoxedVectorOperand(arguments),
+				L2ArbitraryConstantOperand(canExpand),
+				L2WriteBoxedVectorOperand(emptyList()),
+				L2WriteBoxedVectorOperand(emptyList()),
+				L2PcVectorOperand(emptyList()),
+				offramp())
+		}
 		// The nested function's answer is the call's answer, so it must be at
 		// least as strong as what the call promised, and as what is known
 		// about the answer along this path.
-		val returnType = functionToCall.type.returnType
-		val promised = result.restriction().intersection(answerRestriction)
-		val restriction = when
-		{
-			returnType.isBottom -> promised
-			else -> promised.intersectionWithType(returnType)
-		}
+		val restriction = result.restriction()
+			.intersection(answerRestriction)
+			.intersectionWithType(returnType)
 		L2_INVOKE(
 			functionToCall,
 			L2ReadBoxedVectorOperand(arguments),
 			L2ArbitraryConstantOperand(canExpand),
-			boxedWrite(result.semanticValues(), restriction),
+			L2WriteBoxedVectorOperand(
+				listOf(boxedWrite(result.semanticValues(), restriction))),
 			L2WriteBoxedVectorOperand(
 				returningFunction.elements.map { write ->
 					boxedWrite(write.semanticValues(), write.restriction())
 				}),
-			edgeTo(ifReturn.targetBlock()),
+			L2PcVectorOperand(listOf(edgeTo(ifReturn.targetBlock()))),
 			offramp())
 	}
 

@@ -160,7 +160,6 @@ class L2_MULTIPLY_INT_BY_INT(
 			listOf(multiplicand to multiplier, multiplier to multiplicand))
 		{
 			// Look for it having the form (y / x) * x.
-			currentManifest.equivalentSemanticValue(a.semanticValue())
 			val divisions = currentManifest
 				.semanticValueToSynonym(a.semanticValue())
 				.semanticValues()

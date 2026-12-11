@@ -48,10 +48,10 @@ import avail.exceptions.AvailErrorCode.E_INCORRECT_ARGUMENT_TYPE
 import avail.exceptions.AvailErrorCode.E_KEY_NOT_FOUND
 import avail.exceptions.AvailErrorCode.E_SUBSCRIPT_OUT_OF_BOUNDS
 import avail.exceptions.AvailException
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated3
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Replace the value at the location indicated by the path
@@ -60,7 +60,7 @@ import avail.interpreter.primitive.PrimitiveIsolated3
  * @author Rich &lt;rich@availlang.org&gt;
  */
 @Suppress("unused")
-object P_MapReplacingNAryKey : PrimitiveIsolated3(CanInline), Foldable
+object P_MapReplacingNAryKey : PrimitiveIsolated3(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

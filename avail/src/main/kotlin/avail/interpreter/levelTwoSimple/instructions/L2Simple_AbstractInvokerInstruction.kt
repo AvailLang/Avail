@@ -44,12 +44,12 @@ import avail.descriptor.types.PrimitiveTypeDescriptor
 import avail.descriptor.variables.VariableDescriptor
 import avail.exceptions.MethodDefinitionException
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset.Companion.REIFY_NOW
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
 import avail.interpreter.levelTwoSimple.instructions.registers.Write
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL
 
 /**
  * An abstract class for instructions whose primary purpose is to invoke some

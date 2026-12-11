@@ -47,9 +47,9 @@ import kotlin.reflect.KProperty
  * [Int] property [PackedBits.packedBits] that `C` inherits.
  */
 interface BitFlag<F>
-where
-	F: BitFlag<F>,
-	F: Enum<F>
+	where
+		F: BitFlag<F>,
+		F: Enum<F>
 {
 	operator fun getValue(
 		thisRef: PackedBits<F>,

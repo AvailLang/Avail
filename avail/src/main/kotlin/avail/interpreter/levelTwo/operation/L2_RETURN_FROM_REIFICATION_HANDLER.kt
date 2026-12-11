@@ -32,9 +32,9 @@
 package avail.interpreter.levelTwo.operation
 
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.STACK_REIFIER
-import avail.interpreter.levelTwo.L2Chunk
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.WritesHiddenVariable
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
@@ -42,7 +42,7 @@ import avail.optimizer.jvm.JVMTranslator
 import org.objectweb.asm.Opcodes
 
 /**
- * Return from the reification clause of the current [L2Chunk].  This
+ * Return from the reification clause of the current [Chunk].  This
  * clause was invoked when a request for reification was detected inside an
  * invocation instruction.  The operand supplies a sequence of continuations
  * (each with nil callers), in the order in which the corresponding non-inlined

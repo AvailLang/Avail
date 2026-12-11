@@ -126,7 +126,7 @@ object P_GetGlobalVariableValue : Primitive1(
 		// While it would be the correct value, it wouldn't trigger the fast
 		// loader suppression necessary to indicate that an unstable global
 		// constant had been accessed, and a new global constant initialization
-		// running this L2Chunk wouldn't be flagged correctly as also unstable.
+		// running this chunk wouldn't be flagged correctly as also unstable.
 		if (variable.isInitializedWriteOnceVariable &&
 			variable.valueWasStablyComputed)
 		{

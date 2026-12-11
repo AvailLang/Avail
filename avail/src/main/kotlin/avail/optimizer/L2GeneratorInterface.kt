@@ -32,17 +32,16 @@
 
 package avail.optimizer
 
+import avail.descriptor.numbers.IntegerDescriptor.Companion.fromInt
 import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_ChunkDependable
 import avail.descriptor.representation.A_Function
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.declarationNames
 import avail.descriptor.representation.A_RawFunction.Companion.numArgs
-import avail.descriptor.representation.A_RawFunction.Companion.numOuters
 import avail.descriptor.representation.A_RawFunction.Companion.outerTypeAt
 import avail.descriptor.representation.A_String.Companion.asNativeString
 import avail.descriptor.representation.A_Tuple.Companion.tupleAt
-import avail.descriptor.representation.A_Tuple.Companion.tupleSize
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.argsTupleType
 import avail.descriptor.representation.A_Type.Companion.typeAtIndex
@@ -50,10 +49,8 @@ import avail.descriptor.representation.AvailObject
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
-import avail.interpreter.levelTwo.operand.L2CommentOperand
-import avail.interpreter.levelTwo.operand.L2IntImmediateOperand
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
@@ -71,15 +68,14 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.RestrictionFlagEncodin
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_EXIT_FREEZE
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
-import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW
 import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_KIND_OF_OBJECT
 import avail.interpreter.levelTwo.operation.L2_MOVE
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
-import avail.interpreter.levelTwo.operation.L2_MOVE_OUTER_VARIABLE
 import avail.interpreter.levelTwo.operation.L2_PHI
+import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_STRIP_MANIFEST
 import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.interpreter.levelTwo.operation.NumericComparator
@@ -94,8 +90,11 @@ import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.levelTwo.register.RegisterKind
 import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive
+import avail.interpreter.primitive.Stable
 import avail.interpreter.primitive.controlflow.P_RestartContinuationWithArguments
 import avail.interpreter.primitive.functions.P_CloseFunction
+import avail.interpreter.primitive.functions.P_FunctionOuter
+import avail.interpreter.primitive.semanticInvocation
 import avail.interpreter.primitive.tuples.P_CreateTuple
 import avail.optimizer.L2ControlFlowGraph.Zone
 import avail.optimizer.L2Generator.Companion.backEdgeTo
@@ -152,7 +151,7 @@ interface L2GeneratorInterface : L2Visualizable
 		/**
 		 * The initial block of the control flow graph, which is where the
 		 * control flow implicitly starts when the [A_Function] underlying the
-		 * [L2Chunk] is ultimately invoked.
+		 * [Chunk] is ultimately invoked.
 		 */
 		START,
 
@@ -192,6 +191,15 @@ interface L2GeneratorInterface : L2Visualizable
 	 * currently taking place.
 	 */
 	var isGeneratingRetroactively: Boolean
+
+	/**
+	 * Print the message that the given function produces, if this generator
+	 * is tracing.  By default it is not.
+	 *
+	 * @param message
+	 *   What produces the message, which is only run when tracing.
+	 */
+	fun trace(message: () -> String) = Unit
 
 	/**
 	 * Create an [L2BasicBlock], and mark it as used for reification.
@@ -841,8 +849,8 @@ interface L2GeneratorInterface : L2Visualizable
 	 *
 	 * The arguments are first narrowed to the types the raw function accepts,
 	 * since the primitive only runs if they satisfy them.  Then, in order:
-	 *  * a [Foldable] primitive whose invocation is already known reuses it,
-	 *  * a foldable primitive with constant arguments is folded,
+	 *  * a [Stable] primitive whose invocation is already known reuses it,
+	 *  * a [Foldable] primitive with constant arguments is folded,
 	 *  * the primitive generates its own code in place of the call (see
 	 *    [Primitive.tryToGenerateSpecialPrimitiveInvocation]), if
 	 *    [canExpand], or
@@ -888,7 +896,7 @@ interface L2GeneratorInterface : L2Visualizable
 			readBoxed(semanticValue)
 		}
 		val narrowedTypes = narrowedArguments.map { it.type }
-		if (primitive is Foldable)
+		if (primitive is Stable)
 		{
 			// Reuse an equivalent invocation that is already known.
 			val invocation = primitive.semanticInvocation(
@@ -898,6 +906,9 @@ interface L2GeneratorInterface : L2Visualizable
 				callSite.useAnswer(readBoxed(invocation))
 				return true
 			}
+		}
+		if (primitive is Foldable)
+		{
 			// Fold it, if every argument is a constant.
 			val constants = narrowedArguments.mapNotNull { it.constantOrNull }
 			val interpreter = Interpreter.currentOrNull()
@@ -1009,11 +1020,12 @@ interface L2GeneratorInterface : L2Visualizable
 	 * Answer a read of the outer value at the given index of the function in
 	 * the given register, generating whatever it takes to produce it.  If the
 	 * function is a constant, so is the outer.  If it was closed here (see
-	 * [P_CloseFunction.closingIn]) and the value it captured is still live or
-	 * constant, that value is read, and the function might never have to be
+	 * [P_CloseFunction.capturedOuterIn]) and the value it captured can be
+	 * produced, that value is read, and the function might never have to be
 	 * created at all.  This is what lets a callee embedded by [L2Inliner]
 	 * read its outers straight from the caller's values.  Otherwise the outer
-	 * is extracted from the function at runtime.
+	 * (see [P_FunctionOuter.outerOf]) is read if it is already known, or else
+	 * extracted from the function at runtime.
 	 *
 	 * @param functionRead
 	 *   The register holding the function.
@@ -1034,7 +1046,17 @@ interface L2GeneratorInterface : L2Visualizable
 		currentManifest.constantOrNullFor(function)?.let { constant ->
 			return boxedConstant(constant.outerVarAt(outerIndex))
 		}
-		capturedOuterOrNull(function, outerIndex)?.let { return it }
+		val outer =
+			P_FunctionOuter.outerOf(currentManifest, function, outerIndex)
+		P_FunctionOuter
+			.knownEqualValueIn(outer.argumentSemanticValues, currentManifest)
+			?.takeIf(currentManifest::isProducible)
+			?.let { return readBoxed(it) }
+		if (currentManifest.hasSemanticValue(outer)
+			&& currentManifest.isProducible(outer))
+		{
+			return readBoxed(outer)
+		}
 		// Extract the value from the actual function, which is guaranteed to
 		// have the strengthened type.
 		var restriction = restrictionForType(outerType)
@@ -1049,67 +1071,13 @@ interface L2GeneratorInterface : L2Visualizable
 			// An immutable function has immutable captured outers.
 			restriction = restriction.withFlag(IMMUTABLE_FLAG)
 		}
-		val tempWrite = boxedWriteTemp("outer #$outerIndex", restriction)
-		+L2_MOVE_OUTER_VARIABLE(
-			L2CommentOperand(outerName(rawFunction, outerIndex)),
-			L2IntImmediateOperand(outerIndex),
-			functionRead,
-			tempWrite)
-		return readBoxed(tempWrite)
-	}
-
-	/**
-	 * Answer a read of the value that the function with the given
-	 * [L2SemanticValue] captured as the outer at the given index, if the
-	 * function was closed here (see [P_CloseFunction.closingIn]) and that
-	 * value is still live or constant.  Otherwise answer `null`.
-	 *
-	 * @param function
-	 *   The [L2SemanticValue] of the function.
-	 * @param outerIndex
-	 *   The one-based index of the outer.
-	 * @return
-	 *   A read of the captured value, or `null`.
-	 */
-	fun capturedOuterOrNull(
-		function: L2SemanticValue,
-		outerIndex: Int
-	): L2ReadBoxedOperand?
-	{
-		val closing = P_CloseFunction.closingIn(currentManifest, function)
-			?: return null
-		val outer = closing.argumentSemanticValues[outerIndex]
-		return when
-		{
-			currentManifest.hasLiveSemanticValue(outer, BOXED_KIND) ->
-				readBoxed(outer)
-			else -> currentManifest.constantOrNullFor(outer)
-				?.let(::boxedConstant)
-		}
-	}
-
-	/**
-	 * Answer the name that the given raw function declares for the outer at
-	 * the given index, for annotating an extraction of it, or an empty string
-	 * if the raw function is not known or declares no name for it.
-	 *
-	 * @param rawFunction
-	 *   The [A_RawFunction] that declares the outer, or `null`.
-	 * @param outerIndex
-	 *   The one-based index of the outer.
-	 * @return
-	 *   The outer's name, or an empty string.
-	 */
-	private fun outerName(rawFunction: A_RawFunction?, outerIndex: Int): String
-	{
-		rawFunction ?: return ""
-		val allNames = rawFunction.declarationNames
-		val nameIndex = allNames.tupleSize - rawFunction.numOuters + outerIndex
-		return when (nameIndex <= allNames.tupleSize)
-		{
-			true -> allNames.tupleAt(nameIndex).asNativeString()
-			else -> ""
-		}
+		val write = boxedWrite(outer, restriction)
+		+L2_RUN_INFALLIBLE_PRIMITIVE(
+			P_FunctionOuter,
+			L2ReadBoxedVectorOperand(
+				listOf(functionRead, boxedConstant(fromInt(outerIndex)))),
+			write)
+		return readBoxed(write)
 	}
 
 	/**
@@ -1123,7 +1091,7 @@ interface L2GeneratorInterface : L2Visualizable
 	fun addContingentValue(contingentValue: A_ChunkDependable)
 
 	/**
-	 * Generate a [Level&#32;Two&#32;chunk][L2Chunk] from the control flow
+	 * Generate a [Level&#32;Two&#32;chunk][Chunk] from the control flow
 	 * graph, install it, and return it.
 	 *
 	 * @param code
@@ -1131,12 +1099,12 @@ interface L2GeneratorInterface : L2Visualizable
 	 * @param inlinableGraph
 	 *   The [L2Optimizer.inlinableGraph] for the chunk to keep, or `null`.
 	 * @return
-	 *   The [L2Chunk] that was created and installed.
+	 *   The [Chunk] that was created and installed.
 	 */
 	fun createChunk(
 		code: A_RawFunction,
 		inlinableGraph: L2ControlFlowGraph?
-	): L2Chunk
+	): Chunk
 
 	/**
 	 * Given an [L2ReadBoxedOperand] that will hold a tuple and a fixed index
@@ -1274,11 +1242,12 @@ interface L2GeneratorInterface : L2Visualizable
 
 	/**
 	 * Answer a suitable instruction to add to indicate the code at the current
-	 * position should not be reachable due to an impossible constraint.  Note
-	 * that we normally use an [L2_IMPOSSIBLE_CODE], but if we're in the middle
-	 * of generating code retroactively before an existing edge, we must not
-	 * destroy that edge, so use an [L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW]
-	 * which doesn't itself alter control flow.
+	 * position should not be reachable due to an impossible constraint.  We
+	 * normally use an [L2_IMPOSSIBLE_CODE], which ends the current block.
+	 * That includes code generated retroactively before an existing edge,
+	 * since the instruction that leads along the edge has been set aside
+	 * during that generation, and is removed afterward along with the edge
+	 * (see [L2Generator.generateRetroactivelyBeforeEdge]).
 	 *
 	 * If the current block is behind a
 	 * [reachability barrier][L2BasicBlock.isBehindReachabilityBarrier], such
@@ -1288,7 +1257,6 @@ interface L2GeneratorInterface : L2Visualizable
 	 */
 	fun impossibleCodeInstruction(): L2Instruction = when
 	{
-		isGeneratingRetroactively -> L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW()
 		currentBlockOrNull().notNullAnd { isBehindReachabilityBarrier } ->
 			L2_UNREACHABLE_CODE()
 		else -> L2_IMPOSSIBLE_CODE()

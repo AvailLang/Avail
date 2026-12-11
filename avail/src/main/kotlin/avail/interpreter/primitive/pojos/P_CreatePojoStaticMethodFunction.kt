@@ -65,6 +65,7 @@ import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive3
 import avail.interpreter.primitive.PrimitiveHelper.lookupMethod
 import avail.interpreter.primitive.PrimitiveHelper.rawPojoInvokerFunctionFromFunctionType
+import avail.interpreter.primitive.Stable
 import avail.utility.Mutable
 import avail.utility.cast
 import java.lang.reflect.Method
@@ -79,9 +80,11 @@ import java.util.WeakHashMap
  * parameter types. If the return value has a preferred Avail surrogate type,
  * then marshal the value to the surrogate type prior to answering it.
  *
- *
  * Should the Java method raise an exception, re-raise it within Avail as a
  * pojo exception.
+ *
+ * It is [Foldable] but not [Stable], since each call creates a new raw
+ * function, and raw functions are compared by identity.
  *
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */

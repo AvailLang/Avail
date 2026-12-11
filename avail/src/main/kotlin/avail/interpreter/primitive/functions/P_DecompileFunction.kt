@@ -42,7 +42,6 @@ import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.mostGeneralFunctionType
 import avail.descriptor.types.PhraseTypeDescriptor.PhraseKind.BLOCK_PHRASE
 import avail.interpreter.levelOne.L1Decompiler.Companion.decompile
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
@@ -50,12 +49,13 @@ import avail.interpreter.primitive.PrimitiveIsolated1
 
 /**
  * **Primitive:** Answer a [phrase][BlockPhraseDescriptor] that represents the
- * decompiled [function][FunctionDescriptor].
+ * decompiled [function][FunctionDescriptor].  Each call answers a new phrase,
+ * and phrases are compared by identity, so this primitive is not folded.
  *
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */
 @Suppress("unused")
-object P_DecompileFunction : PrimitiveIsolated1(CanInline, CannotFail), Foldable
+object P_DecompileFunction : PrimitiveIsolated1(CanInline, CannotFail)
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

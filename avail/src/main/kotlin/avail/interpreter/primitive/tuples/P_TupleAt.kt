@@ -74,12 +74,13 @@ import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_AT_NO_FAIL
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_CODEPOINT_AT_NO_FAIL
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_LONG_AT_NO_FAIL
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_SIZE
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
 import avail.interpreter.primitive.characters.P_CharacterCodePoint
+import avail.interpreter.primitive.semanticInvocation
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2ControlFlowGraph.ZoneType
 import avail.optimizer.L2Generator.Companion.edgeTo
@@ -91,7 +92,7 @@ import java.lang.Integer.MAX_VALUE
  * **Primitive:** Look up an element in the [tuple][TupleDescriptor].
  */
 @Suppress("unused")
-object P_TupleAt : PrimitiveIsolated2(CanInline), Foldable
+object P_TupleAt : PrimitiveIsolated2(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -247,8 +248,8 @@ object P_TupleAt : PrimitiveIsolated2(CanInline), Foldable
 			startBlock(outOfBounds)
 			if (currentlyReachable())
 			{
-				// The failure path can be reached.
-				callSite.generateFallback(arguments)
+				// The subscript is out of bounds, so the primitive fails.
+				callSite.generateFailureFallback(arguments)
 			}
 			return true
 			// We failed the dynamic range check, so fall back to a regular call

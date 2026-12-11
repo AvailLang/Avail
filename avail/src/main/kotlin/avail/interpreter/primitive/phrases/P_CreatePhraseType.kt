@@ -42,11 +42,11 @@ import avail.descriptor.types.InstanceMetaDescriptor.Companion.topMeta
 import avail.descriptor.types.PhraseTypeDescriptor
 import avail.descriptor.types.PhraseTypeDescriptor.PhraseKind
 import avail.descriptor.types.PhraseTypeDescriptor.PhraseKind.PARSE_PHRASE
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Create a variation of a
@@ -56,7 +56,7 @@ import avail.interpreter.primitive.PrimitiveIsolated2
 @Suppress("unused")
 object P_CreatePhraseType : PrimitiveIsolated2(
 	CanInline,
-	CannotFail), Foldable
+	CannotFail), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

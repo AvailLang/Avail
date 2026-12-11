@@ -35,8 +35,8 @@ import avail.descriptor.representation.A_Type.Companion.returnType
 import avail.descriptor.representation.AvailObject
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive
+import avail.interpreter.primitive.Stable
 import avail.interpreter.primitive.general.P_ExtractTagOrdinal
 import avail.optimizer.ValueClass
 import avail.optimizer.manifest.L2ValueManifest
@@ -51,30 +51,31 @@ import avail.utility.cast
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  *
- * @constructor
- * Create a new `L2SemanticPrimitiveInvocation` semantic value.
+ * Only a [Stable] primitive can be named this way, since equivalent
+ * invocations share one result.  The constructor is private, and the only way
+ * to create one is the companion's [invoke][Companion.invoke], whose type
+ * parameter is bounded by both [Primitive] and [Stable].
  *
- * @property foldable
- *   The [Foldable] primitive whose invocation is being represented.  Only a
- *   foldable primitive can be named this way, which the type guarantees.
+ * @property primitive
+ *   The [Stable] [Primitive] whose invocation is being represented.
  * @property argumentSemanticValues
  *   The [List] of [L2SemanticValue]s that represent the arguments to the
  *   invocation of the primitive.
- * @param foldable
- *   The primitive whose invocation is being represented.
+ *
+ * @constructor
+ * Create a new `L2SemanticPrimitiveInvocation` semantic value.
+ *
+ * @param primitive
+ *   The stable primitive whose invocation is being represented.
  * @param argumentSemanticValues
  *   The semantic values supplied as arguments.
  */
 class L2SemanticPrimitiveInvocation
-internal constructor(
-	val foldable: Foldable,
+private constructor(
+	val primitive: Primitive,
 	val argumentSemanticValues: List<L2SemanticValue>
-) : L2SemanticValue(
-	computeHash(foldable.thisPrimitive, argumentSemanticValues))
+) : L2SemanticValue(computeHash(primitive, argumentSemanticValues))
 {
-	/** The [Primitive] whose invocation is being represented. */
-	val primitive: Primitive get() = foldable.thisPrimitive
-
 	override fun equalsSemanticValue(other: L2SemanticValue) =
 		(other is L2SemanticPrimitiveInvocation
 			&& primitive === other.primitive
@@ -97,7 +98,8 @@ internal constructor(
 		{
 			return this
 		}
-		return L2SemanticPrimitiveInvocation(foldable, newArguments.cast())
+		// The primitive was proven stable when this invocation was created.
+		return L2SemanticPrimitiveInvocation(primitive, newArguments.cast())
 	}
 
 	override fun makeShared()
@@ -106,8 +108,7 @@ internal constructor(
 	}
 
 	override val defaultRestriction: TypeRestriction
-		get() = restrictionForType(
-			primitive.blockTypeRestriction().returnType)
+		get() = primitive.defaultRestrictionFor(argumentSemanticValues)
 
 	override val primaryVisualSortKey get() =
 		PrimaryVisualSortKey.PRIMITIVE_INVOCATION
@@ -125,6 +126,30 @@ internal constructor(
 
 	companion object
 	{
+		/**
+		 * Create a semantic value representing the result of invoking the
+		 * given stable primitive with the given argument semantic values.
+		 *
+		 * @param primitive
+		 *   The primitive whose invocation is being represented, which must
+		 *   be both a [Primitive] and [Stable].
+		 * @param argumentSemanticValues
+		 *   The semantic values supplied as arguments.
+		 * @return
+		 *   The new [L2SemanticPrimitiveInvocation].
+		 */
+		operator fun <P> invoke(
+			primitive: P,
+			argumentSemanticValues: List<L2SemanticValue>
+		): L2SemanticPrimitiveInvocation
+			where
+				P: Primitive,
+				P: Stable
+		{
+			return L2SemanticPrimitiveInvocation(
+				primitive, argumentSemanticValues)
+		}
+
 		/**
 		 * Compute the permanent hash for this semantic value.
 		 *

@@ -103,6 +103,7 @@ import avail.interpreter.levelOne.L1Operation.L1_doPop
 import avail.interpreter.levelOne.L1Operation.L1_doPushLiteral
 import avail.interpreter.levelOne.L1Operation.L1_doPushLocal
 import avail.interpreter.levelTwo.L2Instruction
+import avail.interpreter.levelTwo.L2JVMChunk
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.dispatch.L2_EXTRACT_OBJECT_VARIANT_ID
@@ -110,11 +111,11 @@ import avail.interpreter.levelTwo.operation.dispatch.L2_MULTIWAY_JUMP
 import avail.interpreter.primitive.Primitive
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2Optimizer
+import java.io.StringReader
+import java.util.concurrent.LinkedBlockingQueue
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
-import java.io.StringReader
-import java.util.concurrent.SynchronousQueue
 
 /**
  * A helper class for setting up and running tests of features of the
@@ -123,6 +124,12 @@ import java.util.concurrent.SynchronousQueue
 class OptimizerTestHelper(
 	val testName: String)
 {
+	init
+	{
+		// Let the tests inspect the final graphs of the chunks they produce.
+		L2JVMChunk.retainFinalGraphs = true
+	}
+
 	/**
 	 * A simple [L1InstructionWriter] variant that allows instructions to be
 	 * added via [L1Operation] function calls.
@@ -489,18 +496,26 @@ class OptimizerTestHelper(
 		{
 			stringFrom("Executing function for executeRawFunction().")
 		}
-		val queue = SynchronousQueue<AvailObject>()
+		// Unbounded, so that neither an internal failure nor the fiber's own
+		// completion ever waits for the other to be taken.
+		val queue = LinkedBlockingQueue<AvailObject>()
 		var error: Throwable? = null
 		// An internal failure - a blown assertion in the optimizer, say - is
 		// reported through this hook on the fiber's own thread.  The fiber then
 		// separately terminates, and its failure continuation receives only a
 		// derived FiberTerminationException, whose stack says nothing about
 		// where the real problem was.  Capture the original here so it, and not
-		// the derivative, is what reaches the test framework.
+		// the derivative, is what reaches the test framework.  Some failures,
+		// such as reaching code the optimizer proved unreachable, leave the
+		// fiber unable to terminate at all, so the hook also ends the wait.
 		var internalError: Throwable? = null
 		val previousOnFailure = runtime.testHarnessOnFailure
 		runtime.testHarnessOnFailure = { throwable ->
-			if (internalError === null) internalError = throwable
+			if (internalError === null)
+			{
+				internalError = throwable
+				queue.put(nil)
+			}
 			previousOnFailure?.invoke(throwable)
 		}
 		fiber.setSuccessAndFailure(
@@ -734,8 +749,7 @@ class OptimizerTestHelper(
 		 */
 		fun assertSecondFollowsFirstDirectly(function: A_RawFunction)
 		{
-			val instructions = function.startingChunk.instructions
-				.filterIsInstance<L2Instruction>()
+			val instructions = function.finalL2Instructions
 			assertTrue(
 				instructions.any { it is L2_EXTRACT_OBJECT_VARIANT_ID },
 				"Expected a dispatch on the argument's variant")
@@ -850,7 +864,8 @@ class OptimizerTestHelper(
 	{
 		val reached = mutableSetOf<A_RawFunction>()
 		val visited = mutableSetOf<L2BasicBlock>()
-		val toVisit = ArrayDeque(listOf(invocation.ifReturn.targetBlock()))
+		val toVisit = ArrayDeque(
+			invocation.ifReturn.edges.map(L2PcOperand::targetBlock))
 		while (toVisit.isNotEmpty())
 		{
 			val block = toVisit.removeFirst()
@@ -873,3 +888,19 @@ class OptimizerTestHelper(
 		return reached
 	}
 }
+
+/**
+ * The [L2Instruction]s of the final graph of the receiver's [L2JVMChunk], in
+ * the order of its blocks, or none if its chunk is not an `L2JVMChunk`.  An
+ * [OptimizerTestHelper] has the final graph of every new chunk retained (see
+ * [L2JVMChunk.retainFinalGraphs]), so that this can find it.
+ */
+val A_RawFunction.finalL2Instructions: List<L2Instruction>
+	get()
+	{
+		val chunk = startingChunk as? L2JVMChunk ?: return emptyList()
+		val graph = checkNotNull(L2JVMChunk.finalGraphOf(chunk)) {
+			"the final graph of $chunk was not retained"
+		}
+		return graph.basicBlockOrder.flatMap { it.instructions() }
+	}

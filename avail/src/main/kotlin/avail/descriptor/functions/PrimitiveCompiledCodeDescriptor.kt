@@ -58,7 +58,7 @@ import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor
 import avail.interpreter.levelOne.L1InstructionWriter
 import avail.interpreter.levelOne.L1Operation
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.primitive.Primitive
 
 /**
@@ -76,7 +76,7 @@ import avail.interpreter.primitive.Primitive
  * @param primitive
  *   The [Primitive] that should run when this code is invoked. If the primitive
  *   fails, this [A_RawFunction]'s nybblecodes will be executed instead, as
- *   determined by the current [L2Chunk].
+ *   determined by the current [Chunk].
  * @param returnTypeIfPrimitiveFails
  *   The type that will be returned by the nybblecodes, if they run.
  * @param module

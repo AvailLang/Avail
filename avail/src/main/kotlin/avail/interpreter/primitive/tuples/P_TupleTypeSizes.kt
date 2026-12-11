@@ -32,6 +32,7 @@
 package avail.interpreter.primitive.tuples
 
 import avail.descriptor.representation.A_BasicObject
+import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_Tuple
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.instance
@@ -46,21 +47,17 @@ import avail.descriptor.types.IntegerRangeTypeDescriptor
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.wholeNumbers
 import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleMeta
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
-import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
+import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForConstant
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
-import avail.optimizer.L2GeneratorInterface
+import avail.interpreter.primitive.Stable
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.L2SplitCondition.Companion.typeRestrictionConditions
 import avail.optimizer.PostPhiData
-import avail.optimizer.values.L2SemanticValue.Companion.constant
 
 /**
  * **Primitive:** Answer the allowed size [ranges][IntegerRangeTypeDescriptor]
@@ -70,7 +67,7 @@ import avail.optimizer.values.L2SemanticValue.Companion.constant
  * the tuple type.
  */
 @Suppress("unused")
-object P_TupleTypeSizes : PrimitiveIsolated1(CannotFail, CanInline), Foldable
+object P_TupleTypeSizes : PrimitiveIsolated1(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -80,39 +77,20 @@ object P_TupleTypeSizes : PrimitiveIsolated1(CannotFail, CanInline), Foldable
 		return tupleType.sizeRange
 	}
 
-	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
+	/**
+	 * The tuple type is a subtype of the argument's metatype's instance, so
+	 * by metavariance its size range is a subtype of that instance's size
+	 * range.  If the tuple type is necessarily `⊥`, so is its size range.
+	 */
+	context(_: Protected)
+	override fun restrictionGuaranteedByVM(
+		rawFunction: A_RawFunction?,
+		argumentTypes: List<A_Type>
+	): TypeRestriction
 	{
-		val tupleMetaRestriction = arguments.elements[0].restriction
-		if (tupleMetaRestriction.type.equals(bottomMeta))
-		{
-			// The tuple type is necessarily bottom, so the size range is also
-			// bottom.
-			moveConstant(bottom, result.semanticValues())
-			return
-		}
-		val sizeRange = tupleMetaRestriction.type.instance.sizeRange
-		var strongSizeRestriction =
-			restrictionForType(instanceMeta(sizeRange))
-		if (tupleMetaRestriction.canBeBottom)
-		{
-			// The tuple type can be bottom, which means the output size range
-			// can also be bottom.
-			strongSizeRestriction = strongSizeRestriction.withCanBeBottom(true)
-		}
-		if (tupleMetaRestriction.isConstant)
-		{
-			// For this invocation, only one size happens to be possible.
-			move(
-				constant(tupleMetaRestriction.constantOrNull!!.sizeRange),
-				result.semanticValues())
-			return
-		}
-		+L2_RUN_INFALLIBLE_PRIMITIVE(
-			this@P_TupleTypeSizes,
-			arguments,
-			boxedWrite(result.semanticValues(), strongSizeRestriction))
+		val tupleMeta = argumentTypes[0]
+		if (tupleMeta.equals(bottomMeta)) return restrictionForConstant(bottom)
+		return restrictionForType(instanceMeta(tupleMeta.instance.sizeRange))
 	}
 
 	override fun PostPhiData.interestingSplitConditions(

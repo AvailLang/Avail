@@ -39,7 +39,7 @@ import avail.descriptor.tuples.TupleDescriptor.Companion.emptyTuple
 import avail.descriptor.types.FiberTypeDescriptor.Companion.mostGeneralFiberType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive.Flag.HasSideEffect
@@ -48,7 +48,7 @@ import avail.interpreter.primitive.Primitive0
 /**
  * **Primitive:** Answer the currently running [fiber][FiberDescriptor].
  *
- * It's marked with [HasSideEffect] because an [L2Chunk] that captures the
+ * It's marked with [HasSideEffect] because an [Chunk] that captures the
  * current fiber and stores it in a saved register in an [A_Continuation] *must
  * not* use that cached value in place of a subsequent call if the continuation
  * is restarted or resumed in a different fiber.

@@ -56,6 +56,7 @@ import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive.Flag.Private
 import avail.interpreter.primitive.Primitive1
+import avail.interpreter.primitive.semanticInvocation
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
 

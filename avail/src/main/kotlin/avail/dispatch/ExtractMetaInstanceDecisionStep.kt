@@ -42,6 +42,7 @@ import avail.descriptor.representation.A_Type.Companion.instance
 import avail.descriptor.representation.A_Type.Companion.typeAtIndex
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_INSTANCE_OF_META
+import avail.interpreter.primitive.semanticInvocation
 import avail.interpreter.primitive.types.P_InstanceOfMeta
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2DispatchSite

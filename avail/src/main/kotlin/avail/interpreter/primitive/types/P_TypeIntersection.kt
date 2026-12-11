@@ -39,22 +39,22 @@ import avail.descriptor.representation.AvailObject
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
+import avail.descriptor.types.InstanceMetaDescriptor.Companion.instanceMeta
 import avail.descriptor.types.InstanceMetaDescriptor.Companion.topMeta
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.TOP
 import avail.descriptor.types.TypeDescriptor
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
-import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForConstant
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
-import avail.optimizer.PostPhiData
+import avail.interpreter.primitive.Stable
+import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
+import avail.optimizer.PostPhiData
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.L2SplitCondition.Companion.typeRestrictionConditions
 
@@ -63,7 +63,7 @@ import avail.optimizer.L2SplitCondition.Companion.typeRestrictionConditions
  * specified [types][TypeDescriptor].
  */
 @Suppress("unused")
-object P_TypeIntersection : PrimitiveIsolated2(CannotFail, CanInline), Foldable
+object P_TypeIntersection : PrimitiveIsolated2(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -104,34 +104,43 @@ object P_TypeIntersection : PrimitiveIsolated2(CannotFail, CanInline), Foldable
 		}
 	}
 
-	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
+	/**
+	 * Take advantage of identities exposed by the split conditions: the
+	 * intersection with `⊥` is `⊥`, and the intersection of a type with one
+	 * of its supertypes is the type itself.
+	 */
+	override fun L2GeneratorInterface.tryToGenerateInPlace(
+		arguments: List<L2ReadBoxedOperand>,
+		argumentTypes: List<A_Type>,
+		callSite: L2CallSite
+	): Boolean
 	{
-		// Take advantage of identities exposed by the split conditions.
-		val (arg1, arg2) = arguments.elements
+		val (arg1, arg2) = arguments
 		val restriction1 = arg1.restriction
 		val restriction2 = arg2.restriction
 		var moveSource: L2ReadBoxedOperand? = null
 		restriction1.constantOrNull?.let { const1 ->
 			moveSource = when
 			{
-				restriction2.containsEntireType(const1) -> arg1
-				restriction2.containedByType(const1) -> arg2
+				// ⊥ ∩ t = ⊥.
+				const1.isBottom -> arg1
+				// Every t ⊆ const1, so const1 ∩ t = t.
+				restriction2.containedByType(instanceMeta(const1)) -> arg2
 				else -> null
 			}
 		}
 		restriction2.constantOrNull?.let { const2 ->
 			moveSource = when
 			{
-				restriction1.containsEntireType(const2) -> arg2
-				restriction1.containedByType(const2) -> arg1
-				else -> null
+				// t ∩ ⊥ = ⊥.
+				const2.isBottom -> arg2
+				// Every t ⊆ const2, so t ∩ const2 = t.
+				restriction1.containedByType(instanceMeta(const2)) -> arg1
+				else -> moveSource
 			}
 		}
-		moveSource?.let { source ->
-			move(source.semanticValue(), result.semanticValues())
-		}
-		emitBasicInfalliblePrimitive(arguments, result)
+		val source = moveSource ?: return false
+		callSite.useAnswer(source)
+		return true
 	}
 }

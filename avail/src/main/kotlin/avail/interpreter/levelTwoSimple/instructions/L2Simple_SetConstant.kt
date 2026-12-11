@@ -37,12 +37,12 @@ import avail.descriptor.representation.A_Variable.Companion.setValueNoCheck
 import avail.descriptor.representation.AvailObject
 import avail.exceptions.VariableSetException
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
 import avail.interpreter.levelTwoSimple.L2SimpleInstructionTransformer
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.Read
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
 
 /**
  * Read a value from `registers#[value]`, and write it into the given literal

@@ -37,9 +37,9 @@ import avail.descriptor.functions.ContinuationDescriptor.Companion.createDummyCo
 import avail.descriptor.functions.RegisterDumpDescriptor
 import avail.descriptor.representation.A_Atom.Companion.atomName
 import avail.descriptor.representation.A_BasicObject
+import avail.descriptor.representation.A_Bundle.Companion.message
 import avail.descriptor.representation.A_Continuation
 import avail.descriptor.representation.A_Number.Companion.extractLong
-import avail.descriptor.representation.A_Bundle.Companion.message
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RegisterDump
@@ -61,10 +61,12 @@ import avail.interpreter.JavaLibrary.javaUnboxDoubleMethod
 import avail.interpreter.JavaLibrary.longAdderIncrement
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.log
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
 import avail.interpreter.levelOne.L1Disassembler
 import avail.interpreter.levelOne.L1Operation
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
+import avail.interpreter.levelTwo.L2JVMChunk
 import avail.interpreter.levelTwo.L2OperandDispatcher
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
 import avail.interpreter.levelTwo.operand.L2CommentOperand
@@ -103,9 +105,6 @@ import avail.interpreter.primitive.FreezePrimitiveContext
 import avail.interpreter.primitive.Isolated
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.PrimitiveContext
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2ControlFlowGraph
 import avail.optimizer.L2ControlFlowGraphVisualizer
@@ -116,6 +115,26 @@ import avail.optimizer.jvm.CheckedField.Companion.staticField
 import avail.performance.Statistic
 import avail.performance.StatisticReport.FINAL_JVM_TRANSLATION_TIME
 import avail.utility.Strings.traceFor
+import java.io.IOException
+import java.io.UncheckedIOException
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.Paths
+import java.util.IdentityHashMap
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.LongAdder
+import java.util.function.Consumer
+import java.util.logging.Level
+import java.util.regex.Matcher
+import java.util.regex.Pattern
+import javax.annotation.Nonnull
+import javax.annotation.Nullable
+import kotlin.io.path.writeText
+import kotlin.math.max
+import org.objectweb.asm.ClassReader
+import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.ClassWriter.COMPUTE_FRAMES
 import org.objectweb.asm.Label
@@ -123,7 +142,6 @@ import org.objectweb.asm.MethodVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Opcodes.AALOAD
 import org.objectweb.asm.Opcodes.ACC_FINAL
-import org.objectweb.asm.Opcodes.ACC_MANDATED
 import org.objectweb.asm.Opcodes.ACC_PRIVATE
 import org.objectweb.asm.Opcodes.ACC_PUBLIC
 import org.objectweb.asm.Opcodes.ACC_STATIC
@@ -178,30 +196,15 @@ import org.objectweb.asm.Opcodes.SIPUSH
 import org.objectweb.asm.Opcodes.V11
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.ClassNode
-import java.io.IOException
-import java.io.UncheckedIOException
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.Paths
-import java.util.IdentityHashMap
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.LongAdder
-import java.util.function.Consumer
-import java.util.logging.Level
-import java.util.regex.Matcher
-import java.util.regex.Pattern
-import javax.annotation.Nonnull
-import javax.annotation.Nullable
-import kotlin.io.path.writeText
 
 /**
- * A [JVMTranslator] converts a single [L2Chunk] into a [JVMChunk] in a naive
- * fashion. Instruction selection is optimized, but no other optimizations are
- * attempted; all significant optimizations should occur on the `L2Chunk`'s
- * [control&#32;flow&#32;graph][L2ControlFlowGraph] and be reflected in the
- * `L2Chunk` to be translated.
+ * A [JVMTranslator] converts the instructions of a single optimized
+ * [L2ControlFlowGraph] into a generated subclass of [L2JVMChunk] in a naive
+ * fashion.  Instruction selection is optimized, but no other optimizations are
+ * attempted; all significant optimizations should occur on the
+ * [control&#32;flow&#32;graph][L2ControlFlowGraph] before it is translated.
+ * Translation produces the class's bytes, which [instantiate] loads, creating
+ * the chunk.
  *
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  *
@@ -218,7 +221,7 @@ import kotlin.io.path.writeText
  *
  * @constructor
  * Construct a new `JVMTranslator` to translate the specified array of
- * [L2Instruction]s to a [JVMChunk].
+ * [L2Instruction]s to a [L2JVMChunk].
  *
  * @param code
  *   The source [L1&#32;code][A_RawFunction].
@@ -245,7 +248,7 @@ class JVMTranslator constructor(
 	private val instrumentBranches: Boolean)
 {
 	/**
-	 * The [ClassWriter] responsible for writing the [JVMChunk] subclass. The
+	 * The [ClassWriter] responsible for writing the [L2JVMChunk] subclass.  The
 	 * `ClassWriter` is configured to automatically compute stack map frames and
 	 * method limits (e.g., stack depths).
 	 */
@@ -280,13 +283,13 @@ class JVMTranslator constructor(
 
 	/**
 	 * A map from each offset of [entry&#32;points][L2Instruction.isEntryPoint]
-	 * into the [L2Chunk], to their [Label].
+	 * into the [Chunk], to their [Label].
 	 */
 	private val entryPoints = mutableMapOf<Int, Label>()
 
 	/**
 	 * A map from each offset of [entry&#32;points][L2Instruction.isEntryPoint]
-	 * into the [L2Chunk] to the [RegisterDumpLayout] of the live registers
+	 * into the [Chunk] to the [RegisterDumpLayout] of the live registers
 	 * that are restored from an [A_RegisterDump] during re-entry.  This all
 	 * gets set up during generation of the preceding
 	 * [L2_SAVE_ALL_AND_PC_TO_INT].
@@ -321,13 +324,13 @@ class JVMTranslator constructor(
 
 	/**
 	 * The [L2BasicBlock]s reachable from an [L2_ENTER_FREEZE], which are
-	 * translated into the [ExecutableChunk.freeze] method rather than the
-	 * [ExecutableChunk.runChunk] method.  This is set up by [prepare].
+	 * translated into the [Chunk.freeze] method rather than the
+	 * [Chunk.runChunk] method.  This is set up by [prepare].
 	 */
 	private val freezeBlocks = mutableSetOf<L2BasicBlock>()
 
 	/**
-	 * A map from each offset at which the [ExecutableChunk.freeze] method can
+	 * A map from each offset at which the [Chunk.freeze] method can
 	 * start, to its [Label].  These are the [L2_ENTER_FREEZE] instructions,
 	 * and when [debugNicerJavaDecompilation] is set, the start of each block
 	 * in [freezeBlocks].
@@ -335,7 +338,7 @@ class JVMTranslator constructor(
 	private val freezeEntryPoints = mutableMapOf<Int, Label>()
 
 	/**
-	 * Whether the [ExecutableChunk.freeze] method is being generated.  It has
+	 * Whether the [Chunk.freeze] method is being generated.  It has
 	 * no [Interpreter], so [loadInterpreter] is forbidden while this is set,
 	 * and code that would use the interpreter only as an optimization, such
 	 * as its recycling pool for boxed integers, should do without it.
@@ -632,13 +635,13 @@ class JVMTranslator constructor(
 	 *
 	 * @property classLoaderIndex
 	 *   The index into the [JVMChunkClassLoader]'s
-	 *   [parameters][JVMChunkClassLoader.parameters] array at which the
+	 *   [literals][JVMChunkClassLoader.literals] array at which the
 	 *   corresponding literal is located, or [invalidIndex] if no slot is
 	 *   required.
 	 * @property fieldName
 	 *   The name of the `private static final` field of the generated
-	 *   [JVMChunk] subclass in which the corresponding AvailObject is located,
-	 *   or `null` if no field is required.
+	 *   [L2JVMChunk] subclass in which the corresponding AvailObject is
+	 *   located, or `null` if no field is required.
 	 * @property getter
 	 *   The [Consumer] that generates an access of the literal when
 	 *   [evaluated][Consumer.accept].
@@ -653,12 +656,12 @@ class JVMTranslator constructor(
 	 *
 	 * @param classLoaderIndex
 	 *   The index into the [JVMChunkClassLoader]'s
-	 *   [parameters][JVMChunkClassLoader.parameters] array at which the
+	 *   [literals][JVMChunkClassLoader.literals] array at which the
 	 *   corresponding [literal][AvailObject] is located, or [invalidIndex] if
 	 *   no slot is required.
 	 * @param fieldName
 	 *   The name of the `private static final` field of the generated
-	 *   [JVMChunk] subclass in which the corresponding [literal][AvailObject]
+	 *   [L2JVMChunk] subclass in which the corresponding [literal][AvailObject]
 	 *   is located, or `null` if no field is required.
 	 * @param getter
 	 *   The function that generates an access of the literal when evaluated.
@@ -681,15 +684,16 @@ class JVMTranslator constructor(
 			/**
 			 * A sentinel value of [classLoaderIndex] that represents no slot
 			 * is needed in the [JVMChunkClassLoader]'s
-			 * [parameters][JVMChunkClassLoader.parameters] array.
+			 * [literals][JVMChunkClassLoader.literals] array.
 			 */
 			const val invalidIndex = -1
 		}
 	}
 
 	/**
-	 * The [literals][Object] used by the [L2Chunk] that must be embedded into
-	 * the translated [JVMChunk], mapped to their [accessors][LiteralAccessor].
+	 * The [literals][Object] used by the chunk's instructions that must be
+	 * embedded into the translated [L2JVMChunk], mapped to their
+	 * [accessors][LiteralAccessor].
 	 */
 	val literals = mutableMapOf<Any, LiteralAccessor>()
 
@@ -752,7 +756,7 @@ class JVMTranslator constructor(
 	/**
 	 * The mapping of registers to locals, partitioned by kind.
 	 *
-	 * The [L2Register]s used by the [L2Chunk], mapped to their JVM local
+	 * The [L2Register]s used by the [Chunk], mapped to their JVM local
 	 * indices.
 	 */
 	val locals = RegisterKind.associate { mutableMapOf<Int, Int>() }
@@ -963,7 +967,7 @@ class JVMTranslator constructor(
 
 	/**
 	 * The next unallocated index into the [JVMChunkClassLoader]'s
-	 * [parameters][JVMChunkClassLoader.parameters] array at which a
+	 * [literals][JVMChunkClassLoader.literals] array at which a
 	 * [literal][AvailObject] will be stored.
 	 */
 	private var nextClassLoaderIndex = 0
@@ -1356,9 +1360,9 @@ class JVMTranslator constructor(
 	}
 
 	/**
-	 * Generate the `static` initializer of the target [JVMChunk]. The static
-	 * initializer is responsible for moving any of the
-	 * [parameters][JVMChunkClassLoader.parameters] of the [JVMChunk] subclass's
+	 * Generate the `static` initializer of the target [L2JVMChunk] subclass.
+	 * The static initializer is responsible for moving any of the
+	 * [literals][JVMChunkClassLoader.literals] of the subclass's
 	 * [JVMChunkClassLoader] into appropriate `private static final` fields.
 	 */
 	fun generateStaticInitializer()
@@ -1370,7 +1374,7 @@ class JVMTranslator constructor(
 			null,
 			null)
 		method.visitCode()
-		// :: «generated JVMChunk».class.getClassLoader()
+		// :: «generated L2JVMChunk».class.getClassLoader()
 		method.visitLdcInsn(Type.getType("L$classInternalName;"))
 		generateCall(getClassLoader)
 		method.visitTypeInsn(
@@ -1384,12 +1388,13 @@ class JVMTranslator constructor(
 			}
 		if (accessors.isNotEmpty())
 		{
-			// :: «generated JVMChunk».class.getClassLoader().parameters
+			// :: «generated L2JVMChunk».class.getClassLoader().literals
 			method.visitInsn(DUP)
-			load(JVMChunkClassLoader.parametersField)
+			load(JVMChunkClassLoader.literalsField)
 			val limit = accessors.size
 			accessors.forEachIndexed { i, accessor ->
-				// :: literal_«i» = («typeof(literal_«i»)») parameters[«i»];
+				// :: literal_«i» =
+				// ::     («typeof(literal_«i»)») literals[«i»];
 				if (i < limit - 1)
 				{
 					method.visitInsn(DUP)
@@ -1399,9 +1404,9 @@ class JVMTranslator constructor(
 				accessor.setter!!(method)
 			}
 		}
-		// :: «generated JVMChunk».class.getClassLoader().parameters = null;
+		// :: «generated L2JVMChunk».class.getClassLoader().literals = null;
 		method.visitInsn(ACONST_NULL)
-		store(JVMChunkClassLoader.parametersField)
+		store(JVMChunkClassLoader.literalsField)
 		method.visitInsn(RETURN)
 		finishMethod()
 	}
@@ -1416,8 +1421,8 @@ class JVMTranslator constructor(
 
 	/**
 	 * Generate access to the JVM local for the [Interpreter] formal parameter
-	 * of a generated implementation of [JVMChunk.runChunk].  The
-	 * [freeze][ExecutableChunk.freeze] method has no interpreter.
+	 * of a generated implementation of [L2JVMChunk.runChunk].  The
+	 * [freeze][Chunk.freeze] method has no interpreter.
 	 */
 	fun loadInterpreter()
 	{
@@ -1429,7 +1434,7 @@ class JVMTranslator constructor(
 
 	/**
 	 * Generate access to the JVM local for the continuation formal parameter
-	 * of a generated implementation of [ExecutableChunk.freeze].
+	 * of a generated implementation of [Chunk.freeze].
 	 * It starts as the continuation being frozen, and each
 	 * [L2_ADD_UNDER_FROZEN_FRAME] replaces it with the frame it slides
 	 * beneath, so it always holds the outermost frame built so far.
@@ -1443,7 +1448,7 @@ class JVMTranslator constructor(
 	/**
 	 * Generate a store of the continuation on top of the JVM stack into the
 	 * local that [loadFrozenContinuation] reads, making it the outermost frame
-	 * built so far by the [ExecutableChunk.freeze] method.
+	 * built so far by the [Chunk.freeze] method.
 	 */
 	fun storeFrozenContinuation()
 	{
@@ -1453,8 +1458,8 @@ class JVMTranslator constructor(
 
 	/**
 	 * Generate access to the [PrimitiveContext] in which to run an
-	 * [Isolated] primitive: the [Interpreter] in [JVMChunk.runChunk], or the
-	 * [FreezePrimitiveContext] in the [freeze][ExecutableChunk.freeze]
+	 * [Isolated] primitive: the [Interpreter] in [L2JVMChunk.runChunk], or the
+	 * [FreezePrimitiveContext] in the [freeze][Chunk.freeze]
 	 * method, which has no interpreter.
 	 */
 	fun loadPrimitiveContext()
@@ -1474,7 +1479,7 @@ class JVMTranslator constructor(
 
 	/**
 	 * Answer the JVM local for the `offset` formal parameter of a generated
-	 * implementation of [JVMChunk.runChunk].
+	 * implementation of [L2JVMChunk.runChunk].
 	 *
 	 * @return
 	 *   The `offset` formal parameter local.
@@ -1647,14 +1652,14 @@ class JVMTranslator constructor(
 		{
 			0 ->
 			{
-				load(JVMChunk.noObjectsField)
+				load(L2JVMChunk.noObjectsField)
 				return
 			}
-			1 -> JVMChunk.createObjectArray1Method
-			2 -> JVMChunk.createObjectArray2Method
-			3 -> JVMChunk.createObjectArray3Method
-			4 -> JVMChunk.createObjectArray4Method
-			5 -> JVMChunk.createObjectArray5Method
+			1 -> L2JVMChunk.createObjectArray1Method
+			2 -> L2JVMChunk.createObjectArray2Method
+			3 -> L2JVMChunk.createObjectArray3Method
+			4 -> L2JVMChunk.createObjectArray4Method
+			5 -> L2JVMChunk.createObjectArray5Method
 			else ->
 			{
 				intConstant(size)
@@ -1898,39 +1903,27 @@ class JVMTranslator constructor(
 	}
 
 	/**
-	 * Generate the default constructor `[()V]` of the target [JVMChunk].
+	 * Generate the constructor of the target [L2JVMChunk] subclass, which
+	 * passes its sole argument, the chunk's [L2JVMChunk.Parameters], to the
+	 * superclass's constructor.
 	 */
-	fun generateConstructorV()
+	fun generateConstructor()
 	{
 		method = classNode.visitMethod(
-			ACC_PUBLIC or ACC_MANDATED,
+			ACC_PUBLIC,
 			"<init>",
-			Type.getMethodDescriptor(Type.VOID_TYPE),
+			Type.getMethodDescriptor(
+				Type.VOID_TYPE,
+				Type.getType(L2JVMChunk.Parameters::class.java)),
 			null,
 			null)
 		method.visitCode()
 		loadReceiver()
-		JVMChunk.chunkConstructor.run {
+		method.visitVarInsn(ALOAD, 1)
+		L2JVMChunk.chunkConstructor.run {
 			generateCall()
 		}
 		method.visitInsn(RETURN)
-		finishMethod()
-	}
-
-	/**
-	 * Generate the [JVMChunk.name] method of the target [JVMChunk].
-	 */
-	fun generateName()
-	{
-		method = classNode.visitMethod(
-			ACC_PUBLIC,
-			"name",
-			Type.getMethodDescriptor(Type.getType(String::class.java)),
-			null,
-			null)
-		method.visitCode()
-		method.visitLdcInsn(chunkName)
-		method.visitInsn(ARETURN)
 		finishMethod()
 	}
 
@@ -1943,8 +1936,8 @@ class JVMTranslator constructor(
 	 *   created already.
 	 * @return
 	 *   The absolute path of the resultant file, for inclusion in a
-	 *   [JVMChunkL1Source] annotation of the generated [JVMChunk] subclass, or
-	 *   `null` if the file could not be written.
+	 *   [JVMChunkL1Source] annotation of the generated [L2JVMChunk] subclass,
+	 *   or `null` if the file could not be written.
 	 */
 	private fun dumpL1SourceToFile(fileName: Path): String? =
 		try
@@ -1974,7 +1967,7 @@ class JVMTranslator constructor(
 
 	/**
 	 * Dump the [visualized][L2ControlFlowGraphVisualizer] [L2ControlFlowGraph]
-	 * for the [L2Chunk] to an appropriately named file.
+	 * for the [Chunk] to an appropriately named file.
 	 *
 	 * @param full
 	 *   Whether to produce a graph with full detail.  The alternative (`false`)
@@ -1984,7 +1977,7 @@ class JVMTranslator constructor(
 	 *   created already.
 	 * @return
 	 *   The absolute path of the resultant file, for inclusion in a
-	 *   [JVMChunkL2Source] annotation of the generated [JVMChunk] subclass.
+	 *   [JVMChunkL2Source] annotation of the generated [L2JVMChunk] subclass.
 	 */
 	private fun dumpL2GraphToFile(
 		full: Boolean,
@@ -2030,13 +2023,13 @@ class JVMTranslator constructor(
 		}
 
 	/**
-	 * Generate the [JVMChunk.runChunk] method of the target [JVMChunk].
+	 * Generate the [L2JVMChunk.runChunk] method of the target [L2JVMChunk].
 	 */
 	fun generateRunChunk()
 	{
 		method = classNode.visitMethod(
 			ACC_PUBLIC,
-			ExecutableChunk::runChunk.name,
+			Chunk::runChunk.name,
 			Type.getMethodDescriptor(
 				Type.getType(AvailObject::class.java),
 				Type.getType(Interpreter::class.java),
@@ -2204,7 +2197,7 @@ class JVMTranslator constructor(
 				label)
 			if (callTraceL2AfterEveryInstruction)
 			{
-				loadReceiver() // this, the executable chunk.
+				loadReceiver() // this, the chunk.
 				loadInterpreter()
 				intConstant(instruction.offset)
 				// First line of the instruction toString.
@@ -2221,13 +2214,13 @@ class JVMTranslator constructor(
 				translateToJVM()
 			}
 		}
-		// An L2Chunk always ends with an explicit transfer of control, so we
+		// A chunk always ends with an explicit transfer of control, so we
 		// shouldn't generate a return here.
 		method.visitLabel(badOffsetLabel)
 
-		// :: JVMChunk.badOffset(interpreter.offset);
+		// :: L2JVMChunk.badOffset(interpreter.offset);
 		method.visitVarInsn(ILOAD, offsetLocal())
-		generateCall(JVMChunk.badOffsetMethod)
+		generateCall(L2JVMChunk.badOffsetMethod)
 		method.visitInsn(ATHROW)
 
 		if (debugNicerJavaDecompilation)
@@ -2281,7 +2274,7 @@ class JVMTranslator constructor(
 	}
 
 	/**
-	 * Generate the [ExecutableChunk.freeze] method of the target [JVMChunk],
+	 * Generate the [Chunk.freeze] method of the target [L2JVMChunk],
 	 * if the chunk has any freeze subgraphs.  Like [generateRunChunk], it
 	 * uses a lookupswitch to start at the right offset, in this case the
 	 * [A_RegisterDump.freezeOffset] of the continuation's register dump, and
@@ -2299,7 +2292,7 @@ class JVMTranslator constructor(
 		jumper = Label()
 		method = classNode.visitMethod(
 			ACC_PUBLIC,
-			ExecutableChunk::freeze.name,
+			Chunk::freeze.name,
 			Type.getMethodDescriptor(
 				Type.VOID_TYPE,
 				Type.getType(AvailObject::class.java)),
@@ -2348,9 +2341,9 @@ class JVMTranslator constructor(
 		method.visitInsn(RETURN)
 
 		method.visitLabel(badOffsetLabel)
-		// :: throw JVMChunk.badOffset(offset);
+		// :: throw L2JVMChunk.badOffset(offset);
 		method.visitVarInsn(ILOAD, offsetLocal())
-		generateCall(JVMChunk.badOffsetMethod)
+		generateCall(L2JVMChunk.badOffsetMethod)
 		method.visitInsn(ATHROW)
 
 		if (debugNicerJavaDecompilation)
@@ -2371,19 +2364,6 @@ class JVMTranslator constructor(
 	{
 		classNode.visitEnd()
 	}
-
-	/**
-	 * The generated [JVMChunk], or `null` if no chunk could be constructed.
-	 */
-	private var jvmChunk: JVMChunk? = null
-
-	/**
-	 * Answer the generated [JVMChunk].
-	 *
-	 * @return
-	 *   The generated `JVMChunk`.
-	 */
-	fun jvmChunk(): JVMChunk = jvmChunk!!
 
 	/**
 	 * Dump the specified JVM class bytes to an appropriately named temporary
@@ -2409,13 +2389,23 @@ class JVMTranslator constructor(
 	}
 
 	/**
-	 * Populate [classBytes], dumping to a file for debugging if indicated.
+	 * The size in bytes of the bytecode of the generated [Chunk.runChunk]
+	 * method, measured by [createClassBytes], or zero before then.
+	 */
+	var runChunkBytecodeSize = 0
+		private set
+
+	/**
+	 * Populate [classBytes], dumping to a file for debugging if indicated,
+	 * and measure the [runChunkBytecodeSize].
 	 */
 	fun createClassBytes()
 	{
 		val writer = ClassWriter(COMPUTE_FRAMES)
 		classNode.accept(writer)
-		classBytes = writer.toByteArray()
+		val bytes = writer.toByteArray()
+		classBytes = bytes
+		runChunkBytecodeSize = bytecodeSizeOf(bytes, Chunk::runChunk.name)
 		if (debugJVM)
 		{
 			dumpClassBytesToFile()
@@ -2423,26 +2413,82 @@ class JVMTranslator constructor(
 	}
 
 	/**
-	 * Actually load the generated class into the running JVM.  Note that a
-	 * special [JVMChunkClassLoader] must be used, so that the static
-	 * initialization has access to the necessary constants referenced from the
-	 * bytecodes.
+	 * Answer the size in bytes of the bytecode of the named method of the
+	 * given class file.  The method is copied into a scratch [ClassWriter],
+	 * and the size is the offset of a label placed after its last
+	 * instruction.  A label read by a [ClassReader] has no usable offset of
+	 * its own, but one written by a [ClassWriter] does.
+	 *
+	 * @param bytes
+	 *   The bytes of a class file.
+	 * @param methodName
+	 *   The name of the method to measure.
+	 * @return
+	 *   The size of the method's bytecode, or zero if there is no such
+	 *   method.
 	 */
-	fun loadClass()
+	private fun bytecodeSizeOf(bytes: ByteArray, methodName: String): Int
 	{
-		val validParamSet =
+		var size = 0
+		ClassReader(bytes).accept(
+			object : ClassVisitor(ASM9, ClassWriter(0))
+			{
+				override fun visitMethod(
+					access: Int,
+					name: String,
+					descriptor: String,
+					signature: String?,
+					exceptions: Array<out String>?
+				): MethodVisitor? = when (name)
+				{
+					methodName -> object : MethodVisitor(
+						ASM9,
+						super.visitMethod(
+							access, name, descriptor, signature, exceptions))
+					{
+						override fun visitMaxs(maxStack: Int, maxLocals: Int)
+						{
+							val end = Label()
+							super.visitLabel(end)
+							size = end.offset
+							super.visitMaxs(maxStack, maxLocals)
+						}
+					}
+					else -> null
+				}
+			},
+			ClassReader.SKIP_FRAMES)
+		return size
+	}
+
+	/**
+	 * Load the class generated by [translate] into the running JVM, and answer
+	 * its sole instance, constructed from the given [L2JVMChunk.Parameters].
+	 * Note that a special [JVMChunkClassLoader] must be used, so that the
+	 * static initialization has access to the necessary constants referenced
+	 * from the bytecodes.
+	 *
+	 * @param parameters
+	 *   The [L2JVMChunk.Parameters] that describe the chunk.
+	 * @return
+	 *   The new [L2JVMChunk].
+	 */
+	fun instantiate(parameters: L2JVMChunk.Parameters): L2JVMChunk
+	{
+		val validLiteralSet =
 			literals.entries.filter { it.value.classLoaderIndex > -1 }
-		val parameters = Array<Any>(validParamSet.size) { nil }
-		for ((key, value) in validParamSet)
+		val literalsArray = Array<Any>(validLiteralSet.size) { nil }
+		for ((key, value) in validLiteralSet)
 		{
-			parameters[value.classLoaderIndex] = key
+			literalsArray[value.classLoaderIndex] = key
 		}
 		val loader = JVMChunkClassLoader()
-		jvmChunk = loader.newJVMChunkFrom(
+		return loader.newJVMChunkFrom(
 			chunkName,
 			className,
 			classBytes!!,
-			parameters)
+			literalsArray,
+			parameters)!!
 	}
 
 	/**
@@ -2464,11 +2510,8 @@ class JVMTranslator constructor(
 		/** Prepare to generate the JVM translation. */
 		PREPARE(JVMTranslator::prepare),
 
-		/** Prepare the default constructor, invoked once via reflection. */
-		GENERATE_CONSTRUCTOR_V(JVMTranslator::generateConstructorV),
-
-		/** Generate the name() method. */
-		GENERATE_NAME(JVMTranslator::generateName),
+		/** Prepare the constructor, invoked once via reflection. */
+		GENERATE_CONSTRUCTOR(JVMTranslator::generateConstructor),
 
 		/** Generate the runChunk() method. */
 		GENERATE_RUN_CHUNK(JVMTranslator::generateRunChunk),
@@ -2487,10 +2530,7 @@ class JVMTranslator constructor(
 		VISIT_END(JVMTranslator::classVisitEnd),
 
 		/** Create a byte array that would be the content of a class file. */
-		CREATE_CLASS_BYTES(JVMTranslator::createClassBytes),
-
-		/** Load the class into the running system. */
-		LOAD_CLASS(JVMTranslator::loadClass);
+		CREATE_CLASS_BYTES(JVMTranslator::createClassBytes);
 
 		/** Statistic about this L2 -> JVM translation phase. */
 		private val statistic = Statistic(FINAL_JVM_TRANSLATION_TIME, name)
@@ -2525,7 +2565,7 @@ class JVMTranslator constructor(
 	}
 
 	/**
-	 * Translate the embedded [L2Chunk] into a [JVMChunk].
+	 * Translate the embedded [Chunk] into a [L2JVMChunk].
 	 */
 	fun translate()
 	{
@@ -2534,7 +2574,7 @@ class JVMTranslator constructor(
 			ACC_PUBLIC or ACC_FINAL,
 			classInternalName,
 			null,
-			JVMChunk::class.java.name.replace('.', '/'),
+			L2JVMChunk::class.java.name.replace('.', '/'),
 			null)
 		classNode.visitSource(sourceFileName, null)
 		GenerationPhase.executeAll(this)
@@ -2838,7 +2878,7 @@ class JVMTranslator constructor(
 
 		/**
 		 * Answer the JVM local for the receiver of a generated implementation
-		 * of [JVMChunk.runChunk].
+		 * of [L2JVMChunk.runChunk].
 		 *
 		 * @return
 		 *   The receiver local.
@@ -2847,7 +2887,7 @@ class JVMTranslator constructor(
 
 		/**
 		 * Answer the JVM local for the [Interpreter] formal parameter of a
-		 * generated implementation of [JVMChunk.runChunk].
+		 * generated implementation of [L2JVMChunk.runChunk].
 		 *
 		 * @return
 		 *   The `Interpreter` formal parameter local.
@@ -2856,7 +2896,7 @@ class JVMTranslator constructor(
 
 		/**
 		 * Answer the JVM local for the continuation formal parameter of a
-		 * generated implementation of [ExecutableChunk.freeze].
+		 * generated implementation of [Chunk.freeze].
 		 *
 		 * @return
 		 *   The continuation formal parameter local.

@@ -43,6 +43,7 @@ import avail.descriptor.representation.A_Atom.Companion.setAtomProperty
 import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.descriptor.sets.SetDescriptor
 import avail.descriptor.tuples.StringDescriptor.Companion.stringFrom
+import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottomMeta
 import avail.descriptor.types.InstanceMetaDescriptor.Companion.instanceMeta
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.extendedIntegersMeta
@@ -255,6 +256,27 @@ class TypeRestrictionTest
 		assert(t1 != intersection)
 		assert(t2 != intersection)
 		assert(t1 != t2)
+	}
+
+	/**
+	 * A restriction that allows ⊥ exempts it from its excluded types, since
+	 * ⊥ is an instance of every metatype.  So the types other than tuple
+	 * types, plus ⊥, include ⊥, and intersecting them with the constant ⊥
+	 * answers that constant, not the impossible restriction.  A field of an
+	 * object type whose type is ⊥ is such a constant, reached on a path that
+	 * had previously been known only to hold types other than tuple types.
+	 */
+	@Test
+	fun testBottomIsExemptFromExcludedTypes()
+	{
+		val nonTupleTypes = restrictionForType(instanceMeta(Types.ANY()))
+			.minusType(instanceMeta(mostGeneralTupleType))
+			.withCanBeBottom(true)
+		assert(nonTupleTypes.canBeBottom)
+		assert(nonTupleTypes.excludedTypes.isNotEmpty())
+		val bottomConstant = restrictionForConstant(bottom)
+		assertEquals(bottomConstant, nonTupleTypes.intersection(bottomConstant))
+		assertEquals(bottomConstant, bottomConstant.intersection(nonTupleTypes))
 	}
 
 	/**

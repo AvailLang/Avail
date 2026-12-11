@@ -33,8 +33,8 @@
 package avail.interpreter.levelTwoSimple.instructions
 
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwoSimple.L2SimpleExecutableChunk
 import avail.interpreter.levelTwoSimple.L2SimpleInstructionTransformer
+import avail.interpreter.levelTwoSimple.SimpleChunk
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.ReadArray
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
@@ -45,7 +45,7 @@ import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
  * that would otherwise have built a label for this frame and invoked the
  * function afresh through it.  All locals are reinitialized to fresh
  * variables, mirroring the function-entry setup performed by
- * [L2SimpleExecutableChunk.runChunk].
+ * [SimpleChunk.runChunk].
  *
  * This instruction is emitted only for functions without a `codePrimitive`,
  * so the restart does not have to re-attempt a primitive that lives at the

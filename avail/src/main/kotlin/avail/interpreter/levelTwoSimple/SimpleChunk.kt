@@ -1,5 +1,5 @@
 /*
- * L2SimpleExecutableChunk.kt
+ * SimpleChunk.kt
  * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
@@ -31,7 +31,10 @@
  */
 package avail.interpreter.levelTwoSimple
 
+import avail.descriptor.functions.CompiledCodeDescriptor
 import avail.descriptor.functions.CompiledCodeDescriptor.Companion.decrementCountdownToReoptimize
+import avail.descriptor.methods.MethodDescriptor
+import avail.descriptor.representation.A_ChunkDependable
 import avail.descriptor.representation.A_Continuation
 import avail.descriptor.representation.A_Continuation.Companion.caller
 import avail.descriptor.representation.A_Continuation.Companion.registerDump
@@ -39,6 +42,7 @@ import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RawFunction.Companion.reoptimizationCountdown
 import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
+import avail.descriptor.representation.A_Set
 import avail.descriptor.representation.AbstractDescriptor.DebuggerObjectSlots.DUMMY_DEBUGGER_SLOT
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.representation.AvailObjectFieldHelper
@@ -46,8 +50,10 @@ import avail.descriptor.representation.DebugRenderer
 import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.log
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelTwo.Chunk
+import avail.interpreter.levelTwo.Chunk.Generation
 import avail.interpreter.levelTwo.L1InstructionStepper
-import avail.interpreter.levelTwo.L2Chunk
 import avail.interpreter.levelTwoSimple.instructions.L2SimpleInstruction
 import avail.interpreter.levelTwoSimple.instructions.L2Simple_AbstractReenter
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
@@ -57,9 +63,8 @@ import avail.interpreter.levelTwoSimple.instructions.registers.Offset.Companion.
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Primitive.Flag
+import avail.interpreter.primitive.Stable
 import avail.interpreter.primitive.controlflow.P_InvokeWithTuple
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.OptimizationLevel
 import avail.optimizer.StackReifier
 import avail.utility.Strings.increaseIndentation
@@ -68,12 +73,14 @@ import java.util.logging.Level
 import kotlin.math.max
 
 /**
- * [L2SimpleExecutableChunk] is a subclass of [ExecutableChunk].  It contains a
- * simple sequence of instructions, executed in turn, unless one of them returns
- * a [StackReifier].  If the last instruction in the sequence answers null, the
+ * A [SimpleChunk] is a [Chunk] that represents a simply optimized
+ * implementation of an [A_RawFunction].  It contains a simple sequence of
+ * [L2SimpleInstruction]s, executed in turn, unless one of them returns a
+ * [StackReifier].  If the last instruction in the sequence answers null, the
  * final element of the register array is answered from the execution.  If a
- * reification happens, the registers are used to synthesize an [A_Continuation]
- * that will resume as an *L1* continuation (i.e., using the default [L2Chunk]).
+ * reification happens, the registers are used to synthesize an
+ * [A_Continuation] that will resume as an *L1* continuation (i.e., using the
+ * [L1Chunk]).
  *
  * Very little optimization is performed at this level.  A bit of type deduction
  * helps eliminate spurious checks that would be necessary if method definitions
@@ -86,8 +93,9 @@ import kotlin.math.max
  *
  * There is no register coloring, no dead code elimination, no special rewriting
  * of most primitives, or reworking into unboxed integer or floating point
- * operations.  Folding is attempted, however, if a monomorphic call indicates
- * it would be a [Primitive] function with the [Flag.CanFold] flag set.
+ * operations.  Folding is done, however, when a monomorphic call is of a
+ * [Stable] primitive whose guaranteed result for the argument types is a
+ * single value.
  *
  * Flow is linear, and each instruction is responsible for handling reification,
  * if it can happen.  If the flow of instructions is to be restarted at any
@@ -98,8 +106,7 @@ import kotlin.math.max
  * same manner as for [L1InstructionStepper].  The current function occupies
  * `register[0]`, then the frame slots.
  *
- * @constructor
- * Creaate this chunk from the given instructions.
+ * @author Mark van Gulik &lt;mark@availlang.org&gt;
  *
  * @property code
  *   The [A_RawFunction] which was translated.
@@ -111,15 +118,25 @@ import kotlin.math.max
  *   How big a [RegisterSet] to create for this chunk.  These are zero-based,
  *   but 0 is reserved for the current function.
  *
- * @author Mark van Gulik &lt;mark@availlang.org&gt;
+ * @constructor
+ * Create this chunk from the given instructions.
+ *
+ * @param offsetAfterInitialTryPrimitive
+ *   The offset into my [instructions] at which to begin if this chunk's code
+ *   was primitive and that primitive has already been attempted and failed.
+ * @param contingentValues
+ *   The set of [contingent&#32;values][A_ChunkDependable] on which this chunk
+ *   depends.  If one of these changes significantly, this chunk must be
+ *   invalidated (at which time this set will be emptied).
  */
-class L2SimpleExecutableChunk
-constructor(
-	private val code: A_RawFunction,
+class SimpleChunk private constructor(
+	override val code: A_RawFunction,
+	offsetAfterInitialTryPrimitive: Int,
 	private val instructions: Array<L2SimpleInstruction>,
 	private val optimizationLevel: OptimizationLevel,
-	private val registerCount: Int
-) : ExecutableChunk, DebugRenderer
+	private val registerCount: Int,
+	contingentValues: A_Set
+) : Chunk(offsetAfterInitialTryPrimitive, contingentValues), DebugRenderer
 {
 	/** Capture the primitive, if any, for easy access. */
 	private val primitive: Primitive? = code.codePrimitive()
@@ -130,7 +147,7 @@ constructor(
 	 */
 	private val countdown: AtomicLong = code.reoptimizationCountdown
 
-	override fun name(): String = "L2Simple chunk: ${code.methodName}"
+	override val name = "L2Simple chunk: ${code.methodName}"
 
 	override fun runChunk(interpreter: Interpreter, offset: Int): AvailObject?
 	{
@@ -171,7 +188,7 @@ constructor(
 					addAll(savedArguments)
 				}
 				// Directly invoke the new chunk in its place.
-				return chunk.executableChunk.runChunk(
+				return chunk.runChunk(
 					interpreter,
 					chunk.offsetAfterInitialTryPrimitive)
 			}
@@ -222,7 +239,7 @@ constructor(
 				// The chunk has become invalid, which can only happen while the
 				// fiber is fully reified.  The validity check has switched the
 				// chunk and offset already as a convenience.
-				assert(interpreter.chunk!! === DefaultL1Chunk)
+				assert(interpreter.chunk!! === L1Chunk)
 				return interpreter.runChunk()
 			}
 		}
@@ -291,7 +308,7 @@ constructor(
 		}
 	}
 
-	override fun nameForDebugger(): String = name()
+	override fun nameForDebugger(): String = name
 
 	override fun describeForDebugger() = buildList<Pair<String, Any?>> {
 		// Produce the current function being executed...
@@ -316,4 +333,51 @@ constructor(
 					else -> null
 				})
 	}.toTypedArray()
+
+	companion object
+	{
+		/**
+		 * Allocate and set up a new [SimpleChunk] with the given information,
+		 * registering it with each of its contingent values and with the
+		 * newest [Generation].
+		 *
+		 * @param code
+		 *   The [code][CompiledCodeDescriptor] for which to use the new chunk.
+		 * @param offsetAfterInitialTryPrimitive
+		 *   The offset into the instructions at which to begin if this
+		 *   chunk's code was primitive and that primitive has already been
+		 *   attempted and failed.
+		 * @param registerCount
+		 *   The number of registers to allocate for this chunk.
+		 * @param theInstructions
+		 *   A [List] of [L2SimpleInstruction]s that can be executed in place
+		 *   of the level one nybblecodes.
+		 * @param contingentValues
+		 *   A [Set] of [methods][MethodDescriptor] on which the chunk depends.
+		 * @param optimizationLevel
+		 *   The [OptimizationLevel] that was used to create this chunk.
+		 * @return
+		 *   The new chunk.
+		 */
+		fun allocate(
+			code: A_RawFunction,
+			offsetAfterInitialTryPrimitive: Int,
+			registerCount: Int,
+			theInstructions: List<L2SimpleInstruction>,
+			contingentValues: A_Set,
+			optimizationLevel: OptimizationLevel
+		): SimpleChunk
+		{
+			val chunk = SimpleChunk(
+				code,
+				offsetAfterInitialTryPrimitive,
+				theInstructions.toTypedArray(),
+				optimizationLevel,
+				registerCount,
+				contingentValues)
+			contingentValues.forEach { it.addDependentChunk(chunk) }
+			Generation.addNewChunk(chunk)
+			return chunk
+		}
+	}
 }

@@ -34,6 +34,8 @@ package avail.test.optimizer
 
 import avail.AvailRuntime.HookType.READ_UNASSIGNED_VARIABLE
 import avail.AvailRuntime.HookType.RESULT_DISAGREED_WITH_EXPECTED_TYPE
+import avail.descriptor.atoms.AtomDescriptor.Companion.falseObject
+import avail.descriptor.atoms.AtomDescriptor.Companion.trueObject
 import avail.descriptor.fiber.FiberDescriptor
 import avail.descriptor.fiber.FiberDescriptor.ExecutionState.PARKED
 import avail.descriptor.functions.FunctionDescriptor.Companion.createFunction
@@ -67,10 +69,13 @@ import avail.descriptor.representation.A_Variable.Companion.clearValue
 import avail.descriptor.representation.A_Variable.Companion.getValue
 import avail.descriptor.representation.A_Variable.Companion.hasValue
 import avail.descriptor.representation.A_Variable.Companion.setValue
+import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.tuples.StringDescriptor.Companion.stringFrom
 import avail.descriptor.tuples.TupleDescriptor.Companion.emptyTuple
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
+import avail.descriptor.types.EnumerationTypeDescriptor.Companion.booleanType
+import avail.descriptor.types.EnumerationTypeDescriptor.Companion.trueType
 import avail.descriptor.types.FiberTypeDescriptor.Companion.mostGeneralFiberType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.mostGeneralFunctionType
@@ -94,11 +99,12 @@ import avail.interpreter.levelOne.L1Operation.L1_doGetLocal
 import avail.interpreter.levelOne.L1Operation.L1_doGetOuter
 import avail.interpreter.levelOne.L1Operation.L1_doMakeTuple
 import avail.interpreter.levelOne.L1Operation.L1_doPop
+import avail.interpreter.levelOne.L1Operation.L1_doPushLastOuter
 import avail.interpreter.levelOne.L1Operation.L1_doPushLocal
 import avail.interpreter.levelOne.L1Operation.L1_doPushOuter
 import avail.interpreter.levelOne.L1Operation.L1_doSetLocal
-import avail.interpreter.levelTwo.L2Chunk
-import avail.interpreter.levelTwo.L2Chunk.InvalidationReason.DEPENDENCY_CHANGED
+import avail.interpreter.levelTwo.Chunk
+import avail.interpreter.levelTwo.Chunk.InvalidationReason.DEPENDENCY_CHANGED
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2JVMChunk
 import avail.interpreter.levelTwo.operation.L2_ADD_UNDER_FROZEN_FRAME
@@ -112,6 +118,7 @@ import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.levelTwo.operation.variables.L2_CREATE_VARIABLE
 import avail.interpreter.primitive.controlflow.P_InvokeWithTuple
+import avail.interpreter.primitive.controlflow.P_ShortCircuitHelper
 import avail.interpreter.primitive.fibers.P_CurrentFiber
 import avail.interpreter.primitive.fibers.P_ParkCurrentFiber
 import avail.interpreter.primitive.fibers.P_UnparkFiber
@@ -187,7 +194,7 @@ class InliningTest
 
 	/** Answer the [L2Instruction]s of the receiver's optimized chunk. */
 	private val A_RawFunction.l2Instructions: List<L2Instruction>
-		get() = startingChunk.instructions.filterIsInstance<L2Instruction>()
+		get() = finalL2Instructions
 
 	/** Answer whether the receiver's optimized chunk invokes any function. */
 	private val A_RawFunction.invokesAFunction: Boolean
@@ -272,7 +279,7 @@ class InliningTest
 			"Expected the call of twice_ to be embedded")
 		val callerChunk = caller.startingChunk as L2JVMChunk
 		assertTrue(
-			callerChunk.controlFlowGraph.basicBlockOrder.any {
+			L2JVMChunk.finalGraphOf(callerChunk)!!.basicBlockOrder.any {
 				"INLINING: twice_" in it.debugNote
 			},
 			"Expected a block noting where twice_ was embedded")
@@ -985,7 +992,7 @@ class InliningTest
 			"Expected the callee's chunk-wide continuation to be suspended")
 		val invalidated = CountDownLatch(1)
 		helper.runtime.whenSafePointDo(FiberDescriptor.commandPriority) {
-			L2Chunk.invalidationLock.withLock {
+			Chunk.invalidationLock.withLock {
 				callerChunk.invalidate(DEPENDENCY_CHANGED)
 			}
 			invalidated.countDown()
@@ -1126,6 +1133,129 @@ class InliningTest
 	}
 
 	/**
+	 * A block embedded by one pass passes on one of its outers, captured by
+	 * a closure it creates, to a callee that a later pass embeds.  The
+	 * creator captures a variable as its own outer, and passes a block
+	 * capturing it to "If_then_" (see [defineIfThen]), whose call is
+	 * polymorphic, and which invokes the block in place when the predicate
+	 * is true.  The block's chunk already embeds "run_", which invokes the
+	 * closure; the closure passes the variable to "bump_", calls "share
+	 * caller" (see [defineShareCaller]), and answers the variable's value.
+	 * Freezing the closure's embedded call builds the closure's frame, the
+	 * callee's, the block's, and the creator's, so the closure's outer must
+	 * be produced from the block's, which is produced from the creator's.
+	 */
+	@Test
+	fun testOuterPassedOnByEmbeddedBlockSurvivesLaterPass()
+	{
+		val shared = newVariableWithContentType(mostGeneralLabelType)
+			.makeShared()
+		helper.definePrimitives("Invoke_with tuple_" to P_InvokeWithTuple)
+		defineIfThen()
+		defineShareCaller(shared)
+		val counter = defineCounted()
+		val thunkType = functionType(emptyTuple, integers)
+		helper.defineMethod("run_", integers) {
+			argumentTypes(thunkType)
+			// :: invoke thunk with <>
+			L1_doPushLocal(1)
+			pushLiteral(emptyTuple)
+			call("Invoke_with tuple_", integers)
+		}
+		helper.defineMethod("bump_", TOP()) {
+			argumentTypes(variableTypeFor(integers))
+			pushLiteral(nil)
+		}
+		val closure = helper.rawFunction(integers) {
+			val v = createOuter(variableTypeFor(integers))
+			// :: bump v;
+			L1_doPushOuter(v)
+			call("bump_", TOP())
+			L1_doPop()
+			// :: share caller;
+			call("share caller", TOP())
+			L1_doPop()
+			// :: v
+			L1_doGetOuter(v)
+		}
+		val block = helper.rawFunction(integers) {
+			val v = createOuter(variableTypeFor(integers))
+			// :: run [bump v; share caller; v]
+			L1_doPushLastOuter(v)
+			L1_doClose(1, addLiteral(closure))
+			call("run_", integers)
+		}
+		val run = soleBodyOf("run_")
+		helper.testOptimize(run)
+		// Optimize the block while the closure has no chunk, so the block
+		// embeds "run_", whose invocation of the closure stays a call.
+		helper.testOptimize(block)
+		assertEmbedded(block, "run_")
+		assertTrue(
+			block.invokesAFunction,
+			"Expected the block to invoke the closure, not yet optimized")
+		helper.testOptimize(closure)
+		val caller = helper.rawFunction(integers) {
+			argumentTypes(booleanType)
+			val v = createOuter(variableTypeFor(integers))
+			// :: if flag then [run [share caller; v]];
+			L1_doPushLocal(1)
+			L1_doPushLastOuter(v)
+			L1_doClose(1, addLiteral(block))
+			call("If_then_", TOP())
+			L1_doPop()
+			// :: counted v
+			L1_doGetOuter(v)
+			call("counted_", integers)
+		}
+		helper.testOptimize(caller)
+		assertEmbedded(caller, block.methodName.asNativeString())
+		assertEmbedded(caller, "run_")
+		assertEmbedded(caller, closure.methodName.asNativeString())
+		val entry = helper.rawFunction(integers) {
+			argumentTypes(integers, booleanType)
+			val v = createLocal(variableTypeFor(integers))
+			// :: v := x;
+			L1_doPushLocal(1)
+			L1_doSetLocal(v)
+			// :: invoke [flag : boolean | …] with <flag>
+			L1_doPushLocal(v)
+			L1_doClose(1, addLiteral(caller))
+			L1_doPushLocal(2)
+			L1_doMakeTuple(1)
+			call("Invoke_with tuple_", integers)
+		}
+		for (flag in listOf(trueObject, falseObject))
+		{
+			counter.setValue(fromInt(0))
+			assertEquals(
+				fromInt(5),
+				helper.executeRawFunction(entry, listOf(fromInt(5), flag)))
+			assertEquals(fromInt(1), counter.getValue())
+		}
+		val frames = framesBeneath(shared.getValue())
+		assertTrue(frames.any { it.function.code().equals(caller) })
+	}
+
+	/**
+	 * Define "If_then_" as the library does: a boolean predicate does nothing,
+	 * and a true one invokes the function in place, through
+	 * [P_ShortCircuitHelper].  A call whose predicate is not known is
+	 * polymorphic, and only one of its two paths invokes the function.
+	 */
+	private fun defineIfThen()
+	{
+		helper.defineMethod("If_then_", TOP()) {
+			argumentTypes(booleanType, functionType(emptyTuple, TOP()))
+			pushLiteral(nil)
+		}
+		helper.defineMethod("If_then_", TOP()) {
+			argumentTypes(trueType, functionType(emptyTuple, TOP()))
+			primitive = P_ShortCircuitHelper
+		}
+	}
+
+	/**
 	 * A local variable captured only by a block that is embedded in its
 	 * creator never escapes, so the creator's chunk creates it only in cold
 	 * code, when the stack is reified or frozen.
@@ -1205,7 +1335,7 @@ class InliningTest
 	{
 		val chunk = function.startingChunk as L2JVMChunk
 		assertTrue(
-			chunk.controlFlowGraph.basicBlockOrder.any {
+			L2JVMChunk.finalGraphOf(chunk)!!.basicBlockOrder.any {
 				"INLINING: $name" in it.debugNote
 			},
 			"Expected a block noting where $name was embedded")

@@ -50,9 +50,11 @@ import avail.descriptor.representation.A_Number.Companion.isLong
 import avail.descriptor.representation.A_Number.Companion.lessThan
 import avail.descriptor.representation.A_Number.Companion.minusCanDestroy
 import avail.descriptor.representation.A_RawFunction
+import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RawFunction.Companion.setStartingChunkAndReoptimizationCountdown
 import avail.descriptor.representation.A_Set.Companion.setSize
 import avail.descriptor.representation.A_Set.Companion.setWithElementCanDestroy
+import avail.descriptor.representation.A_String.Companion.asNativeString
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.argsTupleType
 import avail.descriptor.representation.A_Type.Companion.instances
@@ -69,12 +71,11 @@ import avail.descriptor.tuples.TupleDescriptor.Companion.emptyTuple
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor
 import avail.descriptor.types.InstanceMetaDescriptor.Companion.anyMeta
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2JVMChunk
 import avail.interpreter.levelTwo.L2NamedOperandType
@@ -106,7 +107,7 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionF
 import avail.interpreter.levelTwo.operation.L2_CODEPOINT_TO_CHARACTER
 import avail.interpreter.levelTwo.operation.L2_FUNCTION_PARAMETER_TYPE
 import avail.interpreter.levelTwo.operation.L2_GET_TYPE
-import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW
+import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_EQUALS_CONSTANT
@@ -134,6 +135,7 @@ import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.levelTwo.register.RegisterKind
 import avail.interpreter.primitive.functions.P_ParamTypeAt
 import avail.interpreter.primitive.general.P_Equality
+import avail.interpreter.primitive.semanticInvocation
 import avail.interpreter.primitive.tuples.P_CreateTuple
 import avail.interpreter.primitive.tuples.P_TupleAt
 import avail.optimizer.L2GeneratorInterface.Companion.readInt
@@ -159,7 +161,7 @@ import avail.utility.structures.EnumMap.Companion.enumMap
 
 /**
  * The `L2Generator` converts a Level One [function][FunctionDescriptor] into a
- * [Level&#32;Two&#32;chunk][L2Chunk].  It optimizes as it does so, folding and
+ * [Level&#32;Two&#32;chunk][Chunk].  It optimizes as it does so, folding and
  * inlining method invocations whenever possible.
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
@@ -190,7 +192,7 @@ constructor(
 
 	/**
 	 * All [contingent&#32;values][A_ChunkDependable] for which changes should
-	 * cause the current [Level&#32;Two&#32;chunk][L2Chunk] to be invalidated.
+	 * cause the current [Level&#32;Two&#32;chunk][Chunk] to be invalidated.
 	 */
 	var contingentValues = emptySet
 
@@ -203,10 +205,10 @@ constructor(
 	override fun nextUnique(): Int = uniqueCounter++
 
 	/**
-	 * The [Level&#32;Two&#32;chunk][L2Chunk] generated and installed by
+	 * The [Level&#32;Two&#32;chunk][Chunk] generated and installed by
 	 * [createChunk].
 	 */
-	private var chunk: L2Chunk? = null
+	private var chunk: Chunk? = null
 
 	/** The [L2BasicBlock] that code is currently being generated into. */
 	private var currentBlock: L2BasicBlock? = null
@@ -229,6 +231,24 @@ constructor(
 	 * raises it as it embeds each callee.
 	 */
 	var embeddingDepth = 0
+
+	/**
+	 * Whether to print diagnostic traces while generating this graph, which is
+	 * when the name of the [topFrame]'s code matches [traceCodeNames].
+	 */
+	val isTracing: Boolean = traceCodeNames.notNullAnd {
+		matches(topFrame.code.methodName.asNativeString())
+	}
+
+	override fun trace(message: () -> String)
+	{
+		if (isTracing)
+		{
+			println(
+				"[trace ${Thread.currentThread().name} $debugName] " +
+					message())
+		}
+	}
 
 	override fun toString(): String = "${javaClass.simpleName} ($debugName)"
 
@@ -445,7 +465,7 @@ constructor(
 			// Run a primitive invocation that names it.  Its arguments are
 			// produced in turn as the instruction is added.
 			invocation !== null -> L2_RUN_INFALLIBLE_PRIMITIVE(
-				invocation.foldable.thisPrimitive,
+				invocation.primitive,
 				L2ReadBoxedVectorOperand(
 					invocation.argumentSemanticValues.map {
 						L2ReadBoxedOperand(it)
@@ -466,7 +486,9 @@ constructor(
 			assert(hasLiveSemanticValue(readSv, read.kind) ||
 				constantOrNullFor(readSv) != null) {
 				"Attempting to add boxed instruction reading $readSv " +
-					"(${read.kind}) which is not live"
+					"(${read.kind}) which is not live, to produce " +
+					"$semanticValue in $mySynonym, in " +
+					"'${currentBlock?.name()}' of $debugName: $newInstruction"
 			}
 		}
 		addInstruction(newInstruction)
@@ -566,7 +588,7 @@ constructor(
 					L2ReadBoxedOperand(semanticValue),
 					L2WriteFloatOperand(single, restriction))
 			// Compute it as a float.
-			state.intRepresentation.postponedInstruction != null ->
+			state.floatRepresentation.postponedInstruction != null ->
 				adjustedPostponedInstruction(
 					removePostponedInstructionFor(
 						semanticValue, FLOAT_KIND)!!,
@@ -1077,44 +1099,136 @@ constructor(
 	override fun addInstruction(instruction: L2Instruction)
 	{
 		if (currentBlock.isNullOr { hasControlFlowAtEnd }) return
-		// Force emission of any postponed instructions that produce values
-		// consumed by this instruction.
-		if (!currentManifest.caresAboutSemanticValues
-			|| instruction is L2_MOVE<*>
-			|| instruction is L2_MOVE_CONSTANT<*, *>
-			|| instruction is L2_PHI<*>
-			|| instruction.hasSideEffect)
+		// A contradiction already in the manifest means this position can't
+		// be reached, so end the block instead of adding the instruction.
+		if (currentManifest.hasImpossibleRestriction
+			&& mode !is WithFixedRegisterMap)
 		{
-			if (currentManifest.hasImpossibleRestriction
-				&& mode !is WithFixedRegisterMap)
-			{
-				addToCurrentBlock(impossibleCodeInstruction())
-				return
-			}
+			addToCurrentBlock(impossibleCodeInstruction())
+			return
 		}
 
 		// Actually emit the instruction.
 		addToCurrentBlock(instruction)
+		// The instruction may have uncovered a contradiction, showing that
+		// the position after it can't be reached.  End the block at once, so
+		// that nothing more is generated there, including, while generating
+		// retroactively before an edge, the rest of whatever is being forced.
+		if (currentManifest.hasImpossibleRestriction
+			&& mode !is WithFixedRegisterMap
+			&& !currentBlock!!.hasControlFlowAtEnd)
+		{
+			addToCurrentBlock(impossibleCodeInstruction())
+		}
 	}
 
 	/**
 	 * Clone the given instruction for this generator, give it a chance to force
 	 * needed postponed instructions or do other setup, then write the clone to
 	 * the current block.
+	 *
+	 * Adding an instruction that alters control flow gives each of its edges
+	 * its own manifest, which can turn out to be impossible, showing that the
+	 * edge can never be taken.  Such an edge must not reach a merge, where
+	 * values would have to be produced along it.  So when generating by
+	 * [semantic&#32;value][BySemanticValue], if every edge that decides the
+	 * instruction's reachability is impossible, the instruction is replaced
+	 * by impossible code.  Otherwise, if the instruction has a form without
+	 * its impossible edges (see [L2Instruction.withoutImpossibleEdges]), it is
+	 * replaced by that form, and if not, each impossible edge is redirected
+	 * to a block holding only impossible code (see
+	 * [redirectToImpossibleBlock]).
+	 *
+	 * @param instruction
+	 *   The [L2Instruction] to add.
 	 */
 	private fun addToCurrentBlock(instruction: L2Instruction)
 	{
 		val clone = instruction.cloneFor(this)
 		val keep = clone.aboutToAdd(this)
-		if (keep)
+		// Producing the instruction's inputs may have uncovered a
+		// contradiction, ending the block with impossible code.
+		if (!keep || currentBlock!!.hasControlFlowAtEnd) return
+		val block = currentBlock!!
+		val manifestBefore = when
 		{
-			currentBlock!!.addInstruction(clone, currentManifest)
+			mode == BySemanticValue
+				&& !isGeneratingRetroactively
+				&& clone.altersControlFlow
+				&& clone.targetEdges.isNotEmpty()
+				&& clone.targetEdges.none(L2PcOperand::isBackward) ->
+				L2ValueManifest(currentManifest)
+			else -> null
 		}
+		block.addInstruction(clone, currentManifest)
+		manifestBefore ?: return
+		val impossible = clone.targetEdges.filter { edge ->
+			edge.manifest().hasImpossibleRestriction
+		}
+		if (impossible.isEmpty()) return
+		val deciding = clone.reachabilityDecidingEdges
+		val replacement = when
+		{
+			deciding.isNotEmpty()
+				&& deciding.all { edge -> impossible.any { it === edge } } ->
+				impossibleCodeInstruction()
+			else -> clone.withoutImpossibleEdges(impossible)
+				.takeIf { it !== clone }
+		}
+		if (replacement === null)
+		{
+			impossible.forEach(::redirectToImpossibleBlock)
+			return
+		}
+		// Retract the instruction, and add the replacement in its place.
+		block.instructions().removeLast()
+		clone.justRemoved()
+		currentManifest = manifestBefore
+		if (replacement is L2_JUMP && clone.writeOperands.isEmpty())
+		{
+			// The other edges can never be taken, so what the remaining edge
+			// knows holds before the instruction too.
+			currentManifest = L2ValueManifest(replacement.target.manifest())
+		}
+		addInstruction(replacement)
+	}
+
+	/**
+	 * Point the given edge, which can never be taken, at a new block holding
+	 * only impossible code, so that the edge never reaches a merge.  A later
+	 * pass removes the edge, along with any code that leads only to it.  An
+	 * edge whose target has already started code generation is left alone.
+	 *
+	 * @param edge
+	 *   The [L2PcOperand] whose manifest is impossible.
+	 */
+	private fun redirectToImpossibleBlock(edge: L2PcOperand)
+	{
+		val target = edge.targetBlock()
+		if (target.hasStartedCodeGeneration) return
+		val impossibleBlock = L2BasicBlock(
+			"impossible edge to ${target.name()}",
+			target.zone,
+			isCold = true)
+		edge.changeUngeneratedTarget(impossibleBlock)
+		controlFlowGraph.startBlock(impossibleBlock)
+		val cap = when
+		{
+			impossibleBlock.isBehindReachabilityBarrier ->
+				L2_UNREACHABLE_CODE()
+			else -> L2_IMPOSSIBLE_CODE()
+		}
+		impossibleBlock.addInstruction(
+			cap.cloneFor(this, impossibleBlock),
+			L2ValueManifest(edge.manifest()))
 	}
 
 	override fun <K : RegisterKind<K>> populateForRead(read: L2ReadOperand<K>)
 	{
 		val value = read.semanticValue()
+		// Producing an earlier input may have uncovered a contradiction,
+		// ending the block with impossible code.  Nothing more is produced.
+		if (!currentlyReachable()) return
 		if (!currentManifest.hasLiveSemanticValue(value, read.kind))
 		{
 			// The requested semantic value isn't defined yet.  Create a
@@ -1122,7 +1236,21 @@ constructor(
 			// not-yet-defined semantic values plugged into the write operand,
 			// remove the original, and emit the clone.
 			ensureDefinedOrEmitMove(value, read.kind)
-			assert(currentManifest.hasLiveSemanticValue(value, read.kind))
+			// Where producing it uncovered a contradiction, the block was
+			// ended by impossible code instead.
+			assert(currentManifest.hasLiveSemanticValue(value, read.kind)
+				|| !currentlyReachable())
+			{
+				"$value (${read.kind}) is still not live after producing it " +
+					"in '${currentBlock?.name()}' of $debugName; its " +
+					"synonym is " +
+					"${currentManifest.semanticValueToSynonymOrNull(value)}" +
+					"; impossible: " +
+					currentManifest.synonymsArray().filter {
+						currentManifest.restrictionFor(it.pickSemanticValue())
+							.isImpossible
+					}
+			}
 		}
 	}
 
@@ -1516,16 +1644,17 @@ constructor(
 	 * the semantic values they populate and consume.
 	 *
 	 * The new code can uncover a contradiction latent in the edge's manifest,
-	 * leaving it with an impossible restriction.  Code generated after that
-	 * point is an [L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW], which does not end
-	 * the block, so the [body] need not anticipate it.  Afterward, the edge is
-	 * known never to be taken, and since it is the block's only successor,
-	 * neither is any path through the block.  Unless the block is an entry
-	 * point or a loop head, whose instructions other paths may rely on, its
-	 * instructions are all removed, except for a leading
-	 * [entry point][L2Instruction.isEntryPoint].  It is then ended by the
-	 * [impossibleCodeInstruction] instead of the instruction that led along
-	 * the edge, which removes the edge from its target's predecessors.
+	 * leaving it with an impossible restriction.  The block is then ended at
+	 * once by the [impossibleCodeInstruction] (see [addInstruction]), and
+	 * whatever the [body] still tries to add is ignored, so the body need not
+	 * anticipate it.  Afterward, the edge is known never to be taken, and
+	 * since it is the block's only successor, neither is any path through the
+	 * block.  The instruction that led along the edge is removed, which
+	 * removes the edge from its target's predecessors.  Unless the block is
+	 * an entry point or a loop head, whose instructions other paths may rely
+	 * on, its other instructions are all removed as well, except for a
+	 * leading [entry point][L2Instruction.isEntryPoint], and the block is
+	 * ended again by the [impossibleCodeInstruction].
 	 *
 	 * @param edge
 	 *   The [L2PcOperand], the sole successor edge of its source block, before
@@ -1557,7 +1686,12 @@ constructor(
 		val savedFinalInstruction = sourceBlock.instructions().removeLast()
 		currentManifest = edge.manifest()
 		currentBlock = sourceBlock
-		sourceBlock.removedControlFlowInstruction()
+		// Until the final instruction is put back or removed, the invariant
+		// tying the blocks' successors to their predecessors is broken: the
+		// edge is still among its target's predecessors, but the source block,
+		// whose last instruction is no longer the one holding the edge, has no
+		// successors.  Nothing consults the source block's successors during
+		// that time.
 		isGeneratingRetroactively = true
 
 		currentManifest.check()
@@ -1567,7 +1701,8 @@ constructor(
 		try
 		{
 			body()
-			assert(!currentBlock!!.hasControlFlowAtEnd)
+			assert(!currentBlock!!.hasControlFlowAtEnd
+				|| currentManifest.hasImpossibleRestriction)
 			comment?.let {
 				addInstruction(L2_NOP("...End retroactive generation"))
 			}
@@ -1582,7 +1717,6 @@ constructor(
 		{
 			// Put back the final instruction.
 			sourceBlock.instructions().add(savedFinalInstruction)
-			sourceBlock.readdedControlFlowInstruction()
 		}
 		else
 		{
@@ -1623,7 +1757,7 @@ constructor(
 	override fun createChunk(
 		code: A_RawFunction,
 		inlinableGraph: L2ControlFlowGraph?
-	): L2Chunk
+	): Chunk
 	{
 		assert(chunk === null)
 		val instructions = mutableListOf<L2Instruction>()
@@ -1715,20 +1849,20 @@ constructor(
 		return generateRetroactivelyBeforeEdge(
 			edge, groupedFormatted
 		) {
-			filtered.forEach { (sv, kind) ->
+			for ((sv, kind) in filtered)
+			{
+				// If an impossible restriction was uncovered while generating
+				// in the predecessor block, the block has been ended, and the
+				// edge can never be taken.  Stop forcing.  The edge is
+				// removed, and the merge starts over with the edges that
+				// remain, and with whatever has already been generated in
+				// their predecessors.
+				if (!currentlyReachable()) break
 				// Recheck, in case a previous generated instruction populated
 				// the semantic value.  Note that the edge's manifest is current
 				// here.
 				if (!currentManifest.hasLiveSemanticValue(sv, kind.cast()))
 					forceTranslationForRead(sv, kind.cast())
-				// An impossible restriction was uncovered while generating
-				// in the predecessor node.  Make this obvious for the next
-				// pass, to eliminate any path leading only to such
-				// instructions.
-				if (currentManifest.hasImpossibleRestriction)
-				{
-					addInstruction(L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW())
-				}
 			}
 		}
 	}
@@ -1790,10 +1924,6 @@ constructor(
 		// adjusts the L2PcOperands' instruction backpointers.
 		jump.replaceEdgeWith(jumpEdge, edge)
 		originalSourceInstruction.replaceEdgeWith(edge, jumpEdge)
-
-		// The block caches predecessor and successor edges, so update them.
-		newBlock.replaceSuccessorEdge(jumpEdge, edge)
-		originalSourceBlock.replaceSuccessorEdge(edge, jumpEdge)
 
 		// Now make sure we did it all correctly.  Start with the new edge.
 		assert(jumpEdge.sourceBlock() === originalSourceBlock)
@@ -1916,6 +2046,13 @@ constructor(
 
 	companion object
 	{
+		/**
+		 * The names of the raw functions whose generators [trace], or `null`
+		 * if none do.
+		 */
+		@Volatile
+		var traceCodeNames: Regex? = null
+
 		/**
 		 * Don't inline dispatch logic if there are more than this many possible
 		 * implementations at a call site.  This may seem so small that it

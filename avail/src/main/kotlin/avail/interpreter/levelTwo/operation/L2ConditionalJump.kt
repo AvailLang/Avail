@@ -103,7 +103,18 @@ abstract class L2ConditionalJump : L2ControlFlowInstruction()
 	/** This instruction jumps, which counts as a side effect. */
 	override val hasSideEffect: Boolean get() = true
 
-	override fun canReduceToJumpIfOnePathRemains(): Boolean = true
+	/**
+	 * A test with only one possible outcome reduces to an [L2_JUMP] along the
+	 * edge for that outcome.
+	 */
+	override fun withoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): L2Instruction =
+		targetEdges
+			.filter { edge -> impossible.none { it === edge } }
+			.singleOrNull()
+			?.let(::L2_JUMP)
+			?: this
 
 	companion object
 	{

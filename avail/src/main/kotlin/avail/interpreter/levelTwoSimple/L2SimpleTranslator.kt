@@ -82,8 +82,8 @@ import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.LabelTypeDescriptor.Companion.labelTypeForFunctionType
 import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForTypesList
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk
 import avail.interpreter.levelOne.L1OperationDispatcher
-import avail.interpreter.levelTwo.L2SimpleChunk
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.anyRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.nilRestriction
@@ -133,7 +133,6 @@ import avail.interpreter.levelTwoSimple.instructions.registers.WriteArray
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Flag.CanFold
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import avail.optimizer.OptimizationLevel
 import avail.performance.Statistic
 import avail.performance.StatisticReport.L2_OPTIMIZATION_TIME
@@ -146,7 +145,7 @@ import kotlin.streams.toList
 
 /**
  * An [L2SimpleTranslator] produces a fast translation from L1 nybblecodes into
- * a sequence of [L2SimpleInstruction]s within an [L2SimpleExecutableChunk].
+ * a sequence of [L2SimpleInstruction]s within an [SimpleChunk].
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  */
@@ -404,16 +403,16 @@ constructor(
 	}
 
 	/**
-	 * Create an L2Chunk from the already optimized [instructions] list.  This
+	 * Create a chunk from the already optimized [instructions] list.  This
 	 * must only be performed while interpreters are able to run.  Invalidation
 	 * happens within safe-points, because that's when method definitions can be
 	 * added and removed.
 	 */
-	fun createChunk(): L2SimpleChunk
+	fun createChunk(): SimpleChunk
 	{
-		val chunk = L2SimpleChunk.allocate(
+		val chunk = SimpleChunk.allocate(
 			code = code,
-			// See L2SimpleExecutableChunk.runChunk()
+			// See SimpleChunk.runChunk()
 			offsetAfterInitialTryPrimitive =
 				if (code.codePrimitive() == null) 0 else -1,
 			registerCount = registerCounter,
@@ -816,7 +815,7 @@ constructor(
 	 * [INVALID_MESSAGE_SEND] hook function. When the invocation of the hook
 	 * function invariably returns, requesting reification (because the hook
 	 * function is ⊥-valued), synthesize a continuation with the arguments
-	 * popped and the expected value pushed, using the [DefaultL1Chunk]
+	 * popped and the expected value pushed, using the [L1Chunk]
 	 * (although it won't be resumable).
 	 */
 	private fun generateGeneralCall(
@@ -896,7 +895,7 @@ constructor(
 	 *
 	 * After the completed invocation, if the call's result meets the expected
 	 * type, the result should be on the stack.  If during the invocation a
-	 * reification happens, a continuation using the [DefaultL1Chunk] should
+	 * reification happens, a continuation using the [L1Chunk] should
 	 * be created, with the arguments popped and the expected *type* pushed on
 	 * the stack. If after an unreified call, the returned value does not
 	 * conform to the [expectedType], the [RESULT_DISAGREED_WITH_EXPECTED_TYPE]
@@ -1670,7 +1669,7 @@ constructor(
 
 	companion object {
 		/**
-		 * Translate the code into an [L2SimpleChunk] and install it.
+		 * Translate the code into an [SimpleChunk] and install it.
 		 *
 		 * Note the emoji in the name – this acts as an eye catcher in stack
 		 * traces, indicating where to restart a chunk optimization either after

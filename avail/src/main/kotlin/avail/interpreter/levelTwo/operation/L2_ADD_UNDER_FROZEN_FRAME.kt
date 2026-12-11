@@ -32,17 +32,17 @@
 package avail.interpreter.levelTwo.operation
 
 import avail.descriptor.functions.ContinuationDescriptor.Companion.addUnderFrozenFrameMethod
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.jvm.JVMTranslator
 
 /**
  * In a freeze subgraph, slide the [added] continuation beneath the outermost
  * frame built so far, between that frame and its caller, and make it the
  * outermost frame built so far.  At the start of the generated chunk's
- * [freeze][ExecutableChunk.freeze] method, the outermost frame built so far
+ * [freeze][Chunk.freeze] method, the outermost frame built so far
  * is the continuation being frozen.
  *
  * The added continuation is the frame of a call that was inlined around the

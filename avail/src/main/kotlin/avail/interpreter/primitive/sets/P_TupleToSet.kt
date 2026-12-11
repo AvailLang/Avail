@@ -60,11 +60,12 @@ import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_CREATE_SET
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
+import avail.interpreter.primitive.semanticInvocation
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
 
@@ -73,7 +74,7 @@ import avail.optimizer.L2GeneratorInterface
  * [set][SetDescriptor].
  */
 @Suppress("unused")
-object P_TupleToSet : PrimitiveIsolated1(CannotFail, CanInline), Foldable
+object P_TupleToSet : PrimitiveIsolated1(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

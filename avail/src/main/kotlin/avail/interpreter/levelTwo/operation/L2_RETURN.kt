@@ -32,7 +32,7 @@
 package avail.interpreter.levelTwo.operation
 
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.optimizer.L2SplitCondition.Companion.knownExactlyConditions
@@ -41,7 +41,7 @@ import avail.optimizer.jvm.JVMTranslator
 import org.objectweb.asm.Opcodes
 
 /**
- * Return from the current [L2Chunk] with the given return value.  The
+ * Return from the current [Chunk] with the given return value.  The
  * value to return will be stored in [Interpreter.setLatestResult], so the
  * caller will need to look there.
  *

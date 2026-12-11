@@ -74,7 +74,8 @@ import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.Pattern.Vari
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.Pattern.Variable.Y
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.Pattern.Variable.Z
 import avail.interpreter.levelTwo.register.INTEGER_KIND
-import avail.interpreter.primitive.Foldable
+import avail.interpreter.primitive.Primitive
+import avail.interpreter.primitive.Stable
 import avail.interpreter.primitive.integers.P_BitShiftLeft
 import avail.interpreter.primitive.integers.P_BitShiftRight
 import avail.interpreter.primitive.integers.P_BitwiseAnd
@@ -85,6 +86,7 @@ import avail.interpreter.primitive.numbers.P_Division
 import avail.interpreter.primitive.numbers.P_Division.positiveI63
 import avail.interpreter.primitive.numbers.P_Multiplication
 import avail.interpreter.primitive.numbers.P_Subtraction
+import avail.interpreter.primitive.semanticInvocation
 import avail.interpreter.primitive.types.P_Satisfactions
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2ControlFlowGraph
@@ -708,7 +710,7 @@ constructor(
 		 * of the call site.
 		 *
 		 * @param primitive
-		 *   The [Foldable] primitive being effectively invoked.
+		 *   The [Stable] [Primitive] being effectively invoked.
 		 * @param arguments
 		 *   The two boxed input arguments.
 		 * @param argumentTypes
@@ -730,13 +732,16 @@ constructor(
 		 *   responsible for producing a more general primitive invocation or
 		 *   call.
 		 */
-		fun L2GeneratorInterface.generateBinaryIntOperation(
-			primitive: Foldable,
+		fun <P> L2GeneratorInterface.generateBinaryIntOperation(
+			primitive: P,
 			arguments: List<L2ReadBoxedOperand>,
 			argumentTypes: List<A_Type>,
 			callSite: L2CallSite,
 			typeGuaranteeFunction: (List<A_Type>) -> A_Type
 		): Boolean
+			where
+				P: Primitive,
+				P: Stable
 		{
 			val (a, b) = arguments
 			val (aType, bType) = argumentTypes
@@ -767,7 +772,7 @@ constructor(
 			val fallback = createBasicBlock("fall back to boxed logic")
 			try
 			{
-				val (intA, intB) = primitive.thisPrimitive.run {
+				val (intA, intB) = primitive.run {
 					readAsTwoInts(
 						a.semanticValue(),
 						b.semanticValue(),

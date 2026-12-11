@@ -99,7 +99,7 @@ constructor(
 		/**
 		 * An [L2ConstantOperand] holds a specific [AvailObject].  The value is
 		 * always made immutable for safety during L2 code generation.  And then
-		 * made shared prior to installing the [L2Chunk].
+		 * made shared prior to installing the [Chunk].
 		 */
 		object CONSTANT : L2OperandType(L2ConstantOperand::class.java)
 

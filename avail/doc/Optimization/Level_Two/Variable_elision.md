@@ -33,7 +33,7 @@ resumption to the L1 interpreter.
 
 Elision applies to the local variables of a raw function (the slots after
 its arguments), in chunks that the [L1Translator] and the L2 optimizer
-produce.  The unoptimized [DefaultL1Chunk] and the [L2SimpleChunk] create
+produce.  The unoptimized [L1Chunk] and the [SimpleChunk] create
 every local up front, as does the optimizer when
 `L1Translator.enableVariableElision` is `false`.  Even when elision is
 enabled, an aliased local is not elided.
@@ -302,14 +302,14 @@ built cannot resume in L2 either: its chunk would go on to run the code of
 those frames itself, and the frozen frame would then return into the frames
 that were built, running that code a second time.
 
-It calls the `freeze` method of the continuation's chunk
-(`ExecutableChunk.freeze`), then sets the continuation's chunk to the
-[DefaultL1Chunk], at the dump's `fallbackEntryPoint`.  It does nothing for a
-continuation of the [DefaultL1Chunk] or of an [L2SimpleChunk], neither of
-which elides locals, or for a continuation without a register dump.  It also
-does nothing when the dump has no freeze subgraph (a `FREEZE_OFFSET` of -1)
-and the function has no locals: nothing was postponed and no enclosing frame
-is missing, so the continuation can keep resuming in L2.
+It calls the `freeze` method of the continuation's chunk (`Chunk.freeze`),
+then sets the continuation's chunk to the [L1Chunk], at the dump's
+`fallbackEntryPoint`.  It does nothing for a continuation of the [L1Chunk] or
+of a [SimpleChunk], neither of which elides locals, or for a continuation
+without a register dump.  It also does nothing when the dump has no freeze
+subgraph (a `FREEZE_OFFSET` of -1) and the function has no locals: nothing
+was postponed and no enclosing frame is missing, so the continuation can keep
+resuming in L2.
 
 ### Embedded frames
 
@@ -339,7 +339,7 @@ caller's frame stopped at the call, describes the frame to build
   have reified it during the call: the `CreateContinuation`'s slots, with the
   variables that its `UpdateSlots` writes in place of their nils, and the
   call's expected type at its stack pointer, resuming in the
-  [DefaultL1Chunk] at `REENTRY_FROM_REIFIED_CALL`, with no dump and no
+  [L1Chunk] at `REENTRY_FROM_REIFIED_CALL`, with no dump and no
   caller;
 - an `AddUnderFrozenFrame`, which slides that frame beneath the outermost
   frame built so far;
@@ -445,9 +445,9 @@ since it must hold its `FREEZE_OFFSET`.  The shared empty dumps have a
 `FREEZE_OFFSET` of -1.
 
 [A_RegisterDump]: ../../../src/main/kotlin/avail/descriptor/representation/A_RegisterDump.kt
-[DefaultL1Chunk]: ../../../src/main/kotlin/avail/optimizer/DefaultL1ExecutableChunk.kt
+[L1Chunk]: ../../../src/main/kotlin/avail/interpreter/levelOne/L1Chunk.kt
 [L1Translator]: ../../../src/main/kotlin/avail/optimizer/L1Translator.kt
-[L2SimpleChunk]: ../../../src/main/kotlin/avail/interpreter/levelTwo/L2SimpleChunk.kt
+[SimpleChunk]: ../../../src/main/kotlin/avail/interpreter/levelTwoSimple/SimpleChunk.kt
 [L2ValueManifest]: ../../../src/main/kotlin/avail/optimizer/manifest/L2ValueManifest.kt
 [L2_ADD_UNDER_FROZEN_FRAME]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/L2_ADD_UNDER_FROZEN_FRAME.kt
 [L2_CREATE_CONTINUATION]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/L2_CREATE_CONTINUATION.kt

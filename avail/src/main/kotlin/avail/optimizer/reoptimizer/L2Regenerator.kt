@@ -55,7 +55,6 @@ import avail.interpreter.levelTwo.operand.L2WriteFloatOperand
 import avail.interpreter.levelTwo.operand.L2WriteIntOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
-import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
 import avail.interpreter.levelTwo.register.BOXED_KIND
@@ -66,6 +65,7 @@ import avail.interpreter.levelTwo.register.L2FloatRegister
 import avail.interpreter.levelTwo.register.L2IntRegister
 import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.levelTwo.register.RegisterKind
+import avail.interpreter.primitive.functions.P_FunctionOuter
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2ControlFlowGraph
 import avail.optimizer.L2Generator
@@ -623,9 +623,6 @@ constructor(
 		oldGraph.backwardVisit { originalBlock ->
 			assert(originalBlock.instructions().isNotEmpty())
 			if (originalBlock.instructions().last() is L2_IMPOSSIBLE_CODE
-				|| originalBlock.instructions().any {
-					it is L2_IMPOSSIBLE_CODE_CONTINUING_FOR_NOW
-				}
 				|| originalBlock.instructions().last()
 					.reachabilityDecidingEdges.run {
 						isNotEmpty()
@@ -748,21 +745,90 @@ constructor(
 	}
 
 	/**
+	 * When tracing, report each outer of an embedded frame that the new
+	 * block's manifest knows but cannot produce, with what each incoming edge
+	 * of the new block and of the [originalBlock] says about it and about its
+	 * synonyms there.
+	 *
+	 * @param originalBlock
+	 *   The block of the original graph that the [currentBlock] regenerates.
+	 */
+	private fun traceUnproducibleOuters(originalBlock: L2BasicBlock)
+	{
+		if (!targetGenerator.isTracing) return
+		val unproducible = currentManifest.synonymsArray()
+			.flatMap(L2Synonym::semanticValues)
+			.filterIsInstance<L2SemanticPrimitiveInvocation>()
+			.filter { it.primitive === P_FunctionOuter }
+			.filterNot(currentManifest::isProducible)
+		unproducible.forEach { outer ->
+			trace {
+				buildString {
+					append("unproducible $outer at start of ")
+					append("'${currentBlock().name()}' ")
+					append("(from '${originalBlock.name()}')")
+					fun describe(label: String, edges: List<L2PcOperand>) =
+						edges.forEachIndexed { i, edge ->
+							val m = edge.manifest()
+							append("\n\t$label edge #$i ")
+							append("from '${edge.sourceBlock().name()}': ")
+							val synonym = m.semanticValueToSynonymOrNull(outer)
+							if (synonym === null)
+							{
+								append("absent")
+								return@forEachIndexed
+							}
+							append("in $synonym")
+							synonym.semanticValues().forEach { mate ->
+								append("\n\t\t$mate: ")
+								append("old live=")
+								append(m.hasLiveSemanticValueInAnyKind(mate))
+								append(", old producible=")
+								append(m.isProducible(mate))
+								append(", new present=")
+								append(currentManifest.hasSemanticValue(mate))
+								append(", new live=")
+								append(
+									currentManifest
+										.hasLiveSemanticValueInAnyKind(mate))
+								append(", new producible=")
+								append(currentManifest.isProducible(mate))
+							}
+						}
+					describe("new", currentBlock().predecessorEdges())
+					describe("old", originalBlock.predecessorEdges())
+				}
+			}
+		}
+	}
+
+	/**
 	 * We're transforming a graph, and are currently populating the
 	 * [currentBlock], corresponding to [originalBlock] in the original graph.
 	 * Produce equivalent code in the new block, taking into account any new
 	 * restrictions or available semantic values, since the new block may be
 	 * specialized by code splitting.
 	 *
+	 * The new block is also impossible when its manifest is, as when
+	 * replaying the original block's [PostPhiData] narrows a value that the
+	 * incoming edges already restrict in a disjoint way.  Code splitting can
+	 * produce such an edge when a narrowing it routes by fails to propagate
+	 * to a value that depends on it, so that the edge is only discovered to
+	 * be dead at the start of the block.  The block then holds only
+	 * impossible code, just as an [isImpossible] block does.
+	 *
 	 * @param originalBlock
 	 *   The block from the original graph being transformed non-destructively.
+	 * @param isImpossible
+	 *   Whether the original block was already known to be unreachable.
 	 */
 	private fun processBlock(
 		originalBlock: L2BasicBlock,
 		isImpossible: Boolean)
 	{
 		if (!currentlyReachable()) return
-		if (mode == BySemanticValue)
+		if (mode == BySemanticValue
+			&& !currentManifest.hasImpossibleRestriction)
 		{
 			// Since the incoming edges in the old graph are the only place
 			// where a relevant manifest still exists, we take the intersection
@@ -838,8 +904,11 @@ constructor(
 					commonRestrictions[sv]!!
 				}
 			}
+			traceUnproducibleOuters(originalBlock)
 		}
-		if (isImpossible)
+		if (isImpossible
+			|| (currentManifest.hasImpossibleRestriction
+				&& mode !is WithFixedRegisterMap))
 		{
 			// Discard any code leading only to impossible code, since it can't
 			// be reached.  This eliminates any intervening instructions that
@@ -867,11 +936,19 @@ constructor(
 					// The original block's facts hold there too, since it is
 					// still the same original block
 					// (doc/Optimization/Level_Two/Post_phi_data.md §Replay).
+					// If they contradict what the replacement code knows, the
+					// rest of the block can't be reached, and adding anything
+					// ends the block with impossible code instead.
 					if (postPhiData !== null
 						&& currentlyReachable()
 						&& currentBlock() !== blockBefore)
 					{
 						currentManifest.applyPostPhiData(postPhiData)
+						if (currentManifest.hasImpossibleRestriction
+							&& mode !is WithFixedRegisterMap)
+						{
+							addInstruction(impossibleCodeInstruction())
+						}
 					}
 				}
 			}

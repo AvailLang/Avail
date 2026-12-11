@@ -32,7 +32,7 @@
 package avail.optimizer
 
 import avail.anvil.AvailWorkbench.Companion.darkMode
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2NamedOperandType
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose
@@ -109,14 +109,14 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * An [L2ControlFlowGraphVisualizer] generates a `dot` source file that
  * visualizes an [L2ControlFlowGraph]. It is intended to aid in debugging
- * [L2Chunk]s.
+ * [Chunk]s.
  *
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  *
  * @property fileName
  *   The name of the `dot` file.
  * @property name
- *   The [name][L2Chunk.name] of the [L2Chunk], to be used as the name of the
+ *   The [name][Chunk.name] of the [Chunk], to be used as the name of the
  *   graph.
  * @property charactersPerLine
  *   The number of characters to emit per line. Only applies to formatting of
@@ -141,7 +141,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * @param fileName
  *   The name of the `dot` file.
  * @param name
- *   The [name][L2Chunk.name] of the [L2Chunk], to be used as the name of the
+ *   The [name][Chunk.name] of the [Chunk], to be used as the name of the
  *   graph, or `null`.
  * @param charactersPerLine
  *   The number of characters to emit per line. Only applies to formatting of
@@ -327,6 +327,7 @@ class L2ControlFlowGraphVisualizer constructor(
 							{
 								font(face = "Arial", size = 8)
 								{
+									if (basicBlock.isDoomed) append("💀")
 									if (basicBlock.isCold) append("❄️")
 									append("#")
 									append(basicBlockNumbers[basicBlock] ?: "?")
@@ -416,6 +417,10 @@ class L2ControlFlowGraphVisualizer constructor(
 							face = "Arial",
 							color = fontcolor)
 						{
+							if (basicBlock.isDoomed)
+							{
+								append("💀 ")
+							}
 							if (basicBlock.isCold)
 							{
 								append("❄️ ")

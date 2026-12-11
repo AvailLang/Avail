@@ -77,7 +77,7 @@ import avail.exceptions.AvailErrorCode.E_NO_METHOD_DEFINITION
 import avail.exceptions.MethodDefinitionException
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.log
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2JVMChunk
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.FAILURE
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.SUCCESS
@@ -97,19 +97,19 @@ import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.OptimizationLevel.Companion.slowLookupPressure
 import avail.optimizer.PostPhiData
-import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.jvm.ReferencedInGeneratedCode
+import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.reoptimizer.L2Inliner
 import avail.optimizer.values.L2SemanticLookup
 import avail.optimizer.values.L2SemanticValue
 import avail.utility.cast
-import org.objectweb.asm.Label
-import org.objectweb.asm.Opcodes
 import java.lang.ref.WeakReference
 import java.util.logging.Level
+import org.objectweb.asm.Label
+import org.objectweb.asm.Opcodes
 
 /**
  * Look up the method to invoke. Use the provided vector of arguments to
@@ -181,7 +181,7 @@ constructor(
 	var arguments: L2ReadBoxedVectorOperand,
 	var trackForReoptimization: L2ArbitraryConstantOperand<Boolean>,
 	var inlinedChunksPath:
-		L2ArbitraryConstantOperand<Array<WeakReference<L2Chunk>>>,
+		L2ArbitraryConstantOperand<Array<WeakReference<Chunk>>>,
 	var isDispatchFallback: L2ArbitraryConstantOperand<Boolean>,
 	@On(SUCCESS) var lookedUpFunction: L2WriteBoxedOperand,
 	@On(SUCCESS) var ifLookupSucceeded: L2PcOperand,
@@ -701,7 +701,7 @@ constructor(
 			interpreter: Interpreter,
 			bundle: A_Bundle,
 			values: Array<AvailObject>,
-			inlinedChunksPath: Array<WeakReference<L2Chunk>>
+			inlinedChunksPath: Array<WeakReference<Chunk>>
 		): A_Function?
 		{
 			if (Interpreter.debugL2)
@@ -717,12 +717,12 @@ constructor(
 				listOf(*values),
 				interpreter.function?.code()?.lookupStat)
 			if (!definitionToCall.isMethodDefinition()) return null
-			interpreter.chunk!!.code!!
+			interpreter.chunk!!.code
 				.addReoptimizationPressure(slowLookupPressure)
 			for (reference in inlinedChunksPath)
 			{
 				val chunk = reference.get() as L2JVMChunk? ?: continue
-				val code = chunk.code!!
+				val code = chunk.code
 				if (!chunk.isValid || code.startingChunk !== chunk) continue
 				code.addReoptimizationPressure(slowLookupPressure)
 				if (decrementCountdownToReoptimize(
@@ -751,6 +751,6 @@ constructor(
 			Interpreter::class.java,
 			A_Bundle::class.java,
 			Array<AvailObject>::class.java,
-			emptyArray<WeakReference<L2Chunk>>().javaClass)
+			emptyArray<WeakReference<Chunk>>().javaClass)
 	}
 }

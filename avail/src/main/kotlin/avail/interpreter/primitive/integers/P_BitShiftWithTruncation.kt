@@ -60,10 +60,10 @@ import avail.exceptions.ArithmeticException
 import avail.exceptions.AvailErrorCode.E_TOO_LARGE_TO_REPRESENT
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated3
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Given a positive integer B, a shift factor S, and a truncation
@@ -74,7 +74,7 @@ import avail.interpreter.primitive.PrimitiveIsolated3
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  */
 @Suppress("unused")
-object P_BitShiftWithTruncation : PrimitiveIsolated3(CanInline), Foldable
+object P_BitShiftWithTruncation : PrimitiveIsolated3(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

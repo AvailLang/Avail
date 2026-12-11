@@ -56,13 +56,14 @@ import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive.Flag.Private
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolatedN
+import avail.interpreter.primitive.Stable
 import avail.interpreter.primitive.functions.P_CloseFunction
+import avail.interpreter.primitive.semanticInvocation
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.values.L2SemanticPrimitiveInvocation
 import avail.optimizer.values.L2SemanticValue
@@ -94,7 +95,7 @@ import avail.optimizer.values.L2SemanticValue
  */
 @Suppress("unused")
 object P_Satisfactions
-	: PrimitiveIsolatedN(-1, Private, CannotFail, CanInline), Foldable
+	: PrimitiveIsolatedN(-1, Private, CannotFail, CanInline), Stable
 {
 	/**
 	 * A tuple containing two types, each of them [i64].  This is a tuple

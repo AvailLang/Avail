@@ -77,12 +77,12 @@ import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive.Flag.Private
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolatedN
+import avail.interpreter.primitive.Stable
 import avail.interpreter.primitive.functions.P_CloseFunction
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
@@ -111,7 +111,7 @@ import org.objectweb.asm.Type
  */
 @Suppress("unused")
 object P_CreateTuple
-	: PrimitiveIsolatedN(-1, Private, CannotFail, CanInline), Foldable
+	: PrimitiveIsolatedN(-1, Private, CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -174,7 +174,7 @@ object P_CreateTuple
 			?.semanticValues()
 			?.firstNotNullOfOrNull { value ->
 				(value as? L2SemanticPrimitiveInvocation)
-					?.takeIf { it.foldable === this }
+					?.takeIf { it.primitive === this }
 			}
 
 	/**

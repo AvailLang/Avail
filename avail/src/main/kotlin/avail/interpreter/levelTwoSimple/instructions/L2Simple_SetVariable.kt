@@ -35,12 +35,12 @@ package avail.interpreter.levelTwoSimple.instructions
 import avail.descriptor.representation.A_Variable.Companion.setValueNoCheck
 import avail.exceptions.VariableSetException
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
 import avail.interpreter.levelTwoSimple.L2SimpleInstructionTransformer
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.Read
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
 
 /**
  * Read a variable and value, and attempt to assign the value to the variable.

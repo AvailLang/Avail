@@ -33,72 +33,82 @@ package avail.optimizer.jvm
 
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.log
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
+import avail.interpreter.levelTwo.L2JVMChunk
 import avail.optimizer.jvm.CheckedField.Companion.instanceField
 import avail.utility.Strings.traceFor
 import java.util.logging.Level
 
 /**
- * A [JVMChunkClassLoader] is created for each generated [JVMChunk], permitted
- * dynamic loading and unloading of each `JVMChunk` independently. The class
- * loader holds onto zero or many [objects][Object] for usage during static
- * initialization of the generated `JVMChunk`; these values are accessed from an
- * [array][parameters].
+ * A [JVMChunkClassLoader] is created for each generated [L2JVMChunk],
+ * permitting dynamic loading and unloading of each `L2JVMChunk` independently.
+ * The class loader holds onto zero or many [objects][Object] for usage during
+ * static initialization of the generated `L2JVMChunk`; these values are
+ * accessed from an [array][literals].
  *
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  *
  * @constructor
  * Construct a new `JVMChunkClassLoader` that delegates to the same
- * [ClassLoader] that loaded [JVMChunk].
+ * [ClassLoader] that loaded [L2JVMChunk].
  */
-class JVMChunkClassLoader : ClassLoader(JVMChunk::class.java.classLoader)
+class JVMChunkClassLoader : ClassLoader(L2JVMChunk::class.java.classLoader)
 {
 	/**
-	 * The parameters made available for the generated [JVMChunk] upon static
-	 * initialization.
+	 * The literals made available for the generated [L2JVMChunk] upon static
+	 * initialization, which moves them into `private static final` fields and
+	 * then clears this field.  It is `null` except while the generated class
+	 * is being loaded.
 	 */
 	@ReferencedInGeneratedCode
 	@JvmField
-	var parameters: Array<Any> = arrayOf()
+	var literals: Array<Any>? = null
 
 	/**
-	 * Answer an instance of a [JVMChunk] [implementation][Class] that is
+	 * Answer an instance of a [L2JVMChunk] [implementation][Class] that is
 	 * defined by the given bytes.
 	 *
 	 * @param chunkName
-	 *   The name of the [L2Chunk].
+	 *   The name of the [Chunk].
 	 * @param className
 	 *   The class name.
 	 * @param classBytes
 	 *   The foundational class bytes.
-	 * @param params
+	 * @param literals
 	 *   The values that should be bundled into this class
 	 *   [loader][JVMChunkClassLoader] for static initialization of the
-	 *   generated `JVMChunk`. These are accessible via the [parameters] field.
+	 *   generated `L2JVMChunk`.  These are accessible via the
+	 *   [literals][JVMChunkClassLoader.literals] field.
+	 * @param chunkParameters
+	 *   The [L2JVMChunk.Parameters] to pass to the generated class's
+	 *   constructor.
 	 * @return
-	 *   The newly constructed `JVMChunk` instance, or `null` if no such
+	 *   The newly constructed `L2JVMChunk` instance, or `null` if no such
 	 *   instance could be constructed.
 	 */
 	fun newJVMChunkFrom(
 		chunkName: String,
 		className: String,
 		classBytes: ByteArray,
-		params: Array<Any>): JVMChunk?
+		literals: Array<Any>,
+		chunkParameters: L2JVMChunk.Parameters
+	): L2JVMChunk?
 	{
 		// These need to become available now so that they are available during
 		// loading of the generated class.
-		parameters = params
+		this.literals = literals
 		val cl = defineClass(
 			className, classBytes, 0, classBytes.size)
 		try
 		{
-			val constructor = cl.getConstructor()
+			val constructor =
+				cl.getConstructor(L2JVMChunk.Parameters::class.java)
 			// Reflectively accessing the constructor forces the class to
 			// actually load. The static initializer should have discarded the
-			// parameters after assignment to static final fields of the
-			// generated JVMChunk.
-			val o = constructor.newInstance()
-			return o as JVMChunk
+			// literals after assignment to static final fields of the
+			// generated L2JVMChunk.
+			val o = constructor.newInstance(chunkParameters)
+			return o as L2JVMChunk
 		}
 		catch (e: Throwable)
 		{
@@ -111,7 +121,7 @@ class JVMChunkClassLoader : ClassLoader(JVMChunk::class.java.classLoader)
 					log(
 						Interpreter.loggerDebugJVM,
 						Level.SEVERE,
-						"Failed to load JVMChunk ({0}) from L2Chunk ({1}): {2}",
+						"Failed to load L2JVMChunk ({0}) from Chunk ({1}): {2}",
 						className,
 						chunkName,
 						traceFor(e))
@@ -124,7 +134,7 @@ class JVMChunkClassLoader : ClassLoader(JVMChunk::class.java.classLoader)
 
 	companion object
 	{
-		/** The [CheckedField] for [parameters]. */
-		val parametersField = instanceField(JVMChunkClassLoader::parameters)
+		/** The [CheckedField] for [literals]. */
+		val literalsField = instanceField(JVMChunkClassLoader::literals)
 	}
 }

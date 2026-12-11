@@ -1,6 +1,6 @@
 /*
- * L2Chunk.kt
- * Copyright © 1993-2022, The Avail Foundation, LLC.
+ * Chunk.kt
+ * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -44,19 +44,25 @@ import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.codeStartingLineNumber
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RawFunction.Companion.setStartingChunkAndReoptimizationCountdown
+import avail.descriptor.representation.A_RegisterDump
+import avail.descriptor.representation.A_RegisterDump.Companion.freezeOffset
 import avail.descriptor.representation.A_Set
 import avail.descriptor.representation.A_String.Companion.asNativeString
 import avail.descriptor.representation.AvailObject
+import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.descriptor.sets.SetDescriptor.Companion.emptySet
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.log
-import avail.interpreter.levelTwo.L2Chunk.Generation.Companion.generations
-import avail.interpreter.levelTwo.L2Chunk.Generation.Companion.maximumNewestGenerationSize
-import avail.interpreter.levelTwo.L2Chunk.InvalidationReason.EVICTION
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
-import avail.optimizer.ExecutableChunk
-import avail.optimizer.jvm.JVMChunk
-import avail.optimizer.jvm.JVMTranslator.Companion.debugJVM
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelTwo.Chunk.Generation.Companion.generations
+import avail.interpreter.levelTwo.Chunk.Generation.Companion.maximumNewestGenerationSize
+import avail.interpreter.levelTwo.Chunk.InvalidationReason.EVICTION
+import avail.interpreter.levelTwoSimple.SimpleChunk
+import avail.interpreter.levelTwoSimple.instructions.L2SimpleInstruction
+import avail.optimizer.L2ControlFlowGraph
+import avail.optimizer.StackReifier
+import avail.optimizer.jvm.CheckedMethod
+import avail.optimizer.jvm.ReferencedInGeneratedCode
 import avail.performance.Statistic
 import avail.performance.StatisticReport.L2_OPTIMIZATION_TIME
 import avail.utility.safeWrite
@@ -71,48 +77,65 @@ import javax.annotation.concurrent.GuardedBy
 import kotlin.concurrent.withLock
 
 /**
- * A Level Two chunk represents an optimized implementation of a
- * [compiled&#32;code&#32;object][CompiledCodeDescriptor].
+ * A chunk is a runnable implementation of a
+ * [compiled&#32;code&#32;object][CompiledCodeDescriptor].  There are three
+ * kinds:
  *
- * An [A_RawFunction] refers to the L2Chunk that it should run in its place.  An
- * [A_Continuation] also refers to the L2Chunk that allows the continuation to
- * be returned into, restarted, or resumed after an interrupt. The [Generation]
- * mechanism maintains approximate age information of chunks, in particular how
- * long it has been since a chunk was last used, so that the least recently used
- * chunks can be evicted when there are too many chunks in memory.
+ * * [L1Chunk], the single chunk that interprets any code's L1 nybblecodes,
+ *   which every code starts with, and falls back to when its chunk becomes
+ *   invalid.
+ * * [SimpleChunk], which runs a sequence of [L2SimpleInstruction]s produced
+ *   by a quick translation of the nybblecodes.
+ * * [L2JVMChunk], the abstract superclass of the classes generated from an
+ *   optimized [L2ControlFlowGraph], each of which runs its code as JVM
+ *   bytecodes.
+ *
+ * An [A_RawFunction] refers to the chunk that it should run in its place.  An
+ * [A_Continuation] also refers to the chunk that allows the continuation to be
+ * returned into, restarted, or resumed after an interrupt.  The [Generation]
+ * mechanism maintains approximate age information of chunks, in particular
+ * how long it has been since a chunk was last used, so that the least recently
+ * used chunks can be evicted when there are too many chunks in memory.
  *
  * A chunk also keeps track of the methods that it depends on, and the methods
  * keep track of which chunks depend on them.  New method definitions can be
  * added – or existing ones removed – only while all fiber execution is paused.
  * At this time, the chunks that depend on the changed method are marked as
  * invalid.  Each [A_RawFunction] associated (1:1) with an invalidated chunk has
- * its [A_RawFunction.startingChunk] reset to the default chunk.  Existing
+ * its [A_RawFunction.startingChunk] reset to the [L1Chunk].  Existing
  * continuations may still be referring to the invalid chunk – but not Java call
  * frames, since all fibers are paused.  When resuming a continuation, its
- * chunk's validity is immediately checked, and if it's invalid, the default
- * chunk is resumed at a suitable entry point instead.
+ * chunk's validity is immediately checked, and if it's invalid, the [L1Chunk]
+ * is resumed at a suitable entry point instead.
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
+ * @author Todd L Smith &lt;todd@availlang.org&gt;
  *
- * @property code
- *   The code that was translated to L2.  Null for the default (L1) chunk.
  * @property offsetAfterInitialTryPrimitive
- *   The level two offset at which to start if the corresponding [A_RawFunction]
- *   is a primitive, and it has already been attempted and failed.  If it's not
- *   a primitive, this is the offset of the start of the code (0).
+ *   The offset at which to start if the corresponding [A_RawFunction] is a
+ *   primitive, and it has already been attempted and failed.  If it's not a
+ *   primitive, this is the offset of the start of the code (0).
  *
  * @constructor
- * Create a new [L2Chunk] with the given information.
+ * Create a new [Chunk] with the given information.
  *
  * @param contingentValues
  *   The set of [contingent&#32;values][A_ChunkDependable] on which this chunk
  *   depends.
  */
-abstract class L2Chunk protected constructor(
-	val code: A_RawFunction?,
+abstract class Chunk protected constructor(
 	val offsetAfterInitialTryPrimitive: Int,
 	contingentValues: A_Set)
 {
+	/**
+	 * The code that this chunk runs in place of its nybblecodes.  The
+	 * [L1Chunk] runs every code, so it has none of its own.
+	 */
+	abstract val code: A_RawFunction
+
+	/** A descriptive (non-unique) name for this chunk. */
+	abstract val name: String
+
 	/**
 	 * The set of [contingent&#32;values][A_ChunkDependable] on which this chunk
 	 * depends.  If one of these changes significantly, this chunk must be
@@ -122,13 +145,7 @@ abstract class L2Chunk protected constructor(
 	var contingentValues: A_Set = contingentValues
 		private set
 
-	/** The [ExecutableChunk] to run. */
-	abstract val executableChunk: ExecutableChunk
-
-	/** The [L2AbstractInstruction]s constituting this chunk. */
-	abstract val instructions: List<L2AbstractInstruction>
-
-	/** The [WeakReference] that points to this [L2Chunk]. */
+	/** The [WeakReference] that points to this [Chunk]. */
 	@Suppress("LeakingThis")
 	val weakReference = WeakReference(this)
 
@@ -145,9 +162,9 @@ abstract class L2Chunk protected constructor(
 	class Generation
 	{
 		/**
-		 * The weak set of [L2Chunk]s in this generation.
+		 * The weak set of [Chunk]s in this generation.
 		 */
-		private val chunks = synchronizedSet(HashSet<WeakReference<L2Chunk>>())
+		private val chunks = synchronizedSet(HashSet<WeakReference<Chunk>>())
 
 		override fun toString(): String
 		{
@@ -179,7 +196,7 @@ abstract class L2Chunk protected constructor(
 			 * The maximum number of chunks to place in this generation before
 			 * creating a newer one.  If the working set of chunks is larger
 			 * than this, there is a risk of thrashing (invalidating and
-			 * recompiling a lot of [L2Chunk]s), which is balanced against
+			 * recompiling a lot of [Chunk]s), which is balanced against
 			 * over-consumption of memory by chunks.
 			 */
 			private const val maximumNewestGenerationSize = 1_000
@@ -198,7 +215,7 @@ abstract class L2Chunk protected constructor(
 			 * @param newChunk
 			 *   The new chunk to track.
 			 */
-			fun addNewChunk(newChunk: L2Chunk)
+			fun addNewChunk(newChunk: Chunk)
 			{
 				newChunk.generation = newest
 				newest.chunks.add(newChunk.weakReference)
@@ -218,7 +235,7 @@ abstract class L2Chunk protected constructor(
 						}
 						// Remove the obsolete generations, gathering the chunks.
 						val chunksToInvalidate =
-							mutableListOf<WeakReference<L2Chunk>>()
+							mutableListOf<WeakReference<Chunk>>()
 						while (generations.last !== lastGenerationToKeep)
 						{
 							chunksToInvalidate.addAll(
@@ -259,9 +276,9 @@ abstract class L2Chunk protected constructor(
 			 * from an older generation.
 			 *
 			 * @param chunk
-			 *   The [L2Chunk] that has just been used.
+			 *   The [Chunk] that has just been used.
 			 */
-			fun usedChunk(chunk: L2Chunk)
+			fun usedChunk(chunk: Chunk)
 			{
 				val theNewest = newest
 				val oldGen = chunk.generation
@@ -301,12 +318,12 @@ abstract class L2Chunk protected constructor(
 			}
 
 			/**
-			 * An [L2Chunk] has been invalidated. Remove it from its generation.
+			 * A [Chunk] has been invalidated.  Remove it from its generation.
 			 *
 			 * @param chunk
-			 *   The invalidated [L2Chunk] to remove from its generation.
+			 *   The invalidated [Chunk] to remove from its generation.
 			 */
-			fun removeInvalidatedChunk(chunk: L2Chunk)
+			fun removeInvalidatedChunk(chunk: Chunk)
 			{
 				chunk.generation?.let {
 					it.chunks.remove(chunk.weakReference)
@@ -328,37 +345,72 @@ abstract class L2Chunk protected constructor(
 		private set
 
 	/**
-	 * Answer the Avail [pojo][PojoDescriptor] associated with this L2Chunk.
+	 * Answer the Avail [pojo][PojoDescriptor] associated with this chunk.
 	 */
 	@Suppress("LeakingThis")
 	val chunkPojo: AvailObject = identityPojo(this).makeShared()
 
-	/** The name to use for this chunk. */
-	val name = name(code)
-
-	override fun toString(): String
-	{
-		if (this === DefaultL1Chunk)
-		{
-			return "Default chunk"
-		}
-		val builder = StringBuilder()
+	override fun toString(): String = buildString {
 		if (!isValid)
 		{
-			builder.append("[INVALID] ")
+			append("[INVALID] ")
 		}
-		builder.append(String.format(
-			"Chunk #%08x",
-			System.identityHashCode(this)))
-		code?.run {
-			builder.append(" for $methodName")
-		}
-		return builder.toString()
+		append(
+			String.format("Chunk #%08x", System.identityHashCode(this@Chunk)))
+		append(" for ${code.methodName}")
 	}
 
 	/**
-	 * Called just before running the [JVMChunk] inside this [L2Chunk].
-	 * This gives the opportunity for logging the chunk execution.
+	 * Run this chunk to completion.  Note that a [reification][StackReifier]
+	 * request may cut this short.  For an initial invocation, the
+	 * [Interpreter.argsBuffer] will have been set up for the call.  For a
+	 * return into this continuation, the offset will refer to code that will
+	 * rebuild the register set from the top reified continuation, using the
+	 * [Interpreter.getLatestResult].  For resuming the continuation, the
+	 * offset will point to code that also rebuilds the register set from the
+	 * top reified continuation, but it won't expect a return value.  These
+	 * re-entry points should perform validity checks on the chunk, allowing an
+	 * orderly off-ramp into the [L1Chunk] (which simply interprets the L1
+	 * nybblecodes).
+	 *
+	 * @param interpreter
+	 *   An interpreter that is appropriately set up to execute the receiver.
+	 * @param offset
+	 *   The offset at which to begin execution.
+	 * @return
+	 *   The returned value if returning normally, otherwise `null` to indicate
+	 *   the [Interpreter.currentReifier] has been set for reification.
+	 */
+	@ReferencedInGeneratedCode
+	abstract fun runChunk(interpreter: Interpreter, offset: Int): AvailObject?
+
+	/**
+	 * The given mutable [continuation][A_Continuation], created by this chunk,
+	 * is about to become immutable or shared, or to resume after this chunk
+	 * was invalidated, so it will continue in the [L1Chunk].  Create the local
+	 * variables whose creation the chunk postponed past the continuation's
+	 * creation, and write them into the continuation's frame slots, which hold
+	 * [nil] until then.  Then build the frames of the calls that were inlined
+	 * around the continuation, and slide them beneath it.  The continuation's
+	 * register dump says where to start, as its [A_RegisterDump.freezeOffset],
+	 * and holds the values all of this needs.  A freeze offset of -1 means
+	 * there is nothing to do.
+	 *
+	 * This runs without an [Interpreter], since a continuation can become
+	 * immutable or shared on any thread.  Only a chunk with freeze subgraphs
+	 * has anything to do here, so the default does nothing.  See
+	 * doc/Optimization/Level_Two/Variable_elision.md §Freezing.The freeze
+	 * method.
+	 *
+	 * @param continuation
+	 *   The mutable continuation whose elided variables should be created.
+	 */
+	@ReferencedInGeneratedCode
+	open fun freeze(continuation: AvailObject) = Unit
+
+	/**
+	 * Called just before running this chunk.  This gives the opportunity for
+	 * logging the chunk execution.
 	 *
 	 * @param offset
 	 *   The L2 offset at which we're about to start or continue running this
@@ -407,7 +459,7 @@ abstract class L2Chunk protected constructor(
 		;
 
 		/**
-		 * [Statistic] for tracking the cost of invalidating [L2SimpleChunk]s
+		 * [Statistic] for tracking the cost of invalidating [SimpleChunk]s
 		 * due to this reason.
 		 */
 		val statisticForL2Simple = Statistic(
@@ -422,12 +474,12 @@ abstract class L2Chunk protected constructor(
 	}
 
 	/**
-	 * Something that this `L2Chunk` depended on has changed. This must have
-	 * been because it was optimized in a way that relied on some aspect of the
+	 * Something that this chunk depended on has changed.  This must have been
+	 * because it was optimized in a way that relied on some aspect of the
 	 * available definitions (e.g., monomorphic inlining), so we need to
 	 * invalidate the chunk now, so that an attempt to invoke it or return into
-	 * it will be detected and converted into using the [DefaultL1Chunk]. Also
-	 * remove this chunk from the contingent set of each object on which it was
+	 * it will be detected and converted into using the [L1Chunk].  Also remove
+	 * this chunk from the contingent set of each object on which it was
 	 * depending.
 	 *
 	 * This can only happen when L2 execution is suspended, due to a method
@@ -450,7 +502,7 @@ abstract class L2Chunk protected constructor(
 		val before = AvailRuntimeSupport.captureNanos()
 		assert(invalidationLock.isHeldByCurrentThread)
 		AvailRuntime.currentRuntime().assertInSafePoint()
-		assert(this !== DefaultL1Chunk)
+		assert(this !== L1Chunk)
 		isValid = false
 		val contingents: A_Set = contingentValues.makeImmutable()
 		contingentValues = emptySet
@@ -458,67 +510,49 @@ abstract class L2Chunk protected constructor(
 		{
 			value.removeDependentChunk(this)
 		}
-		code?.setStartingChunkAndReoptimizationCountdown(
-			DefaultL1Chunk, reason.countdownToNextOptimization)
+		code.setStartingChunkAndReoptimizationCountdown(
+			L1Chunk, reason.countdownToNextOptimization)
 		Generation.removeInvalidatedChunk(this)
 		val after = AvailRuntimeSupport.captureNanos()
 		// Use interpreter #0, since the invalidationLock prevents concurrent
 		// updates.
 		val stat = when (this)
 		{
-			is L2SimpleChunk -> reason.statisticForL2Simple
+			is SimpleChunk -> reason.statisticForL2Simple
 			else -> reason.statisticForL2
 		}
 		stat.record(after - before, 0)
 	}
 
-	/**
-	 * Dump the chunk to disk for debugging. This is expected to be called
-	 * directly from the Kotlin debugger, and should result in the production of
-	 * four files with extensions .l1, .l2, .dot, and .simple.dot. This
-	 * momentarily sets the [debugJVM] flag to `true`, but restores it to its
-	 * original value on return.
-	 *
-	 * The first level of directory is the module name, and the second level is
-	 * `DDDDD_function_name (version)`, to help locate code by (DDDDD) line
-	 * number.
-	 *
-	 * @return
-	 *   The base name, used to name the directory and its files.
-	 */
-	@Suppress("unused")
-	abstract fun dumpChunk(): String
-
 	companion object
 	{
 		/**
-		 * Answer a descriptive (non-unique) name for the specified
-		 * [function][A_RawFunction].
+		 * Answer a descriptive (non-unique) name for a chunk that runs the
+		 * specified [function][A_RawFunction].
 		 *
 		 * @param code
-		 *   An arbitrary function, or `null` for the default `L2Chunk`.
+		 *   The code that the chunk runs.
 		 * @return
-		 *   The effective name of the function.
+		 *   The effective name of the chunk.
 		 */
-		fun name(code: A_RawFunction?): String = buildString {
-			when
+		fun name(code: A_RawFunction): String = buildString {
+			val line = code.codeStartingLineNumber
+			if (line != 0)
 			{
-				code === null -> append("«default»")
-				else ->
-				{
-					val line = code.codeStartingLineNumber
-					if (line != 0)
-					{
-						val lineString = line.toString()
-						// Zero-pad to at least 5 digits.
-						repeat(5 - lineString.length) { append('0') }
-						append(lineString)
-						append("-")
-					}
-					append(code.methodName.asNativeString())
-				}
+				val lineString = line.toString()
+				// Zero-pad to at least 5 digits.
+				repeat(5 - lineString.length) { append('0') }
+				append(lineString)
+				append("-")
 			}
+			append(code.methodName.asNativeString())
 		}
+
+		/** The checked instance method for [runChunk]. */
+		val runChunkMethod = CheckedMethod.instanceMethod(
+			Chunk::runChunk,
+			Interpreter::class.java,
+			Int::class.javaPrimitiveType!!)
 
 		/**
 		 * Each time an [A_RawFunction] is found to be the running code for some

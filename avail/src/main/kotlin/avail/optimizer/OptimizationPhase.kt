@@ -31,7 +31,7 @@
  */
 package avail.optimizer
 
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK
 import avail.interpreter.levelTwo.operation.L2_JUMP
@@ -72,12 +72,13 @@ internal enum class OptimizationPhase constructor(
 	internal val action: L2Optimizer.() -> Unit)
 {
 	/**
-	 * Start by eliminating debris created during the initial L1 → L2
-	 * translation.
+	 * Regenerate the naive translation of the L1 code, so that each lookup
+	 * and call sees what is known where it occurs, and expands accordingly
+	 * (see [L2Optimizer.regenerate]).  The expanded code has the branches
+	 * whose conditions the first code splitting can then preserve.
 	 */
 	@Requires(IS_SSA::class)
-	REMOVE_DEAD_CODE_1(
-		{ removeDeadCode(FOLLOW_SEMANTIC_VALUES_AND_REGISTERS) }),
+	REGENERATE_FOR_LOOKUPS(L2Optimizer::regenerate),
 
 	/**
 	 * Find places where control flow diverges due to a condition that was known
@@ -279,7 +280,7 @@ internal enum class OptimizationPhase constructor(
 
 	/**
 	 * Choose an order for the blocks.  This isn't important while we're
-	 * interpreting [L2Chunk]s, but it will ultimately affect the quality of
+	 * interpreting [Chunk]s, but it will ultimately affect the quality of
 	 * JVM translation.  Prefer to have the target block of an unconditional
 	 * jump to follow the jump, since final code generation elides the jump.
 	 */

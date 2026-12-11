@@ -31,11 +31,11 @@
  */
 package avail.descriptor.representation
 
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 
 /**
  * [A_ChunkDependable] is an interface that specifies behavior specific to
- * values on which [chunks][L2Chunk] can depend.  When those objects change in
+ * values on which [chunks][Chunk] can depend.  When those objects change in
  * some way, dependent chunks must be invalidated.  The rate of change of such
  * objects is expected to be very low compared to the number of times the
  * dependent chunks are invoked.
@@ -45,20 +45,20 @@ import avail.interpreter.levelTwo.L2Chunk
  */
 interface A_ChunkDependable : A_BasicObject {
 	/**
-	 * Add the specified [chunk][L2Chunk] to the receiver's set of dependent
+	 * Add the specified [chunk][Chunk] to the receiver's set of dependent
 	 * chunks.
 	 *
 	 * @param chunk
 	 *   The chunk to add.
 	 */
-	fun addDependentChunk(chunk: L2Chunk)
+	fun addDependentChunk(chunk: Chunk)
 
 	/**
-	 * Remove the specified [chunk][L2Chunk] from the receiver's set of
+	 * Remove the specified [chunk][Chunk] from the receiver's set of
 	 * dependent chunks.
 	 *
 	 * @param chunk
 	 *   The chunk to remove.
 	 */
-	fun removeDependentChunk(chunk: L2Chunk)
+	fun removeDependentChunk(chunk: Chunk)
 }

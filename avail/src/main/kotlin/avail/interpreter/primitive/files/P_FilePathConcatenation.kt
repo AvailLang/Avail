@@ -47,10 +47,10 @@ import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.TupleTypeDescriptor.Companion.stringType
 import avail.descriptor.types.TupleTypeDescriptor.Companion.zeroOrMoreOf
 import avail.exceptions.AvailErrorCode.E_INVALID_PATH
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 import avail.io.IOSystem
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -62,7 +62,7 @@ import java.nio.file.Path
  * @author authorName &lt;emailAddress@availlang.org&gt;
  */
 @Suppress("unused")
-object P_FilePathConcatenation : PrimitiveIsolated1(CanInline), Foldable
+object P_FilePathConcatenation : PrimitiveIsolated1(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

@@ -59,11 +59,11 @@ import avail.descriptor.types.TokenTypeDescriptor
 import avail.descriptor.types.TokenTypeDescriptor.Companion.tokenType
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
 * **Primitive:** Construct a [token&#32;type][TokenTypeDescriptor] with the
@@ -72,7 +72,7 @@ import avail.interpreter.primitive.PrimitiveIsolated1
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */
 @Suppress("unused")
-object P_CreateTokenType : PrimitiveIsolated1(CannotFail, CanInline), Foldable
+object P_CreateTokenType : PrimitiveIsolated1(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

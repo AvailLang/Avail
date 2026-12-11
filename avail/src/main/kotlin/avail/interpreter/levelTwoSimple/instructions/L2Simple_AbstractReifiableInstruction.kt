@@ -51,12 +51,12 @@ import avail.exceptions.AvailErrorCode.E_OBSERVED_VARIABLE_WRITTEN_WHILE_UNTRACE
 import avail.exceptions.VariableGetException
 import avail.exceptions.VariableSetException
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset.Companion.REIFY_NOW
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
 import avail.optimizer.StackReifier
 
 /**
@@ -98,7 +98,7 @@ constructor(
 	protected fun createContinuation(
 		caller: A_Continuation,
 		registers: RegisterSet,
-		thisChunk: L2Chunk,
+		thisChunk: Chunk,
 		expectedType: A_Type?,
 		offset: Offset
 	): A_Continuation

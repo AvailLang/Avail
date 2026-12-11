@@ -51,10 +51,10 @@ import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleMeta
 import avail.descriptor.types.TupleTypeDescriptor.Companion.zeroOrMoreOf
 import avail.exceptions.AvailErrorCode.E_NEGATIVE_SIZE
 import avail.exceptions.AvailErrorCode.E_SUBSCRIPT_OUT_OF_BOUNDS
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated3
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Answer a [tuple][A_Tuple] of [types][A_Type] representing the
@@ -62,7 +62,7 @@ import avail.interpreter.primitive.PrimitiveIsolated3
  * [bottom][BottomTypeDescriptor] for indices out of range.
  */
 @Suppress("unused")
-object P_TupleTypeSequenceOfTypes : PrimitiveIsolated3(CanInline), Foldable
+object P_TupleTypeSequenceOfTypes : PrimitiveIsolated3(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

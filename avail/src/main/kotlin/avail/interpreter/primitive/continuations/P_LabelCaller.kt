@@ -37,37 +37,42 @@ import avail.descriptor.representation.A_Label.Companion.caller
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
+import avail.descriptor.tuples.TupleDescriptor.Companion.emptyTuple
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.LabelTypeDescriptor.Companion.mostGeneralLabelType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types
-import avail.descriptor.types.VariableTypeDescriptor.Companion.variableTypeFor
-import avail.descriptor.variables.VariableDescriptor
-import avail.descriptor.variables.VariableDescriptor.Companion.newVariableWithContentType
-import avail.interpreter.primitive.Foldable
+import avail.descriptor.types.TupleTypeDescriptor.Companion.zeroOrOneOf
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated1
+import avail.interpreter.primitive.Stable
 
 /**
- * **Primitive:** Answer a [variable][VariableDescriptor] containing the caller
- * of the specified [label][LabelDescriptor], which is the continuation that
- * restarting or exiting the label returns control to.  The variable will be
- * unassigned if the label's function was the outermost frame of its fiber.
+ * **Primitive:** Answer the caller of the specified [label][LabelDescriptor],
+ * which is the continuation that restarting or exiting the label returns
+ * control to, as a tuple of at most one continuation.  The tuple is empty if
+ * the label's function was the outermost frame of its fiber.  A label's
+ * caller never changes observably, so the primitive is [Stable].
  */
 @Suppress("unused")
-object P_LabelCaller : PrimitiveIsolated1(CannotFail, CanInline), Foldable
+object P_LabelCaller : PrimitiveIsolated1(CannotFail, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
 		label: AvailObject
 	): A_BasicObject?
 	{
-		return newVariableWithContentType(Types.CONTINUATION(), label.caller)
+		val caller = label.caller
+		return when
+		{
+			caller.isNil -> emptyTuple
+			else -> tuple(caller)
+		}
 	}
 
 	override fun privateBlockTypeRestriction(): A_Type =
 		functionType(
 			tuple(mostGeneralLabelType),
-			variableTypeFor(Types.CONTINUATION()))
+			zeroOrOneOf(Types.CONTINUATION()))
 }

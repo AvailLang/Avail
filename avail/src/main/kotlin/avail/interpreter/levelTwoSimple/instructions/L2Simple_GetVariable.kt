@@ -35,13 +35,13 @@ package avail.interpreter.levelTwoSimple.instructions
 import avail.descriptor.representation.A_Variable.Companion.getValue
 import avail.exceptions.VariableGetException
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
 import avail.interpreter.levelTwoSimple.L2SimpleInstructionTransformer
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.Read
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
 import avail.interpreter.levelTwoSimple.instructions.registers.Write
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
 
 /**
  * Get the value of the variable `registers[fromVariable]`, and write it to

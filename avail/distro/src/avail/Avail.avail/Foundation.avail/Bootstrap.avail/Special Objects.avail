@@ -33,7 +33,7 @@
 /*
  * GENERATED FILE
  * * Generator: avail.tools.bootstrap.BootstrapGenerator
- * * Last Generated: 11/25/26, 12:06 AM
+ * * Last Generated: 12/8/26, 12:32 AM
  *
  * DO NOT MODIFY MANUALLY. ALL MANUAL CHANGES WILL BE LOST.
  */
@@ -66,7 +66,6 @@ Names
 	/*  38 */ "code point",
 	/* 165 */ "comment",
 	/*   9 */ "continuation",
-	/*  92 */ "continuation variable",
 	/* 190 */ "debuggableBaseFrameDefaultHook",
 	/*  61 */ "declaration phrase",
 	/* 123 */ "declaration tuple",
@@ -149,6 +148,7 @@ Names
 	/*  22 */ "object",
 	/*  23 */ "object meta",
 	/* 164 */ "operator",
+	/*  92 */ "optional continuation",
 	/* 171 */ "optional send phrase and report string",
 	/* 178 */ "optionalPhrase",
 	/* 177 */ "optionalStylerFunction",
@@ -1554,13 +1554,15 @@ Special object "nullary procedure" is special object 90;
 Special object "predicate function" is special object 91;
 
 /**
- * TODO: Special object description goes here.
+ * The type of a tuple of at most one continuation, such as the caller of a
+ * label or of a continuation, which is absent for the outermost frame of a
+ * fiber.
  *
  * @category "Primitives" "Types"
- * @type "continuation variable"
- * @alias "↑continuation"
+ * @type "optional continuation"
+ * @alias "continuation?"
  */
-Special object "continuation variable" is special object 92;
+Special object "optional continuation" is special object 92;
 
 /**
  * TODO: Special object description goes here.

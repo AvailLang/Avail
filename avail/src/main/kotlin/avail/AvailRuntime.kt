@@ -173,7 +173,7 @@ import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.debugCheckAfterUnload
 import avail.interpreter.levelOne.L1InstructionWriter
 import avail.interpreter.levelOne.L1Operation
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Primitive.Flag.CanSuspend
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
@@ -364,7 +364,7 @@ class AvailRuntime constructor(
 	 * [fibers][FiberDescriptor]. It may, however, schedule fiber-related tasks.
 	 *
 	 * Additionally, we help drive the dynamic optimization of [A_RawFunction]s
-	 * into [L2Chunk]s by iterating over the existing Interpreters, asking each
+	 * into [Chunk]s by iterating over the existing Interpreters, asking each
 	 * one to significantly decrease the countdown for whatever raw function is
 	 * running (being careful not to cross zero).
 	 */
@@ -374,7 +374,7 @@ class AvailRuntime constructor(
 			holder.get()
 				?.pollActiveRawFunction()
 				?.decreaseCountdownToReoptimizeFromPoll(
-					L2Chunk.decrementForPolledActiveCode)
+					Chunk.decrementForPolledActiveCode)
 		}
 	}
 
@@ -977,7 +977,7 @@ class AvailRuntime constructor(
 	 * [AvailTask]s added to the executor.
 	 *
 	 * Note (MvG, 2021-07-23): This mechanism will have to be revisited if we
-	 * rework the [L2Chunk] optimizer to queue optimization tasks, which may run
+	 * rework the [Chunk] optimizer to queue optimization tasks, which may run
 	 * even after the last fiber has ended.  Wrapping those tasks in their own
 	 * fibers would be a sufficient solution.
 	 */

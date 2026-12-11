@@ -68,21 +68,20 @@ import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForSizesTyp
 import avail.exceptions.AvailErrorCode.E_SUBSCRIPT_OUT_OF_BOUNDS
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
+import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.levelTwo.operation.NumericComparator
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_SIZE
-import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_SUBRANGE_NO_FAIL
 import avail.interpreter.levelTwo.register.INTEGER_KIND
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated3
+import avail.interpreter.primitive.Stable
 import avail.interpreter.primitive.numbers.P_Subtraction
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2Generator.Companion.edgeTo
@@ -98,7 +97,7 @@ import kotlin.math.min
  * elements.
  */
 @Suppress("unused")
-object P_ExtractSubtuple : PrimitiveIsolated3(CanInline), Foldable
+object P_ExtractSubtuple : PrimitiveIsolated3(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -393,38 +392,27 @@ object P_ExtractSubtuple : PrimitiveIsolated3(CanInline), Foldable
 				edgeTo(outOfRange))
 			startBlock(inRange)
 		}
-		// At this point, the bounds have been verified correct.
+		// At this point, the bounds have been verified correct, so the
+		// primitive cannot fail.  Its run has nothing more to expand.
 		val temp = newTemp("subtuple")
-		+L2_TUPLE_SUBRANGE_NO_FAIL(
-			tuple,
-			lowInt,
-			highInt,
+		+L2_RUN_INFALLIBLE_PRIMITIVE(
+			this@P_ExtractSubtuple,
+			L2ReadBoxedVectorOperand(arguments),
 			boxedWrite(
 				temp,
 				restrictionForType(
 					computeSliceType(
 						tuple.type,
 						lowInt.type,
-						highInt.type))))
+						highInt.type))),
+			canExpand = false)
 		callSite.useAnswer(readBoxed(temp))
 		startBlock(outOfRange)
 		if (currentlyReachable())
 		{
-			// Deal with indices being out of range by doing the general case.
-			callSite.generateFallback(arguments)
+			// The indices are out of range, so the primitive fails.
+			callSite.generateFailureFallback(arguments)
 		}
 		return true
-	}
-
-	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
-	{
-		val (inputTuple, low, high) = arguments.elements
-		+L2_TUPLE_SUBRANGE_NO_FAIL(
-			inputTuple,
-			readIntNoFail(low.semanticValue()),
-			readIntNoFail(high.semanticValue()),
-			result)
 	}
 }

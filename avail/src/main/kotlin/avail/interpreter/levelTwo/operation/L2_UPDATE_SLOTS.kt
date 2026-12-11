@@ -31,11 +31,11 @@
  */
 package avail.interpreter.levelTwo.operation
 
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.jvm.JVMTranslator
 import org.objectweb.asm.Opcodes
 
@@ -48,7 +48,7 @@ import org.objectweb.asm.Opcodes
  * (doc/Optimization/Level_Two/Variable_elision.md §Freezing).
  *
  * The continuation written is the one passed to the generated chunk's
- * [freeze][ExecutableChunk.freeze] method.  This instruction occurs only in
+ * [freeze][Chunk.freeze] method.  This instruction occurs only in
  * the block that a freeze edge leads to, before any
  * [L2_ADD_UNDER_FROZEN_FRAME] has slid another frame beneath that
  * continuation and made that frame the one the method holds.

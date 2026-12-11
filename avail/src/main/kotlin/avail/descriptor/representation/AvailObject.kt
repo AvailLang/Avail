@@ -54,16 +54,16 @@ import avail.descriptor.types.AbstractEnumerationTypeDescriptor
 import avail.descriptor.types.FunctionTypeDescriptor
 import avail.descriptor.types.TypeTag
 import avail.interpreter.JavaLibrary.int
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.instanceMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.ReferencedInGeneratedCode
 import avail.utility.Strings.traceFor
 import avail.utility.stackToString
-import org.availlang.json.JSONWriter
 import java.util.IdentityHashMap
 import java.util.Spliterator
+import org.availlang.json.JSONWriter
 
 /**
  * `AvailObject` is the fully realized, and mostly machine generated,
@@ -322,12 +322,12 @@ class AvailObject private constructor(
 		}
 
 	/**
-	 * Add the [chunk][L2Chunk] with the given index to the receiver's list of
+	 * Add the [chunk][Chunk] with the given index to the receiver's list of
 	 * chunks that depend on it.  The receiver is a [method][MethodDescriptor].
 	 * A change in the method's membership (e.g., adding a new method
 	 * definition) will cause the chunk to be invalidated.
 	 */
-	override fun addDependentChunk(chunk: L2Chunk) =
+	override fun addDependentChunk(chunk: Chunk) =
 		descriptor.o_AddDependentChunk(this, chunk)
 
 	override fun function() = descriptor.o_Function(this)
@@ -805,7 +805,7 @@ class AvailObject private constructor(
 	override fun makeSubobjectsShared() =
 		descriptor.o_MakeSubobjectsShared(this)
 
-	override fun removeDependentChunk(chunk: L2Chunk) =
+	override fun removeDependentChunk(chunk: Chunk) =
 		descriptor.o_RemoveDependentChunk(this, chunk)
 
 	override fun start() = descriptor.o_Start(this)

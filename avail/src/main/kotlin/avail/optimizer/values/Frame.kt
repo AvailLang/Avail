@@ -36,7 +36,7 @@ import avail.descriptor.representation.A_Continuation
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_String.Companion.asNativeString
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.utility.iterableWith
 
 /**
@@ -93,7 +93,7 @@ class Frame constructor(
 
 	/**
 	 * Answer the depth of this frame, which is how many invocations deep it
-	 * is relative to the outermost frame represented by an [L2Chunk].
+	 * is relative to the outermost frame represented by an [Chunk].
 	 * Note that frames compare by identity, so two frames with the same depth
 	 * are not necessarily equal.
 	 *
@@ -130,21 +130,6 @@ class Frame constructor(
 	 *   This frame's [L2SemanticLabel].
 	 */
 	fun label(): L2SemanticValue = L2SemanticLabel(this)
-
-	/**
-	 * Answer the [L2SemanticValue] representing one of this frame's
-	 * function's captured outer values.
-	 *
-	 * @param outerIndex
-	 *   The subscript of the outer value to retrieve from the function running
-	 *   for this frame.
-	 * @param optionalName
-	 *   Either a [String] providing a naming hint for this outer, or `null`.
-	 * @return
-	 *   The [L2SemanticValue] representing the specified outer.
-	 */
-	fun outer(outerIndex: Int, optionalName: String?): L2SemanticValue =
-		L2SemanticOuter(this, outerIndex, optionalName)
 
 	/**
 	 * Answer the [L2SemanticValue] representing one of this frame's slots, as

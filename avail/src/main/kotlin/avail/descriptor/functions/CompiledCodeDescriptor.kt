@@ -117,6 +117,7 @@ import avail.descriptor.types.PrimitiveTypeDescriptor.Types.MODULE
 import avail.descriptor.types.TypeTag
 import avail.dispatch.LookupStatistics
 import avail.exceptions.unsupported
+import avail.interpreter.levelOne.L1Chunk
 import avail.interpreter.levelOne.L1Disassembler
 import avail.interpreter.levelOne.L1OperandType
 import avail.interpreter.levelOne.L1Operation
@@ -125,8 +126,8 @@ import avail.interpreter.levelOne.L1Operation.Ordinals.L1_doGetLocalClearing_ord
 import avail.interpreter.levelOne.L1Operation.Ordinals.L1_doPushLastLocal_ord
 import avail.interpreter.levelOne.L1Operation.Ordinals.L1_doPushLastOuter_ord
 import avail.interpreter.levelOne.L1Operation.Ordinals.L1_doPushLiteral_ord
-import avail.interpreter.levelTwo.L2Chunk
-import avail.interpreter.levelTwo.L2Chunk.InvalidationReason.CODE_COVERAGE
+import avail.interpreter.levelTwo.Chunk
+import avail.interpreter.levelTwo.Chunk.InvalidationReason.CODE_COVERAGE
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.bootstrap.lexing.P_BootstrapLexerStringBody
 import avail.interpreter.primitive.privatehelpers.P_GetGlobalVariableValue
@@ -135,8 +136,6 @@ import avail.interpreter.primitive.privatehelpers.P_PushArgument2
 import avail.interpreter.primitive.privatehelpers.P_PushArgument3
 import avail.interpreter.primitive.privatehelpers.P_PushConstant
 import avail.interpreter.primitive.privatehelpers.P_PushLastOuter
-import avail.optimizer.DefaultL1ExecutableChunk
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import avail.optimizer.OptimizationLevel
 import avail.optimizer.OptimizationLevel.Companion.countdownResetAfterEnoughPressure
 import avail.optimizer.OptimizationLevel.Companion.reoptimizationPressureThreshold
@@ -149,7 +148,6 @@ import avail.performance.StatisticReport.NON_PRIMITIVE_RETURNER_TYPE_CHECKS
 import avail.serialization.SerializerOperation
 import avail.utility.Strings.newlineTab
 import avail.utility.cast
-import org.availlang.json.JSONWriter
 import java.util.Collections.newSetFromMap
 import java.util.Collections.synchronizedSet
 import java.util.IdentityHashMap
@@ -160,6 +158,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAdder
 import kotlin.concurrent.withLock
 import kotlin.math.max
+import org.availlang.json.JSONWriter
 
 /**
  * A [compiled&#32;code][CompiledCodeDescriptor] object is created whenever a
@@ -237,12 +236,12 @@ open class CompiledCodeDescriptor protected constructor(
 	protected var methodName = unknownFunctionName
 
 	/**
-	 * The [L2Chunk] that should be invoked whenever this code is started. The
-	 * chunk may no longer be [valid][L2Chunk.isValid], in which case the
-	 * [DefaultL1Chunk] will be used instead until the next reoptimization.
+	 * The [Chunk] that should be invoked whenever this code is started.  The
+	 * chunk may no longer be [valid][Chunk.isValid], in which case the
+	 * [L1Chunk] will be used instead until the next reoptimization.
 	 */
 	@Volatile
-	private var startingChunk: L2Chunk = DefaultL1Chunk
+	private var startingChunk: Chunk = L1Chunk
 
 	/**
 	 * An [InvocationStatistic] for tracking invocations of this
@@ -365,7 +364,7 @@ open class CompiledCodeDescriptor protected constructor(
 
 		/**
 		 * An [AtomicLong] that indicates how many more invocations can take
-		 * place before the corresponding [L2Chunk] should be re-optimized.
+		 * place before the corresponding [Chunk] should be re-optimized.
 		 */
 		val countdownToReoptimize =
 			AtomicLong(OptimizationLevel.UNOPTIMIZED.countdown)
@@ -1068,7 +1067,7 @@ open class CompiledCodeDescriptor protected constructor(
 
 	override fun o_SetStartingChunkAndReoptimizationCountdown(
 		self: AvailObject,
-		chunk: L2Chunk,
+		chunk: Chunk,
 		countdown: Long)
 	{
 		// First update the chunk.
@@ -1087,15 +1086,15 @@ open class CompiledCodeDescriptor protected constructor(
 
 	override fun o_ShowValueInNameForDebugger(self: AvailObject) = false
 
-	override fun o_StartingChunk(self: AvailObject): L2Chunk
+	override fun o_StartingChunk(self: AvailObject): Chunk
 	{
 		val chunk = startingChunk
 		assert(chunk.isValid)
-		if (chunk != DefaultL1ExecutableChunk)
+		if (chunk != L1Chunk)
 		{
-			L2Chunk.Generation.usedChunk(chunk)
+			Chunk.Generation.usedChunk(chunk)
 		}
-		// Memory pressure from L2Chunk generations causes a task to be queued
+		// Memory pressure from chunk generations causes a task to be queued
 		// to do the (bulk) invalidation while all fibers are paused.  Therefore
 		// we can't observe a chunk becoming invalid here.  However, which chunk
 		// is the current startingChunk might change, due to *another* fiber
@@ -1238,7 +1237,7 @@ open class CompiledCodeDescriptor protected constructor(
 			AvailRuntime.currentRuntime().whenSafePointDo(
 				FiberDescriptor.commandPriority
 			) {
-				L2Chunk.invalidationLock.withLock {
+				Chunk.invalidationLock.withLock {
 					// Loop over each instance, setting the touched flag to
 					// false and discarding optimizations.
 					for (rawFunction in activeRawFunctions)
@@ -1250,7 +1249,7 @@ open class CompiledCodeDescriptor protected constructor(
 						if (descriptor.module.notNil)
 						{
 							val chunk = descriptor.startingChunk
-							if (chunk != DefaultL1ExecutableChunk)
+							if (chunk != L1Chunk)
 							{
 								chunk.invalidate(CODE_COVERAGE)
 							}
@@ -1286,7 +1285,7 @@ open class CompiledCodeDescriptor protected constructor(
 				{
 					val report = CodeCoverageReport(
 						descriptor.invocationStatistic.hasRun,
-						descriptor.startingChunk != DefaultL1ExecutableChunk,
+						descriptor.startingChunk != L1Chunk,
 						descriptor.lineNumber,
 						module.moduleNameNative,
 						descriptor.methodName.asNativeString())

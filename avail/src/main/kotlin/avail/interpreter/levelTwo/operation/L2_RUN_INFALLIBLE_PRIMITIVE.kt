@@ -43,6 +43,7 @@ import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForConstant
+import avail.interpreter.levelTwo.register.L2BoxedRegister
 import avail.interpreter.primitive.Isolated
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Primitive.Flag.CanFold
@@ -273,9 +274,13 @@ constructor(
 	/**
 	 * Narrow the result to what the primitive guarantees for the arguments as
 	 * they are now known, and fold the run if that leaves one foldable value.
-	 * Otherwise, if the run [canExpand], give the primitive another chance to
-	 * produce something more specific than a basic infallible primitive
-	 * invocation; if not, keep the run.
+	 * Otherwise, if the run [canExpand], offer the primitive the run's
+	 * [InfallibleRunCallSite], through [Primitive.tryToGenerateInPlace], so
+	 * that it may generate something more specific than the run, such as
+	 * unboxed arithmetic or an algebraic identity, just as it would in place
+	 * of a call.  The paths that complete the run converge, and generation
+	 * continues from there.  If the primitive generates nothing, or the run
+	 * cannot expand, keep the run.
 	 */
 	override fun L2GeneratorInterface.emitTransformedInstruction()
 	{
@@ -301,8 +306,17 @@ constructor(
 				primitive, arguments, canExpand, strongerResult)
 			return
 		}
-		primitive.constant.run {
-			emitTransformedInfalliblePrimitive(arguments, strongerResult)
+		val prim = primitive.constant
+		val callSite = InfallibleRunCallSite(this, prim, strongerResult)
+		val elements = arguments.elements
+		val generated = prim.run {
+			tryToGenerateInPlace(elements, elements.map { it.type }, callSite)
+		}
+		when
+		{
+			generated -> callSite.finish()
+			else -> +L2_RUN_INFALLIBLE_PRIMITIVE(
+				primitive, arguments, canExpand, strongerResult)
 		}
 	}
 
@@ -341,6 +355,28 @@ constructor(
 		primitive.constant.run {
 			generateJvmCode(arguments, result)
 		}
+	}
+
+	/**
+	 * A result that is a part of one of the arguments (see
+	 * [Primitive.resultImmutableWithArgument]) is already immutable where that
+	 * argument is, so it only joins the possibly mutable registers where that
+	 * argument might be mutable.
+	 */
+	override fun propagateMutability(
+		firstUses: MutableMap<L2BoxedRegister, Pair<Int, L2ReadBoxedOperand>>,
+		mutables: MutableSet<L2BoxedRegister>)
+	{
+		val whole = primitive.constant.resultImmutableWithArgument
+			?.let { arguments.elements[it].register() }
+		if (whole === null || whole in mutables)
+		{
+			super.propagateMutability(firstUses, mutables)
+			return
+		}
+		val register = result.register()
+		firstUses.remove(register)
+		mutables.remove(register)
 	}
 
 	override val readsThatMightDestroy: List<L2ReadBoxedOperand>

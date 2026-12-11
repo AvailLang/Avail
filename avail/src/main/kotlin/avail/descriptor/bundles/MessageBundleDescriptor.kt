@@ -107,14 +107,14 @@ import avail.exceptions.AvailErrorCode
 import avail.exceptions.SignatureException
 import avail.exceptions.unsupported
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.serialization.SerializerOperation
 import avail.utility.atomicUpdater
-import org.availlang.json.JSONWriter
 import java.util.Collections.nCopies
 import java.util.IdentityHashMap
 import kotlin.concurrent.withLock
+import org.availlang.json.JSONWriter
 
 /**
  * A message bundle is how a message name is bound to a [method][A_Method].
@@ -267,7 +267,7 @@ class MessageBundleDescriptor private constructor(
 		self: AvailObject,
 		macro: A_Macro,
 		ignoreSeals: Boolean
-	) = L2Chunk.invalidationLock.withLock {
+	) = Chunk.invalidationLock.withLock {
 		if (!ignoreSeals)
 		{
 			val paramTypes = macro.bodySignature().argsTupleType
@@ -288,7 +288,7 @@ class MessageBundleDescriptor private constructor(
 		self.updateSlotShared(MACROS_TUPLE) {
 			appendCanDestroy(macro, false, true)
 		}
-		// It's only a macro change, so don't invalidate dependent L2Chunks.
+		// It's only a macro change, so don't invalidate dependent chunks.
 		synchronized(self) {
 			privateMacroTestingTree = null
 			addDefinitionParsingPlan(self, plan)

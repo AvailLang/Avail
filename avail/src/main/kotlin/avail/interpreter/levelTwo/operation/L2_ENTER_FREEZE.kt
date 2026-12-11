@@ -33,15 +33,15 @@ package avail.interpreter.levelTwo.operation
 
 import avail.descriptor.representation.A_RegisterDump
 import avail.descriptor.representation.AvailObject
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2OperandType
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.jvm.JVMTranslator
 
 /**
  * The start of a freeze subgraph, the target of an [L2_CREATE_CONTINUATION]'s
  * [freeze][L2_CREATE_CONTINUATION.freeze] edge.  Control never flows along
- * that edge.  Instead, the generated chunk's [freeze][ExecutableChunk.freeze]
+ * that edge.  Instead, the generated chunk's [freeze][Chunk.freeze]
  * method starts here when the continuation becomes immutable or shared, so
  * that the subgraph can create the variables whose creation was postponed
  * past the continuation's creation, write them into the continuation's frame

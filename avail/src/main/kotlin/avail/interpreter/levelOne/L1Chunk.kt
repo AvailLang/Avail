@@ -1,5 +1,5 @@
 /*
- * DefaultL1ExecutableChunk.kt
+ * L1Chunk.kt
  * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
@@ -29,7 +29,7 @@
  * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
  * POSSIBILITY OF SUCH DAMAGE.
  */
-package avail.optimizer
+package avail.interpreter.levelOne
 
 import avail.descriptor.functions.ContinuationDescriptor.Companion.createContinuationWithFrame
 import avail.descriptor.representation.A_Continuation
@@ -50,22 +50,23 @@ import avail.descriptor.representation.AvailObject
 import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.descriptor.sets.SetDescriptor.Companion.emptySet
 import avail.descriptor.variables.VariableDescriptor.Companion.newVariableWithOuterType
+import avail.exceptions.unsupported
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.log
-import avail.interpreter.levelTwo.L2AbstractInstruction
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.AFTER_PRIMITIVE_FAILURE
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.AFTER_REIFICATION_FOR_LABEL_CREATION
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.INITIAL_ENTRY
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.RESUME
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.UNREACHABLE_ENTRY
+import avail.interpreter.levelTwo.Chunk
+import avail.interpreter.levelTwo.L2JVMChunk
 import avail.interpreter.levelTwo.operation.L2_DECREMENT_COUNTER_AND_REOPTIMIZE_ON_ZERO
 import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE.UnreachableCodeException
-import avail.interpreter.levelTwoSimple.L2SimpleExecutableChunk
+import avail.interpreter.levelTwoSimple.SimpleChunk
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.AFTER_PRIMITIVE_FAILURE
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.AFTER_REIFICATION_FOR_LABEL_CREATION
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.INITIAL_ENTRY
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.RESUME
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.UNREACHABLE_ENTRY
+import avail.optimizer.StackReifier
 import avail.optimizer.StackReifier.AfterReification.SWITCH_FROM_FIBER
-import avail.optimizer.jvm.JVMChunk
 import avail.performance.Statistic
 import avail.performance.StatisticReport.REIFICATIONS
 import avail.utility.notNullAnd
@@ -73,29 +74,21 @@ import java.util.logging.Level
 import kotlin.reflect.full.isSuperclassOf
 
 /**
- * An [DefaultL1ExecutableChunk] is the chunk that runs Avail [A_RawFunction]
- * until they get translated to an [L2SimpleExecutableChunk] or ultimately
- * [JVMChunk].
+ * The [L1Chunk] is the single [Chunk] that interprets the nybblecodes of any
+ * [A_RawFunction].  Every code starts out running it, until the code is
+ * translated to a [SimpleChunk] or ultimately an [L2JVMChunk], and falls back
+ * to it when that chunk becomes invalid.  Since it serves every code, it has
+ * no [code] of its own, and it is never invalidated.
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  */
-object DefaultL1ExecutableChunk : ExecutableChunk
+object L1Chunk : Chunk(AFTER_PRIMITIVE_FAILURE.offset, emptySet)
 {
-	/**
-	 * A dummy [L2Chunk] whose [executableChunk] is the
-	 * [DefaultL1ExecutableChunk].
-	 */
-	object DefaultL1Chunk : L2Chunk(
-		null,
-		AFTER_PRIMITIVE_FAILURE.offset,
-		emptySet)
-	{
-		override val executableChunk: ExecutableChunk
-			get() = DefaultL1ExecutableChunk
-		override val instructions: List<L2AbstractInstruction>
-			get() = emptyList()
-		override fun dumpChunk() = "The default L1 chunk"
-	}
+	override val code: A_RawFunction get() = unsupported
+
+	override val name = "«L1»"
+
+	override fun toString() = "L1 chunk"
 
 	/**
 	 * Offsets used in the [runChunk] method.
@@ -173,24 +166,16 @@ object DefaultL1ExecutableChunk : ExecutableChunk
 	}
 
 	/**
-	 * Answer a descriptive (non-unique) name for the [DefaultL1ExecutableChunk].
-	 *
-	 * @return
-	 *   The effective name of the chunk.
-	 */
-	override fun name() = "«L1»"
-
-	/**
-	 * Run the [DefaultL1ExecutableChunk] to completion. Note that a reification
-	 * request may cut this short. For an initial invocation, the
-	 * [Interpreter.argsBuffer] will have been set up for the call. For a return
-	 * into this continuation, the offset will refer to code that will rebuild
-	 * the register set from the top reified continuation, using the
-	 * [Interpreter.latestResult]. For resuming the continuation, the offset
+	 * Run the [L1Chunk] to completion.  Note that a reification request may
+	 * cut this short.  For an initial invocation, the [Interpreter.argsBuffer]
+	 * will have been set up for the call.  For a return into this
+	 * continuation, the offset will refer to code that will rebuild the
+	 * register set from the top reified continuation, using the
+	 * [Interpreter.latestResult].  For resuming the continuation, the offset
 	 * will point to code that also rebuilds the register set from the top
-	 * reified continuation, but it won't expect a return value. These re-entry
-	 * points should perform validity checks on the chunk, allowing an orderly
-	 * off-ramp into this default chunk (which simply interprets the L1
+	 * reified continuation, but it won't expect a return value.  These
+	 * re-entry points should perform validity checks on the chunk, allowing an
+	 * orderly off-ramp into this default chunk (which simply interprets the L1
 	 * nybblecodes).
 	 *
 	 * @param interpreter
@@ -334,7 +319,7 @@ object DefaultL1ExecutableChunk : ExecutableChunk
 			// jump upon return from a call that must not return.
 			throw UnreachableCodeException()
 		}
-		throw JVMChunk.badOffset(offset)
+		throw L2JVMChunk.badOffset(offset)
 	}
 
 	private fun prepareNewFrame(
@@ -417,7 +402,7 @@ object DefaultL1ExecutableChunk : ExecutableChunk
 			registerDump = nil,
 			pc = 1,  // start of function
 			stackp = numSlots + 1,  // empty stack
-			levelTwoChunk = DefaultL1Chunk,
+			levelTwoChunk = L1Chunk,
 			levelTwoOffset = DefaultEntryPoint.RESUME.offset,
 			frameValues = listOf(*frame),
 			zeroBasedStartIndex = 1)

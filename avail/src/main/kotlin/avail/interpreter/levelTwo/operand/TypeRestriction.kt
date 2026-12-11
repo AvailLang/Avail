@@ -1863,9 +1863,16 @@ class TypeRestriction private constructor(
 				// answer the inconsistent restriction, bottomRestriction.
 				if (constantOrNull.equals(bottom) && !canBeBottom)
 					return bottomRestriction
+				// When the restriction allows ⊥, the exclusions do not
+				// apply to ⊥ itself, just as they are dropped for ⊥ below.
+				// So ⊥ is possible even though it is an instance of every
+				// metatype, including the excluded ones.
+				val exempt = canBeBottom && constantOrNull.equals(bottom)
 				if (!constantOrNull.isInstanceOf(type)
-					|| givenExcludedValues.contains(constantOrNull)
-					|| givenExcludedTypes.any(constantOrNull::isInstanceOf))
+					|| (!exempt
+						&& (givenExcludedValues.contains(constantOrNull)
+							|| givenExcludedTypes.any(
+								constantOrNull::isInstanceOf))))
 				{
 					return bottomRestriction
 				}

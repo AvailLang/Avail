@@ -42,14 +42,14 @@ import avail.descriptor.representation.AvailObject
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
 import avail.descriptor.variables.VariableDescriptor.Companion.newVariableWithContentType
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.UNREACHABLE_ENTRY
 import avail.interpreter.levelTwoSimple.L2SimpleInstructionTransformer
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset.Companion.REIFY_NOW
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
 import avail.interpreter.levelTwoSimple.instructions.registers.Write
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.UNREACHABLE_ENTRY
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 
 /**
  * A function was invoked, was reified, and is now returning into the caller.
@@ -114,7 +114,7 @@ class L2Simple_ReenterFromCall(
 				emptyRegisterDump(UNREACHABLE_ENTRY.offset),
 				stateOfL1.pc,
 				stateOfL1.stackp,
-				DefaultL1Chunk,
+				L1Chunk,
 				UNREACHABLE_ENTRY.offset)
 			stateOfL1.liveSlots.forEachIndexed { zeroIndex, source ->
 				continuation.frameAtPut(zeroIndex + 1, registers[source])

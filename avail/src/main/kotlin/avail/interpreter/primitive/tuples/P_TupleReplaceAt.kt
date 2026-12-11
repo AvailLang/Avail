@@ -61,10 +61,10 @@ import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForSizesTyp
 import avail.exceptions.AvailErrorCode.E_SUBSCRIPT_OUT_OF_BOUNDS
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated3
+import avail.interpreter.primitive.Stable
 import kotlin.math.max
 import kotlin.math.min
 
@@ -73,7 +73,7 @@ import kotlin.math.min
  * an element changed as indicated.
  */
 @Suppress("unused")
-object P_TupleReplaceAt : PrimitiveIsolated3(CanInline), Foldable
+object P_TupleReplaceAt : PrimitiveIsolated3(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -109,6 +109,27 @@ object P_TupleReplaceAt : PrimitiveIsolated3(CanInline), Foldable
 				ANY()),
 			mostGeneralTupleType)
 
+	/**
+	 * Answer the type of the updated tuple, element by element.  Each
+	 * position that the subscript cannot name keeps its original type.  When
+	 * the subscript is a single value, its position *must* hold the new
+	 * element; otherwise each position it may name holds either its old type
+	 * or the new one.
+	 *
+	 * Positions are described individually up to the last that the subscript
+	 * can name, or for an unbounded subscript up to the one before the first
+	 * it can name, and at least through the original leading types, but
+	 * never beyond the largest size of the tuple.  The positions beyond those
+	 * take the default type, which admits the new element only when the
+	 * subscript is unbounded.
+	 *
+	 * @param rawFunction
+	 *   The [A_RawFunction] being invoked, if available.
+	 * @param argumentTypes
+	 *   The types of the tuple, the subscript, and the new element.
+	 * @return
+	 *   The restriction on the updated tuple.
+	 */
 	context(_: Protected)
 	override fun restrictionGuaranteedByVM(
 		rawFunction: A_RawFunction?,
@@ -125,49 +146,38 @@ object P_TupleReplaceAt : PrimitiveIsolated3(CanInline), Foldable
 			// Too expensive.  Fall back on the primitive's basic type.
 			return super.restrictionGuaranteedByVM(rawFunction, argumentTypes)
 		}
-		val originalTypeTuple = originalTupleType.typeTuple
-		val originalTypeTupleSize = originalTypeTuple.tupleSize
-		val minSubscript =
-			if (lowerBound.isInt) max(lowerBound.extractInt, 1)
-			else 1
-		val maxSubscript =
-			if (upperBound.isFinite)
-				min(upperBound.extractInt, originalTypeTupleSize)
-			else
-				Integer.MAX_VALUE
-		val typeList = mutableListOf<A_Type>()
-		typeList.addAll(originalTypeTuple)
-		for (i in 1 until minSubscript)
+		val minSubscript = max(lowerBound.extractInt, 1)
+		val maxSubscript = when
 		{
-			typeList.add(originalTupleType.typeAtIndex(i))
+			upperBound.isFinite -> upperBound.extractInt
+			else -> Int.MAX_VALUE
 		}
-		val limit = min(maxSubscript, originalTypeTupleSize)
-		for (i in minSubscript .. limit)
+		val subscriptCount = when
 		{
-			if (singleSubscript)
+			upperBound.isFinite -> maxSubscript
+			else -> minSubscript - 1
+		}
+		val count = max(originalTupleType.typeTuple.tupleSize, subscriptCount)
+		val largestSize = originalTupleType.sizeRange.upperBound
+		val describedCount = when
+		{
+			largestSize.isInt -> min(count, largestSize.extractInt)
+			else -> count
+		}
+		val typeList = (1 .. describedCount).map { i ->
+			val original = originalTupleType.typeAtIndex(i)
+			when
 			{
-				// A single subscript is possible, so that element *must* be
-				// replaced by the new value.
-				assert(minSubscript == limit)
-				typeList.add(newElementType)
-			}
-			else
-			{
-				// A non-singular range of subscripts is eligible to be
-				// overwritten, so any element in that range can have either the
-				// old type or the new type.
-				typeList.add(
-					originalTupleType.typeAtIndex(i).typeUnion(newElementType))
+				i < minSubscript || i > maxSubscript -> original
+				singleSubscript -> newElementType
+				else -> original.typeUnion(newElementType)
 			}
 		}
-		for (i in limit + 1 .. originalTypeTupleSize)
+		val newDefaultType = when
 		{
-			typeList.add(originalTupleType.typeAtIndex(i))
+			upperBound.isFinite -> originalTupleType.defaultType
+			else -> originalTupleType.defaultType.typeUnion(newElementType)
 		}
-		val newDefaultType = if (upperBound.isFinite)
-			originalTupleType.defaultType
-		else
-			originalTupleType.defaultType.typeUnion(newElementType)
 		return restrictionForType(
 			tupleTypeForSizesTypesDefaultType(
 				originalTupleType.sizeRange,

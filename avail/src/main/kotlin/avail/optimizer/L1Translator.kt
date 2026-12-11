@@ -38,8 +38,8 @@ import avail.descriptor.bundles.MessageBundleDescriptor
 import avail.descriptor.functions.CompiledCodeDescriptor
 import avail.descriptor.functions.CompiledCodeDescriptor.L1InstructionDecoder
 import avail.descriptor.functions.FunctionDescriptor.Companion.createFunction
-import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_Atom.Companion.atomName
+import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_Bundle
 import avail.descriptor.representation.A_Bundle.Companion.bundleMethod
 import avail.descriptor.representation.A_Bundle.Companion.message
@@ -117,10 +117,11 @@ import avail.exceptions.unsupported
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.assignmentFunction
 import avail.interpreter.execution.Interpreter.Companion.log
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
 import avail.interpreter.levelOne.L1Disassembler
 import avail.interpreter.levelOne.L1Operation
 import avail.interpreter.levelOne.L1OperationDispatcher
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
 import avail.interpreter.levelTwo.operand.L2CommentOperand
@@ -135,7 +136,6 @@ import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.anyRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.levelTwo.operand.TypeRestriction.RestrictionFlagEncoding.IMMUTABLE_FLAG
 import avail.interpreter.levelTwo.operation.L2_ADD_UNDER_FROZEN_FRAME
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_CREATE_L1_CONTINUATION
@@ -153,7 +153,6 @@ import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUN
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_TYPES
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
-import avail.interpreter.levelTwo.operation.L2_MOVE_OUTER_VARIABLE
 import avail.interpreter.levelTwo.operation.L2_NOP
 import avail.interpreter.levelTwo.operation.L2_REIFY_IF_INTERRUPT
 import avail.interpreter.levelTwo.operation.L2_RETURN
@@ -163,7 +162,6 @@ import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
 import avail.interpreter.levelTwo.operation.L2_STRIP_MANIFEST
 import avail.interpreter.levelTwo.operation.L2_TRY_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_TYPE_UNION
-import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
 import avail.interpreter.levelTwo.operation.variables.GetClearMode
 import avail.interpreter.levelTwo.operation.variables.GetClearMode.ClearIfMutable
@@ -182,12 +180,13 @@ import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
 import avail.interpreter.primitive.Primitive.Flag
 import avail.interpreter.primitive.functions.P_CloseFunction
+import avail.interpreter.primitive.functions.P_FunctionOuter
 import avail.interpreter.primitive.privatehelpers.P_PushArgument1
 import avail.interpreter.primitive.privatehelpers.P_PushArgument2
 import avail.interpreter.primitive.privatehelpers.P_PushArgument3
 import avail.interpreter.primitive.privatehelpers.P_PushConstant
 import avail.interpreter.primitive.privatehelpers.P_PushLastOuter
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
+import avail.interpreter.primitive.semanticInvocation
 import avail.optimizer.L2ControlFlowGraph.ZoneType
 import avail.optimizer.L2ControlFlowGraph.ZoneType.PROPAGATE_REIFICATION_FOR_INVOKE
 import avail.optimizer.L2Generator.Companion.edgeTo
@@ -319,12 +318,6 @@ class L1Translator private constructor(
 	 */
 	private val slotNames: Array<String>
 
-	/**
-	 * An array of names of outers, if available, to make it easier to follow
-	 * [L2ControlFlowGraph]s.
-	 */
-	private val outerNames: Array<String>
-
 	init
 	{
 		val allNames = code.declarationNames.map { it.asNativeString() }
@@ -344,9 +337,6 @@ class L1Translator private constructor(
 			}
 			.sortedBy(IndexedValue<String>::index)
 			.map(IndexedValue<String>::value)
-			.toTypedArray()
-		outerNames = allNames
-			.subList(allNames.size - code.numOuters, allNames.size)
 			.toTypedArray()
 	}
 
@@ -527,9 +517,9 @@ class L1Translator private constructor(
 		topFrame.function(), restrictionForType(code.functionType()))
 
 	/**
-	 * Write instructions to extract a numbered outer from the current function,
-	 * and answer an [L2ReadBoxedOperand] for the register that will hold the
-	 * outer value afterward.
+	 * Write instructions to extract a numbered outer from the current function
+	 * (see [P_FunctionOuter]), and answer an [L2ReadBoxedOperand] for the
+	 * register that will hold the outer value afterward.
 	 *
 	 * @param outerIndex
 	 *   The index of the outer to get.
@@ -542,34 +532,13 @@ class L1Translator private constructor(
 		outerIndex: Int,
 		outerType: A_Type): L2ReadBoxedOperand
 	{
-		val outerName =
-			if (outerIndex <= outerNames.size) outerNames[outerIndex - 1]
-			else null
-		val semanticOuter = topFrame.outer(outerIndex, outerName)
-		if (currentManifest.hasSemanticValue(semanticOuter))
-		{
-			return readBoxed(semanticOuter)
-		}
 		if (outerType.instanceCount.equalsInt(1)
 			&& !outerType.isInstanceMeta)
 		{
 			// The exact outer is known statically.
 			return boxedConstant(outerType.instance)
 		}
-		val functionRead = currentFunction
-		var restriction = restrictionForType(outerType)
-		if (functionRead.restriction.isImmutable)
-		{
-			// An immutable function has immutable captured outers.
-			restriction = restriction.withFlag(IMMUTABLE_FLAG)
-		}
-		val outerWrite = boxedWrite(semanticOuter, restriction)
-		+L2_MOVE_OUTER_VARIABLE(
-			L2CommentOperand(outerName ?: ""),
-			L2IntImmediateOperand(outerIndex),
-			functionRead,
-			outerWrite)
-		return readBoxed(outerWrite)
+		return extractFunctionOuter(currentFunction, outerIndex, outerType)
 	}
 
 	/**
@@ -711,7 +680,7 @@ class L1Translator private constructor(
 				comment = L2CommentOperand(
 					"Create a dummy reification continuation."))
 			// Make an L1-complete continuation, since an invalidation can cause
-			// it to resume in the L2Chunk#unoptimizedChunk, which can only see
+			// it to resume in the L1Chunk, which can only see
 			// L1 content.  Its emission adds a freeze subgraph if any variable
 			// creation is still postponed.
 			else -> L2_CREATE_CONTINUATION(
@@ -968,28 +937,36 @@ class L1Translator private constructor(
 		val returningFunction = newTemp("returning function")
 		val functionRestriction = restrictionForType(mostGeneralFunctionType)
 		val afterCall = createBasicBlock("after call")
-		val unreachable = L2BasicBlock("unreachable", isCold = true)
 		val reificationTarget = createBasicBlock(
 			"invoke reification target",
 			PROPAGATE_REIFICATION_FOR_INVOKE.createZone(
 				"Continue reification of call"),
 			isCold = true)
+		// A call that cannot return has no result and no return edge.
 		+L2_INVOKE(
 			functionRead,
 			L2ReadBoxedVectorOperand(argumentReads),
 			L2ArbitraryConstantOperand(true),
-			boxedWrite(result, resultRestriction),
 			L2WriteBoxedVectorOperand(
 				when
 				{
-					skipCheck -> emptyList()
+					canReturn -> listOf(boxedWrite(result, resultRestriction))
+					else -> emptyList()
+				}),
+			L2WriteBoxedVectorOperand(
+				when
+				{
+					skipCheck || !canReturn -> emptyList()
 					else -> listOf(
 						boxedWrite(returningFunction, functionRestriction))
 				}),
-			edgeTo(if (canReturn) afterCall else unreachable),
+			L2PcVectorOperand(
+				when
+				{
+					canReturn -> listOf(edgeTo(afterCall))
+					else -> emptyList()
+				}),
 			edgeTo(reificationTarget))
-		startBlock(unreachable)
-		+L2_UNREACHABLE_CODE()
 
 		startBlock(reificationTarget)
 		+L2_ENTER_L2_CHUNK(
@@ -1161,7 +1138,7 @@ class L1Translator private constructor(
 	 * Emit code to check for an interrupt and service it if necessary,
 	 * including generation of the subsequently continued on-ramp.  The
 	 * generated code should only be reachable at positions that are effectively
-	 * between L1 nybblecodes, since during such an interrupt any [L2Chunk]s can
+	 * between L1 nybblecodes, since during such an interrupt any [Chunk]s can
 	 * be invalidated.  Not *all* positions between nybblecodes need to check
 	 * for interrupts, but there shouldn't be an arbitrarily large amount of
 	 * time that passes between when an interrupt is indicated and when it is
@@ -1396,10 +1373,10 @@ class L1Translator private constructor(
 					variableAndValue)),
 			L2ArbitraryConstantOperand(true),
 			// Unreachable:
-			boxedWriteTemp(
-				"unreachable value", anyRestriction),
+			L2WriteBoxedVectorOperand(
+				listOf(boxedWriteTemp("unreachable value", anyRestriction))),
 			L2WriteBoxedVectorOperand(emptyList()),
-			edgeTo(success),
+			L2PcVectorOperand(listOf(edgeTo(success))),
 			edgeTo(onReificationDuringFailure))
 		startBlock(onReificationDuringFailure)
 		+L2_ENTER_L2_CHUNK(
@@ -1579,16 +1556,16 @@ class L1Translator private constructor(
 	 * optimize this method.  It is roughly equivalent to the level of inlining
 	 * to attempt, or the ratio of code expansion that is permitted. An
 	 * optimization level of zero is the bare minimum, which produces a naïve
-	 * translation to [Level&#32;Two&#32;code][L2Chunk].  The translation may
+	 * translation to [Level&#32;Two&#32;code][Chunk].  The translation may
 	 * include code to decrement a counter and reoptimize with greater effort
 	 * when the counter reaches zero.
 	 *
-	 * Install Answer the created [L2Chunk].
+	 * Install Answer the created [Chunk].
 	 *
 	 * @return
-	 *   The created [L2Chunk].
+	 *   The created [Chunk].
 	 */
-	private fun translate(): L2Chunk
+	private fun translate(): Chunk
 	{
 		val beforeL1Naive = AvailRuntimeSupport.captureNanos()
 		translateL1Instructions()
@@ -1979,7 +1956,7 @@ class L1Translator private constructor(
 
 		/**
 		 * Translate the provided [A_RawFunction] to produce an optimized
-		 * [L2Chunk] that is then written back into the code for subsequent
+		 * [Chunk] that is then written back into the code for subsequent
 		 * executions.  Also update the [Interpreter]'s chunk and offset to use
 		 * this new chunk right away.  If the code was a primitive, make sure to
 		 * adjust the offset to just beyond its [L2_TRY_PRIMITIVE] instruction,

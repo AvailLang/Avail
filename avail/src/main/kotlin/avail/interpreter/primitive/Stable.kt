@@ -1,0 +1,303 @@
+/*
+ * Stable.kt
+ * Copyright © 1993-2026, The Avail Foundation, LLC.
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ *  * Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ *  * Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ *  * Neither the name of the copyright holder nor the names of the contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ */
+
+package avail.interpreter.primitive
+
+import avail.AvailRuntime
+import avail.descriptor.numbers.IntegerDescriptor.Companion.fromInt
+import avail.descriptor.representation.A_Type
+import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
+import avail.descriptor.representation.A_Type.Companion.typeIntersection
+import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
+import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.anyRestriction
+import avail.interpreter.levelTwo.register.INTEGER_KIND
+import avail.interpreter.primitive.Primitive.BinaryIntGeneratorHelper
+import avail.interpreter.primitive.Primitive.BinaryNonIntGeneratorHelper
+import avail.interpreter.primitive.types.P_Satisfactions
+import avail.optimizer.L2CallSite
+import avail.optimizer.values.L2SemanticPrimitiveInvocation
+import avail.optimizer.values.L2SemanticValue
+
+/**
+ * A [Foldable] primitive whose successful calls with equal arguments always
+ * produce equal results, within a running [AvailRuntime], which is the only
+ * place equality can be observed.  A primitive that answers a new object
+ * compared by identity, such as a variable, a phrase, or a raw function, is
+ * not stable, even when it may be folded.
+ *
+ * Stability is what lets the optimizer treat calls as values.  A stable
+ * primitive's call is named by an [L2SemanticPrimitiveInvocation], so that
+ * equivalent calls anywhere in a chunk share one result, and so that once its
+ * arguments are constants, its result is the constant it folds to (see
+ * [Primitive.guaranteedRestriction]).  Neither would hold for a merely
+ * foldable primitive, whose folds on the same arguments may answer distinct
+ * objects.
+ *
+ * Only a [Primitive] is ever stable.  Operations that need a stable primitive
+ * say so with two bounds on one type parameter, `P: Primitive` and
+ * `P: Stable`, so that they reach both the primitive's capabilities and the
+ * promise of stability without a cast.
+ */
+interface Stable : Foldable
+
+/**
+ * Answer a semantic value representing the result of invoking this stable
+ * primitive with the provided list of boxed semantic values.
+ *
+ * @param arguments
+ *   [L2SemanticValue]s that supplied the arguments to the primitive.
+ * @return
+ *   The [L2SemanticValue] representing the primitive result.
+ */
+fun <P> P.semanticInvocation(
+	arguments: List<L2SemanticValue>
+): L2SemanticPrimitiveInvocation
+	where
+		P: Primitive,
+		P: Stable
+{
+	return L2SemanticPrimitiveInvocation(this, arguments)
+}
+
+/**
+ * Answer a semantic value representing the result of invoking this stable
+ * primitive with the provided varargs array of boxed semantic values.
+ *
+ * @param arguments
+ *   [L2SemanticValue]s that supplied the arguments to the primitive.
+ * @return
+ *   The [L2SemanticValue] representing the primitive result.
+ */
+fun <P> P.semanticInvocation(
+	vararg arguments: L2SemanticValue
+): L2SemanticPrimitiveInvocation
+	where
+		P: Primitive,
+		P: Stable
+{
+	assert(argCount == -1 || arguments.size == argCount)
+	return L2SemanticPrimitiveInvocation(this, arguments.toList())
+}
+
+/**
+ * Emit code that attempts to unbox ints, and uses the supplied values in code
+ * generated by the [ifOutputIsInt] or [ifOutputIsPossiblyInt] lambdas, or the
+ * [fallback] when the values happen not to be ints.  The receiver is the
+ * stable primitive whose invocation the unboxed result names.
+ *
+ * @param callSite
+ *   The [L2CallSite] of the call or run being generated.
+ * @param arguments
+ *   The list of [L2ReadBoxedOperand]s providing arguments to the primitive.
+ * @param argumentTypes
+ *   The known static types of the [arguments].
+ * @param ifOutputIsInt
+ *   A lambda with [BinaryIntGeneratorHelper] as receiver, that generates code
+ *   to handle the case that the values are both in the [range] in int
+ *   registers, and the result, if performed, would also be in the [range].
+ * @param ifOutputIsPossiblyInt
+ *   A lambda with [BinaryIntGeneratorHelper] as receiver, that generates code
+ *   to handle the case that the values are both in the [range] in int
+ *   registers, and the result is not known to be in the [range].  It must
+ *   check that the result is within the [range].
+ * @param fallback
+ *   A lambda with [BinaryNonIntGeneratorHelper] as receiver, that generates
+ *   code to handle the case that the inputs can't be converted into the
+ *   [range], or the result is known always to be out of the [range].  The
+ *   unboxed code reaches it through
+ *   [intFailure][BinaryIntGeneratorHelper.intFailure], or through
+ *   [outputOutOfRange][BinaryIntGeneratorHelper.outputOutOfRange] when the
+ *   result is known not to fit, in which case the helper's
+ *   [answerRestriction][BinaryNonIntGeneratorHelper.answerRestriction]
+ *   excludes the [range].  By default it falls back to the primitive's own
+ *   general invocation (see [L2CallSite.generateFallback]), which is not asked
+ *   to generate code in place again; the count of arguments in the range,
+ *   named before the unboxing, records why it fell back.
+ * @param range
+ *   The range of integers to unbox the arguments into, and to which the
+ *   unboxed result is restricted.  This is [i32] unless both lambdas read
+ *   their int registers as `long`s, in which case it may be [i64].
+ * @return
+ *   Whether code was generated in place of the call.
+ */
+fun <P> P.attemptToGenerateTwoIntToIntPrimitive(
+	callSite: L2CallSite,
+	arguments: List<L2ReadBoxedOperand>,
+	argumentTypes: List<A_Type>,
+	ifOutputIsInt: BinaryIntGeneratorHelper.() -> Unit,
+	ifOutputIsPossiblyInt: BinaryIntGeneratorHelper.() -> Unit,
+	fallback: BinaryNonIntGeneratorHelper.() -> Unit =
+		{ callSite.generateFallback(arguments, answerRestriction) },
+	range: A_Type = i32
+): Boolean
+	where
+		P: Primitive,
+		P: Stable
+{
+	val primitive = this
+	return callSite.generator.run {
+		val (boxedA, boxedB) = arguments
+		val (aType, bType) = argumentTypes
+		val valueA = boxedA.semanticValue()
+		val valueB = boxedB.semanticValue()
+		val semanticPrimitive = primitive.semanticInvocation(valueA, valueB)
+		val knownAnswer = callSite.answerRestriction.intersectionWithType(
+			currentManifest.narrowedType(
+				listOf(semanticPrimitive), callSite.answerRestriction.type))
+		if (!knownAnswer.intersectsType(range))
+		{
+			// The answer is already known not to fit in the range, as on the
+			// path where the unboxed operation overflowed, which records that
+			// on the result, so the unboxed code is pointless.
+			return false
+		}
+		// Name the count of arguments in the range.  Where the unboxing below
+		// fails, the count is at most one, and the merge into the fallback
+		// keeps that, even though what each path knew about the separate
+		// arguments is lost (see P_Satisfactions).  When the fallback is
+		// regenerated, the count says the unboxed code is pointless there.
+		val inRange = P_Satisfactions.run {
+			nameSatisfactions(listOf(range, range), arguments)
+		}
+		if (!currentManifest.restrictionFor(inRange)
+				.intersectsType(instanceType(fromInt(2))))
+		{
+			// The arguments are known not to be both in the range.
+			return false
+		}
+
+		val aInRange = boxedA.restriction
+			.intersectionWithType(aType.typeIntersection(range))
+		val bInRange = boxedB.restriction
+			.intersectionWithType(bType.typeIntersection(range))
+		if (aInRange.isImpossible || bInRange.isImpossible)
+		{
+			// They can't both be in range, so tell the caller to fall back.
+			return false
+		}
+
+		// Attempt to unbox the arguments.
+		val intSuccess = createBasicBlock("output is in $range")
+		val intFallback = createBasicBlock("fall back to boxed")
+		val outputOutOfRange = createBasicBlock("output is not in $range")
+		val (intA, intB) = with(primitive) {
+			readAsTwoInts(valueA, valueB, intFallback, range)
+		} ?: return false
+		assert(currentlyReachable())
+		// The happy path is reachable.  Generate the most efficient available
+		// unboxed arithmetic.
+		val restrictionIfInts = primitive.guaranteedRestriction(
+			null, listOf(aInRange.type, bInRange.type))
+		val intWriter = intWrite(
+			setOf(semanticPrimitive),
+			restrictionIfInts.intersectionWithType(range))
+		val boxedWrite = boxedWrite(
+			setOf(semanticPrimitive),
+			restrictionIfInts)
+		val helper = BinaryIntGeneratorHelper(
+			intA = intA,
+			intB = intB,
+			intWrite = intWriter,
+			boxedWrite = boxedWrite,
+			intSuccess = intSuccess,
+			intFailure = intFallback,
+			outputOutOfRange = outputOutOfRange,
+			translator = this)
+		if (restrictionIfInts.type.isSubtypeOf(range))
+		{
+			// The result is guaranteed not to overflow, so emit an instruction
+			// that won't bother with an overflow check.  Note that both the
+			// unboxed and boxed registers end up in the same synonym, so
+			// subsequent uses of the result might use either register,
+			// depending whether an unboxed value is desired.
+
+			// Check if there's already an equivalent int value available.
+			val equivalent = helper.currentManifest
+				.equivalentLiveSemanticValue(
+					primitive.semanticInvocation(
+						arguments.map(L2ReadBoxedOperand::semanticValue)),
+					INTEGER_KIND)
+			when (equivalent)
+			{
+				null -> helper.ifOutputIsInt()
+				else -> callSite.generator.move(
+					equivalent, intWriter.semanticValues())
+			}
+		}
+		else
+		{
+			// The result could exceed the range.
+			helper.ifOutputIsPossiblyInt()
+			startBlock(intSuccess)
+		}
+
+		// Even though we're just using the boxed value again, the unboxed form
+		// is also still available for use by subsequent primitives, which could
+		// allow the boxing instruction to evaporate.  Note that the prior
+		// int-specific generation blocks are allowed to have simply emitted a
+		// jump to the fallback, so only use the int/boxed value if it exists.
+		if (currentManifest.hasSemanticValue(semanticPrimitive))
+		{
+			callSite.useAnswer(readBoxed(semanticPrimitive))
+		}
+		if (intFallback.predecessorEdges().isNotEmpty())
+		{
+			// The fallback block is reachable, so generate the slow case within
+			// it.  Fallback happens when the arguments are not in the range, or
+			// the unboxed code cannot compute the result.  Even arguments that
+			// are not in the range may produce a result in it, so nothing is
+			// known about the answer here.
+			startBlock(intFallback)
+			BinaryNonIntGeneratorHelper(
+				boxedA, boxedB, boxedWrite, anyRestriction, this
+			).fallback()
+		}
+		if (outputOutOfRange.predecessorEdges().isNotEmpty())
+		{
+			// The result is known not to be in the range, as after an overflow.
+			// Record that on the fallback's answer, so that the fallback does
+			// not try the unboxed code again when it is regenerated.
+			startBlock(outputOutOfRange)
+			BinaryNonIntGeneratorHelper(
+				boxedA,
+				boxedB,
+				boxedWrite,
+				anyRestriction.minusType(range),
+				this
+			).fallback()
+		}
+		true
+	}
+}

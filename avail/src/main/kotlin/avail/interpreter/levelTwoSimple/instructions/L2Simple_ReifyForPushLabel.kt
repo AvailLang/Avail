@@ -34,13 +34,13 @@ package avail.interpreter.levelTwoSimple.instructions
 
 import avail.descriptor.representation.A_Continuation
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2SimpleChunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
 import avail.interpreter.levelTwoSimple.L2SimpleInstructionTransformer
+import avail.interpreter.levelTwoSimple.SimpleChunk
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset.Companion.REIFY_NOW
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
 import avail.optimizer.StackReifier
 import avail.performance.Statistic
 import avail.performance.StatisticReport
@@ -76,7 +76,7 @@ class L2Simple_ReifyForPushLabel(
 		interpreter: Interpreter
 	): Offset
 	{
-		val thisChunk = interpreter.chunk as L2SimpleChunk
+		val thisChunk = interpreter.chunk as SimpleChunk
 		val function = registers.function
 		if (interpreter.callerIsReified())
 		{

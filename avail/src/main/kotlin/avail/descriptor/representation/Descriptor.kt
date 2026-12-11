@@ -77,7 +77,7 @@ import avail.exceptions.VariableGetException
 import avail.exceptions.VariableSetException
 import avail.exceptions.unsupported
 import avail.interpreter.execution.AvailLoader
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.primitive.Primitive
 import avail.io.TextInterface
@@ -87,7 +87,6 @@ import avail.persistence.cache.record.PhrasePathRecord
 import avail.persistence.cache.record.StylingRecord
 import avail.serialization.SerializerOperation
 import avail.utility.Strings.truncateTo
-import org.availlang.json.JSONWriter
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.util.Deque
@@ -98,6 +97,7 @@ import java.util.function.Consumer
 import java.util.function.IntConsumer
 import java.util.stream.IntStream
 import java.util.stream.Stream
+import org.availlang.json.JSONWriter
 
 /**
  * This is the primary subclass of [AbstractDescriptor]. It has the sibling
@@ -163,7 +163,7 @@ protected constructor (
 
 	override fun o_AddDependentChunk (
 		self: AvailObject,
-		chunk: L2Chunk): Unit = unsupported
+		chunk: Chunk): Unit = unsupported
 
 	override fun o_AddPostLoadFunction (
 		self: AvailObject,
@@ -683,7 +683,7 @@ protected constructor (
 
 	override fun o_RemoveDependentChunk (
 		self: AvailObject,
-		chunk: L2Chunk): Unit = unsupported
+		chunk: Chunk): Unit = unsupported
 
 	override fun o_TakePostLoadFunctions (
 		self: AvailObject
@@ -749,7 +749,7 @@ protected constructor (
 
 	override fun o_SetStartingChunkAndReoptimizationCountdown (
 		self: AvailObject,
-		chunk: L2Chunk,
+		chunk: Chunk,
 		countdown: Long): Unit = unsupported
 
 	override fun o_UpdateStylers(
@@ -1059,7 +1059,7 @@ protected constructor (
 
 	override fun o_KeyType (self: AvailObject): A_Type = unsupported
 
-	override fun o_LevelTwoChunk (self: AvailObject): L2Chunk = unsupported
+	override fun o_LevelTwoChunk (self: AvailObject): Chunk = unsupported
 
 	override fun o_LevelTwoOffset (self: AvailObject): Int = unsupported
 
@@ -1135,7 +1135,7 @@ protected constructor (
 
 	override fun o_Start (self: AvailObject): Int = unsupported
 
-	override fun o_StartingChunk (self: AvailObject): L2Chunk = unsupported
+	override fun o_StartingChunk (self: AvailObject): Chunk = unsupported
 
 	override fun o_String (self: AvailObject): A_String = unsupported
 

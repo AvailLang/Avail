@@ -38,22 +38,21 @@ import avail.descriptor.representation.AvailObject
 import avail.descriptor.types.CompiledCodeTypeDescriptor.Companion.mostGeneralCompiledCodeType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.mostGeneralFunctionType
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L1InstructionStepper
 import avail.interpreter.levelTwo.L2AbstractInstruction
-import avail.interpreter.levelTwo.L2Chunk
-import avail.interpreter.levelTwo.L2SimpleChunk
+import avail.interpreter.levelTwo.L2JVMChunk
 import avail.interpreter.levelTwoSimple.L2SimpleInstructionTransformer
+import avail.interpreter.levelTwoSimple.SimpleChunk
 import avail.interpreter.levelTwoSimple.StateOfL1
 import avail.interpreter.levelTwoSimple.instructions.registers.Offset
 import avail.interpreter.levelTwoSimple.instructions.registers.Read
 import avail.interpreter.levelTwoSimple.instructions.registers.RegisterSet
 import avail.interpreter.levelTwoSimple.instructions.registers.Write
 import avail.interpreter.levelTwoSimple.instructions.registers.WriteArray
-import avail.interpreter.primitive.Primitive
-import avail.interpreter.primitive.Primitive.Flag
+import avail.interpreter.primitive.Stable
 import avail.interpreter.primitive.controlflow.P_InvokeWithTuple
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
-import avail.optimizer.jvm.JVMChunk
 import avail.utility.mapToSet
 import kotlin.reflect.KVisibility
 import kotlin.reflect.full.memberProperties
@@ -61,9 +60,9 @@ import kotlin.reflect.full.memberProperties
 /**
  * [L2SimpleInstruction] is the abstract class for a simplified level two
  * instruction set.  It acts as a very lightweight translation of level one
- * nybblecodes.  Its invalidation machinery is managed by [L2Chunk], so it
+ * nybblecodes.  Its invalidation machinery is managed by [Chunk], so it
  * subscribes to method dependencies the same way as for full chunks that are
- * translated to [JVMChunk]s.
+ * translated to [L2JVMChunk]s.
  *
  * Very little optimization is performed at this level.  Type deduction helps
  * eliminate spurious checks that would be necessary if method definitions could
@@ -76,8 +75,9 @@ import kotlin.reflect.full.memberProperties
  *
  * There is no register coloring, dead code elimination, special rewriting of
  * most primitives, or reworking into unboxed integer or floating point
- * operations.  Folding is attempted, however, if a monomorphic call indicates
- * it would be a [Primitive] function with the [Flag.CanFold] flag set.
+ * operations.  Folding is done, however, when a monomorphic call is of a
+ * [Stable] primitive whose guaranteed result for the argument types is a
+ * single value.
  *
  * Flow is linear, and each instruction is responsible for handling reification,
  * if it can happen.  Boxed register values are maintained in an array, in the
@@ -92,7 +92,7 @@ constructor(
 ): L2AbstractInstruction
 {
 	/**
-	 * Perform this instruction, a single step of an [L2SimpleChunk].  The
+	 * Perform this instruction, a single step of an [SimpleChunk].  The
 	 * mutable [Array] of [AvailObject]s acts as a simple set of registers.
 	 * Element 0 is the current function, and the remaining elements correspond
 	 * with the continuation slots, should one need to be constructed.

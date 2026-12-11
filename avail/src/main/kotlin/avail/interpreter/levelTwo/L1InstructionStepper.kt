@@ -106,6 +106,9 @@ import avail.exceptions.VariableSetException
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.assignmentFunction
 import avail.interpreter.execution.Interpreter.Companion.log
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint.AFTER_REIFICATION_FOR_LABEL_CREATION
 import avail.interpreter.levelOne.L1Operation
 import avail.interpreter.levelOne.L1Operation.Ordinals.L1Ext_doDuplicate_ord
 import avail.interpreter.levelOne.L1Operation.Ordinals.L1Ext_doGetLiteral_ord
@@ -130,10 +133,6 @@ import avail.interpreter.levelOne.L1Operation.Ordinals.L1_doPushLocal_ord
 import avail.interpreter.levelOne.L1Operation.Ordinals.L1_doPushOuter_ord
 import avail.interpreter.levelOne.L1Operation.Ordinals.L1_doSetLocal_ord
 import avail.interpreter.levelOne.L1Operation.Ordinals.L1_doSetOuter_ord
-import avail.optimizer.DefaultL1ExecutableChunk
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint.AFTER_REIFICATION_FOR_LABEL_CREATION
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import avail.optimizer.StackReifier
 import avail.optimizer.StackReifier.AfterReification.CONTINUE_FIBER
 import avail.optimizer.StackReifier.AfterReification.SWITCH_FROM_FIBER
@@ -147,7 +146,7 @@ import java.util.regex.Pattern
 
 /**
  * This class is used to simulate the effect of level one nybblecodes during
- * execution of the [DefaultL1ExecutableChunk], on behalf of an [Interpreter].
+ * execution of the [L1Chunk], on behalf of an [Interpreter].
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  *
@@ -512,7 +511,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 								AFTER_REIFICATION_FOR_LABEL_CREATION.offset),
 							pc = pc() - 2,
 							stackp = stackp,
-							levelTwoChunk = DefaultL1Chunk,
+							levelTwoChunk = L1Chunk,
 							levelTwoOffset =
 								AFTER_REIFICATION_FOR_LABEL_CREATION.offset,
 							frameValues = frame.asList(),
@@ -526,7 +525,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 							// continuations.  Run this before continuing the L2
 							// interpreter.
 							interpreter.function = savedFunction
-							interpreter.chunk = DefaultL1Chunk
+							interpreter.chunk = L1Chunk
 							interpreter.setOffset(
 								AFTER_REIFICATION_FOR_LABEL_CREATION.offset)
 							// The push-label instruction will be retried now
@@ -700,7 +699,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 			registerDump = nil,
 			pc = pc,
 			stackp = stackp,
-			levelTwoChunk = DefaultL1Chunk,
+			levelTwoChunk = L1Chunk,
 			levelTwoOffset = DefaultEntryPoint.RESUME.offset,
 			frameValues = listOf(*frame),
 			zeroBasedStartIndex = 1)
@@ -761,7 +760,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 			nil,
 			pc,  // Right after the set-variable.
 			stackp,
-			DefaultL1Chunk,
+			L1Chunk,
 			entryPoint.offset(),
 			listOf(*frame),
 			1)
@@ -822,7 +821,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 			// The hook is ⊥-typed, so it can't return normally.
 			assert(valueOrNull === null)
 			val reifier = interpreter.currentReifier!!
-			interpreter.chunk = DefaultL1Chunk
+			interpreter.chunk = L1Chunk
 			interpreter.setOffset(savedOffset)
 			interpreter.function = savedFunction
 			savedFunction.code().setUpInstructionDecoder(instructionDecoder, pc)
@@ -894,7 +893,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 			// The hook is ⊥-typed, so it can't return normally.
 			assert(valueOrNull === null)
 			val reifier = interpreter.currentReifier!!
-			interpreter.chunk = DefaultL1Chunk
+			interpreter.chunk = L1Chunk
 			interpreter.setOffset(savedOffset)
 			interpreter.function = savedFunction
 			savedFunction.code().setUpInstructionDecoder(instructionDecoder, pc)
@@ -960,7 +959,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 				tuple(variable, value) as AvailObject)
 			val valueOrNull =
 				interpreter.invokeFunction(implicitObserveFunction)
-			interpreter.chunk = DefaultL1Chunk
+			interpreter.chunk = L1Chunk
 			interpreter.setOffset(savedOffset)
 			interpreter.function = savedFunction
 			savedFunction.code().setUpInstructionDecoder(instructionDecoder, pc)
@@ -1030,11 +1029,11 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 			return null
 		}
 		val savedFunction = interpreter.function!!
-		assert(interpreter.chunk === DefaultL1Chunk)
+		assert(interpreter.chunk === L1Chunk)
 		val savedOffset = interpreter.offset
 		val functionToInvoke = matching.bodyBlock()
 		val valueOrNull = interpreter.invokeFunction(functionToInvoke)
-		interpreter.chunk = DefaultL1Chunk
+		interpreter.chunk = L1Chunk
 		interpreter.setOffset(savedOffset)
 		interpreter.function = savedFunction
 		savedFunction.code().setUpInstructionDecoder(instructionDecoder, pc)
@@ -1112,7 +1111,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 		if (!checkOk)
 		{
 			val savedFunction = interpreter.function!!
-			assert(interpreter.chunk === DefaultL1Chunk)
+			assert(interpreter.chunk === L1Chunk)
 			val savedOffset = interpreter.offset
 			val reportedResult = newVariableWithContentType(Types.ANY(), result)
 			val argsBuffer = interpreter.argsBuffer
@@ -1125,7 +1124,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 			// Handler is ⊥-typed, so it can't return normally.
 			assert(valueOrNull === null)
 			val reifier = interpreter.currentReifier!!
-			interpreter.chunk = DefaultL1Chunk
+			interpreter.chunk = L1Chunk
 			interpreter.setOffset(savedOffset)
 			interpreter.function = savedFunction
 			savedFunction.code().setUpInstructionDecoder(instructionDecoder, pc)
@@ -1176,7 +1175,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 		val arguments = tupleFromList(interpreter.argsBuffer)
 
 		val savedFunction = interpreter.function!!
-		assert(interpreter.chunk === DefaultL1Chunk)
+		assert(interpreter.chunk === L1Chunk)
 		val savedOffset = interpreter.offset
 		interpreter.argsBuffer.run {
 			clear()
@@ -1188,7 +1187,7 @@ class L1InstructionStepper constructor(val interpreter: Interpreter)
 			interpreter.runtime.invalidMessageSendFunction())
 		// The handle is ⊥-typed, so it can't return normally.
 		assert(valueOrNull === null)
-		interpreter.chunk = DefaultL1Chunk
+		interpreter.chunk = L1Chunk
 		interpreter.setOffset(savedOffset)
 		interpreter.function = savedFunction
 		savedFunction.code().setUpInstructionDecoder(instructionDecoder, pc)

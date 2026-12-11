@@ -46,6 +46,7 @@ import avail.interpreter.levelTwo.L2JVMChunk
 import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.primitive.numbers.P_Addition
 import avail.interpreter.primitive.rawfunctions.P_PrivateForceOptimizationForTests
+import avail.optimizer.OptimizationLevel
 import avail.optimizer.OptimizationLevel.Companion.countdownResetAfterEnoughPressure
 import avail.optimizer.OptimizationLevel.Companion.pendingEmbeddingPressure
 import avail.optimizer.OptimizationLevel.Companion.reoptimizationPressureThreshold
@@ -55,6 +56,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInfo
@@ -197,7 +199,10 @@ class ReoptimizationPressureTest
 	 * A chunk that calls a callee because the callee was not yet optimized
 	 * when the chunk was built adds [pendingEmbeddingPressure] on each such
 	 * call, so after ten thousand calls it is due for reoptimization soon,
-	 * when a later optimization may embed the callee.
+	 * when a later optimization may embed the callee.  The test is skipped
+	 * when the [OptimizationLevel] countdowns are too short for the countdown
+	 * to outlast those calls on its own, as when they are lowered to drive
+	 * more code through optimization.
 	 */
 	@Test
 	fun testCallAwaitingOptimizationPressesForReoptimization()
@@ -208,7 +213,7 @@ class ReoptimizationPressureTest
 			L2Inliner.awaitsOptimization(inner),
 			"Expected inner_ not to have been optimized")
 		assertTrue(
-			(outer.startingChunk as L2JVMChunk).instructions
+			outer.finalL2Instructions
 				.filterIsInstance<L2_INVOKE>()
 				.any { call ->
 					helper.knownFunctionOf(call)?.code()?.equals(inner) == true
@@ -216,9 +221,9 @@ class ReoptimizationPressureTest
 			"Expected outer_ to call inner_")
 		val calls = reoptimizationPressureThreshold / pendingEmbeddingPressure
 		val start = outer.reoptimizationCountdown.get()
-		assertTrue(
+		assumeTrue(
 			start > calls + countdownResetAfterEnoughPressure,
-			"Expected the countdown not to run out by itself")
+			"The countdown runs out by itself at these optimization levels")
 		repeat((calls - 1).toInt()) {
 			helper.executeRawFunction(outer, listOf(fromInt(it)))
 		}

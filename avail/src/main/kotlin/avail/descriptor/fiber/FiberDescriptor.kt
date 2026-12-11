@@ -101,11 +101,10 @@ import avail.exceptions.unsupported
 import avail.interpreter.execution.AvailLoader
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.currentInterpreter
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.primitive.Primitive.Flag.CanSuspend
 import avail.io.TextInterface
 import avail.utility.isNullOr
-import org.availlang.json.JSONWriter
 import java.util.TimerTask
 import java.util.WeakHashMap
 import java.util.concurrent.ThreadPoolExecutor
@@ -114,6 +113,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.annotation.concurrent.GuardedBy
 import javax.swing.ImageIcon
+import org.availlang.json.JSONWriter
 
 /**
  * An Avail `FiberDescriptor fiber` represents an independently schedulable flow
@@ -124,7 +124,7 @@ import javax.swing.ImageIcon
  * Fibers are effectively scheduled via the [AvailRuntime]'s
  * [executor][AvailRuntime.execute], which is a [ThreadPoolExecutor]. A fiber
  * scheduled in this way runs until it acknowledges being interrupted for some
- * reason or it completes its calculation.  If it is interrupted, the [L2Chunk]
+ * reason or it completes its calculation.  If it is interrupted, the [Chunk]
  * machinery ensures the fiber first reaches a state representing a consistent
  * level one [continuation][ContinuationDescriptor] before giving up its
  * time-slice.

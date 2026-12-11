@@ -60,6 +60,7 @@ import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive2
 import avail.interpreter.primitive.PrimitiveHelper.rawPojoInvokerFunctionFromFunctionType
+import avail.interpreter.primitive.Stable
 import avail.utility.cast
 import java.lang.reflect.Constructor
 import java.lang.reflect.Modifier
@@ -76,6 +77,9 @@ import java.util.WeakHashMap
  *
  * Should the Java method raise an exception, re-raise it within Avail as a
  * pojo exception.
+ *
+ * It is [Foldable] but not [Stable], since each call creates a new raw
+ * function, and raw functions are compared by identity.
  *
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */

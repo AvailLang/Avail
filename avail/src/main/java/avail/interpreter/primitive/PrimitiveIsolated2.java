@@ -35,14 +35,14 @@ package avail.interpreter.primitive;
 import avail.descriptor.representation.A_BasicObject;
 import avail.descriptor.representation.AvailObject;
 import avail.interpreter.execution.Interpreter;
-import avail.optimizer.ExecutableChunk;
+import avail.interpreter.levelTwo.Chunk;
 import avail.optimizer.jvm.ReferencedInGeneratedCode;
 
 /**
  * An {@link Isolated} {@link Primitive} taking exactly two arguments.  It
  * implements {@link #attemptIsolated}, which needs only a {@link
  * PrimitiveContext}, instead of {@link #attempt2}, which needs an {@link
- * Interpreter}, so it can also run in a chunk's {@link ExecutableChunk#freeze
+ * Interpreter}, so it can also run in a chunk's {@link Chunk#freeze
  * freeze} method.
  *
  * <p>This class is written in Java, like {@link Primitive2}, so that a

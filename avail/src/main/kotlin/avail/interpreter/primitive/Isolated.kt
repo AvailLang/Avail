@@ -33,8 +33,8 @@
 package avail.interpreter.primitive
 
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
-import avail.optimizer.ExecutableChunk
 
 /**
  * A [Primitive] that needs nothing from the [Interpreter] running it, other
@@ -44,7 +44,7 @@ import avail.optimizer.ExecutableChunk
  * implements `attemptIsolated` instead of `attempt0` through `attemptN`.
  *
  * Only an isolated primitive may run in a chunk's
- * [freeze][ExecutableChunk.freeze] method, which has no interpreter, so only
+ * [freeze][Chunk.freeze] method, which has no interpreter, so only
  * an [L2_RUN_INFALLIBLE_PRIMITIVE] of one may be postponed into a freeze
  * subgraph.
  */

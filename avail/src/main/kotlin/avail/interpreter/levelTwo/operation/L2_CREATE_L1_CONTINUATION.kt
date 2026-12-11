@@ -32,20 +32,20 @@
 package avail.interpreter.levelTwo.operation
 
 import avail.descriptor.functions.ContinuationDescriptor.Companion.createL1CallContinuationExceptFrameMethod
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelOne.L1Chunk.DefaultEntryPoint
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.operand.L2IntImmediateOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultEntryPoint
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 import avail.optimizer.jvm.JVMTranslator
 import avail.utility.isNullOr
 
 /**
  * Create a continuation for a frame stopped at a call, that resumes only in
- * the [DefaultL1Chunk], at
+ * the [L1Chunk], at
  * [DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL].  It has no register dump and
  * no caller.  This is the continuation the L1 interpreter would have built
  * when reifying that frame.

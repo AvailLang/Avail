@@ -35,8 +35,11 @@ package avail.interpreter.primitive.hooks
 import avail.AvailRuntime.HookType.IMPLICIT_OBSERVE
 import avail.descriptor.fiber.FiberDescriptor.TraceFlag
 import avail.descriptor.functions.FunctionDescriptor
+import avail.descriptor.functions.FunctionDescriptor.Companion.createFunction
 import avail.descriptor.functions.FunctionDescriptor.Companion.createWithOuters1
+import avail.descriptor.functions.PrimitiveCompiledCodeDescriptor.Companion.newPrimitiveRawFunction
 import avail.descriptor.methods.MethodDescriptor.SpecialMethodAtom
+import avail.descriptor.numbers.IntegerDescriptor.Companion.one
 import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
@@ -45,13 +48,14 @@ import avail.descriptor.representation.AvailObject
 import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.tuples.StringDescriptor.Companion.stringFrom
+import avail.descriptor.tuples.TupleDescriptor.Companion.emptyTuple
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.mostGeneralFunctionType
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.TOP
 import avail.descriptor.types.TupleTypeDescriptor.Companion.mostGeneralTupleType
-import avail.descriptor.types.VariableTypeDescriptor.Companion.variableTypeFor
+import avail.descriptor.types.TupleTypeDescriptor.Companion.zeroOrOneOf
 import avail.descriptor.variables.VariableDescriptor
 import avail.descriptor.variables.VariableDescriptor.VariableAccessReactor
 import avail.interpreter.execution.Interpreter
@@ -62,6 +66,7 @@ import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive.Flag.HasSideEffect
 import avail.interpreter.primitive.Primitive.Flag.WritesToHiddenGlobalState
 import avail.interpreter.primitive.Primitive1
+import avail.interpreter.primitive.tuples.P_TupleAt
 import avail.utility.cast
 
 /**
@@ -92,6 +97,14 @@ object P_SetImplicitObserveFunction : Primitive1(
 		return nil
 	}
 
+	/**
+	 * A function that runs [P_TupleAt], which the wrapper applies to take the
+	 * caller out of the tuple that holds it.
+	 */
+	private val tupleAtFunction = createFunction(
+			newPrimitiveRawFunction(P_TupleAt, nil, 0), emptyTuple)
+		.makeShared()
+
 	/** The [A_RawFunction] that wraps the supplied observe function. */
 	private val rawFunction = createRawFunction()
 
@@ -121,16 +134,21 @@ object P_SetImplicitObserveFunction : Primitive1(
 				addLiteral(SpecialMethodAtom.APPLY.bundle),
 				addLiteral(TOP()))
 			write(0, L1Operation.L1_doPop)
+			// Extract the label's caller, which is always present here, from
+			// the tuple of at most one continuation that holds it.
+			write(0, L1Operation.L1_doPushLiteral, addLiteral(tupleAtFunction))
 			write(0, L1Operation.L1Ext_doPushLabel)
 			write(
 				0,
 				L1Operation.L1_doCall,
 				addLiteral(SpecialMethodAtom.CONTINUATION_CALLER.bundle),
-				addLiteral(variableTypeFor(Types.CONTINUATION())))
+				addLiteral(zeroOrOneOf(Types.CONTINUATION())))
+			write(0, L1Operation.L1_doPushLiteral, addLiteral(one))
+			write(0, L1Operation.L1_doMakeTuple, 2)
 			write(
 				0,
 				L1Operation.L1_doCall,
-				addLiteral(SpecialMethodAtom.GET_VARIABLE.bundle),
+				addLiteral(SpecialMethodAtom.APPLY.bundle),
 				addLiteral(Types.CONTINUATION()))
 			write(
 				0,

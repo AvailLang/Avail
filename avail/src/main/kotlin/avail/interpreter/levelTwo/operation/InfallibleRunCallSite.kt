@@ -52,8 +52,9 @@ import avail.optimizer.L2GeneratorInterface
  *
  * Since the run has no function, a primitive cannot invoke another function
  * or restart a frame in its place; asking to is a programming error.  Its
- * fallback is a run of the primitive itself that may not generate code in its
- * place again (see [L2_RUN_INFALLIBLE_PRIMITIVE.canExpand]).
+ * fallback is a run of the primitive itself, which by default may not
+ * generate code in its place again (see
+ * [L2_RUN_INFALLIBLE_PRIMITIVE.canExpand]).
  *
  * @property generator
  *   The generator regenerating the graph.
@@ -81,6 +82,9 @@ internal class InfallibleRunCallSite(
 	override val answerRestriction: TypeRestriction
 		get() = result.restriction()
 
+	/** A run cannot fail. */
+	override val cannotFail: Boolean get() = true
+
 	override fun useAnswer(
 		answer: L2ReadBoxedOperand,
 		calledFunction: L2ReadBoxedOperand?
@@ -91,7 +95,12 @@ internal class InfallibleRunCallSite(
 			addUnreachableCode()
 			return@run
 		}
-		move(answer.semanticValue(), result.semanticValues())
+		// The run's result promises its restriction, which the answer meets.
+		val destinations = result.semanticValues()
+		move(answer.semanticValue(), destinations)
+		currentManifest.updateRestriction(destinations.first()) {
+			intersection(result.restriction())
+		}
 		jumpTo(success)
 	}
 
@@ -104,7 +113,8 @@ internal class InfallibleRunCallSite(
 
 	override fun generateFallback(
 		arguments: List<L2ReadBoxedOperand>,
-		answerRestriction: TypeRestriction
+		answerRestriction: TypeRestriction,
+		canExpand: Boolean
 	) = generator.run {
 		+L2_RUN_INFALLIBLE_PRIMITIVE(
 			primitive,
@@ -112,9 +122,13 @@ internal class InfallibleRunCallSite(
 			boxedWrite(
 				result.semanticValues(),
 				result.restriction().intersection(answerRestriction)),
-			canExpand = false)
+			canExpand)
 		jumpTo(success)
 	}
+
+	override fun generateFailureFallback(
+		arguments: List<L2ReadBoxedOperand>
+	): Unit = error("the run of '${primitive.name}' cannot fail")
 
 	override fun generateGeneralFunctionInvocation(
 		functionToCall: L2ReadBoxedOperand,

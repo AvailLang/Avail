@@ -58,18 +58,18 @@ import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ATOM
 import avail.exceptions.AvailErrorCode.E_NO_SUCH_FIELD
 import avail.interpreter.levelTwo.operand.L2ConstantOperand
-import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
+import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.levelTwo.operation.L2_GET_OBJECT_FIELD
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
+import avail.interpreter.primitive.Stable
+import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticPrimitiveInvocation
@@ -80,7 +80,7 @@ import avail.optimizer.values.L2SemanticValue
  * [object][ObjectDescriptor].
  */
 @Suppress("unused")
-object P_GetObjectField : PrimitiveIsolated2(CanInline), Foldable
+object P_GetObjectField : PrimitiveIsolated2(CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,
@@ -151,31 +151,34 @@ object P_GetObjectField : PrimitiveIsolated2(CanInline), Foldable
 		return CallSiteCanFail
 	}
 
-	override fun L2GeneratorInterface.emitTransformedInfalliblePrimitive(
-		arguments: L2ReadBoxedVectorOperand,
-		result: L2WriteBoxedOperand)
+	/**
+	 * Where the field is a known atom and the object certainly has it, read
+	 * the field directly, or answer it outright from a known object.  A
+	 * field that may be any of several atoms is left to the primitive.
+	 */
+	override fun L2GeneratorInterface.tryToGenerateInPlace(
+		arguments: List<L2ReadBoxedOperand>,
+		argumentTypes: List<A_Type>,
+		callSite: L2CallSite
+	): Boolean
 	{
-		val (objectRead, fieldTypeRead) = arguments.elements
-		val fieldAtom = fieldTypeRead.constantOrNull
-		if (fieldAtom === null)
-		{
-			// It can't be an arbitrary atom that may or may not be a field, but
-			// it could be a choice between multiple atoms that are known to be
-			// fields of the object.  Fall back.
-			emitBasicInfalliblePrimitive(arguments, result)
-			return
-		}
+		val (objectRead, fieldTypeRead) = arguments
+		val fieldAtom = fieldTypeRead.constantOrNull ?: return false
+		if (!cannotFailAt(callSite, argumentTypes)) return false
 		objectRead.constantOrNull?.let { exactObject ->
-			val fieldValue = exactObject.fieldAt(fieldAtom)
-			moveConstant(fieldValue, result.semanticValues())
-			return
+			callSite.useConstantAnswer(exactObject.fieldAt(fieldAtom))
+			return true
 		}
-		val objectType = objectRead.type
-		assert(objectType.fieldTypeAtOrNull(fieldAtom) !== null)
+		assert(objectRead.type.fieldTypeAtOrNull(fieldAtom) !== null)
+		val fieldValue = newTemp("field value")
 		+L2_GET_OBJECT_FIELD(
 			objectRead,
 			L2ConstantOperand(fieldAtom),
-			result)
+			boxedWrite(
+				fieldValue,
+				guaranteedRestriction(null, argumentTypes)))
+		callSite.useAnswer(readBoxed(fieldValue))
+		return true
 	}
 
 	override fun propagateManifestRestrictions(

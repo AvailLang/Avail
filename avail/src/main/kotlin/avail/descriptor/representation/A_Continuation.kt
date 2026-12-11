@@ -37,9 +37,9 @@ import avail.descriptor.functions.FunctionDescriptor
 import avail.descriptor.functions.RegisterDumpDescriptor
 import avail.descriptor.representation.A_BasicObject.Companion.dispatch
 import avail.descriptor.representation.NilDescriptor.Companion.nil
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelOne.L1Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
-import avail.optimizer.DefaultL1ExecutableChunk.DefaultL1Chunk
 
 /**
  * [A_Continuation] is an interface that specifies the operations specific to
@@ -166,25 +166,25 @@ interface A_Continuation : A_BasicObject
 			dispatch { o_DeoptimizeForDebugger(it) }
 
 		/**
-		 * Answer the current [L2Chunk] to run when resuming this continuation.
-		 * Always check that the chunk is still [valid][L2Chunk.isValid],
-		 * otherwise the [DefaultL1Chunk] should be resumed instead.
+		 * Answer the current [Chunk] to run when resuming this continuation.
+		 * Always check that the chunk is still [valid][Chunk.isValid],
+		 * otherwise the [L1Chunk] should be resumed instead.
 		 *
 		 * @return
-		 *   The L2Chunk to resume if the chunk is still valid.
+		 *   The chunk to resume if the chunk is still valid.
 		 */
-		val A_Continuation.levelTwoChunk: L2Chunk
+		val A_Continuation.levelTwoChunk: Chunk
 			get() = dispatch { o_LevelTwoChunk(it) }
 
 		/**
-		 * The offset within the [L2Chunk] at which to resume level two
+		 * The offset within the [Chunk] at which to resume level two
 		 * execution when this continuation is to be resumed.  Note that the
-		 * chunk might have become invalidated, so check [L2Chunk.isValid])
+		 * chunk might have become invalidated, so check [Chunk.isValid])
 		 * before attempting to resume it.
 		 *
 		 * @return
 		 *   The index of the [L2Instruction] at which to resume level two
-		 *   execution if the [L2Chunk] is still valid.
+		 *   execution if the [Chunk] is still valid.
 		 */
 		val A_Continuation.levelTwoOffset: Int
 			get() = dispatch { o_LevelTwoOffset(it) }
@@ -238,7 +238,7 @@ interface A_Continuation : A_BasicObject
 
 		/**
 		 * Answer the [RegisterDumpDescriptor] object that was secretly stashed
-		 * inside this continuation for an [L2Chunk]'s use.
+		 * inside this continuation for an [Chunk]'s use.
 		 *
 		 * @return
 		 *   A register dump object with a [RegisterDumpDescriptor] descriptor.

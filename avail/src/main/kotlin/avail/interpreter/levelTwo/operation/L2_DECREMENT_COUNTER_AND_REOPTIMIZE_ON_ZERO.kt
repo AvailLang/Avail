@@ -37,7 +37,7 @@ import avail.descriptor.representation.A_RawFunction.Companion.reoptimizationCou
 import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
 import avail.interpreter.JavaLibrary.int
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operand.L2IntImmediateOperand
 import avail.optimizer.OptimizationLevel
@@ -45,16 +45,16 @@ import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.jvm.ReferencedInGeneratedCode
+import java.util.concurrent.atomic.AtomicLong
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Explicitly decrement the current compiled code's countdown, the
  * [reoptimizationCountdown] of its [A_RawFunction], which the generated code
  * captures as a constant.  If it reaches zero then re-optimize the code and
  * jump to its
- * [L2Chunk.offsetAfterInitialTryPrimitive], which expects the arguments to
+ * [Chunk.offsetAfterInitialTryPrimitive], which expects the arguments to
  * still be set up in the [Interpreter].
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;

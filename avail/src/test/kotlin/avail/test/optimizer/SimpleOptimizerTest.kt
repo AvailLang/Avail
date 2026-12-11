@@ -37,7 +37,9 @@ import avail.descriptor.atoms.AtomDescriptor.Companion.createAtom
 import avail.descriptor.atoms.AtomDescriptor.Companion.falseObject
 import avail.descriptor.atoms.AtomDescriptor.Companion.trueObject
 import avail.descriptor.functions.FunctionDescriptor.Companion.createFunction
+import avail.descriptor.numbers.DoubleDescriptor.Companion.fromDouble
 import avail.descriptor.numbers.InfinityDescriptor.Companion.positiveInfinity
+import avail.descriptor.numbers.IntegerDescriptor.Companion.fromBigInteger
 import avail.descriptor.numbers.IntegerDescriptor.Companion.fromInt
 import avail.descriptor.numbers.IntegerDescriptor.Companion.fromLong
 import avail.descriptor.numbers.IntegerDescriptor.Companion.negativeOne
@@ -55,8 +57,8 @@ import avail.descriptor.representation.A_Number.Companion.noFailMinusCanDestroy
 import avail.descriptor.representation.A_Number.Companion.plusCanDestroy
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
+import avail.descriptor.representation.A_RawFunction.Companion.numArgs
 import avail.descriptor.representation.A_RawFunction.Companion.numOuters
-import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
 import avail.descriptor.representation.A_Sendable.Companion.bodyBlock
 import avail.descriptor.representation.A_Sendable.Companion.bodySignature
 import avail.descriptor.representation.A_Tuple.Companion.tupleAt
@@ -65,6 +67,7 @@ import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.argsTupleType
 import avail.descriptor.representation.A_Type.Companion.instance
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
+import avail.descriptor.representation.A_Type.Companion.readType
 import avail.descriptor.representation.A_Type.Companion.typeAtIndex
 import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.A_Variable
@@ -96,11 +99,13 @@ import avail.descriptor.types.InstanceMetaDescriptor.Companion.topMeta
 import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.extendedIntegers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.extendedIntegersMeta
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i63
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.naturalNumbers
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.singleInt
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.u32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.u8
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.wholeNumbers
@@ -126,10 +131,12 @@ import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForTypes
 import avail.descriptor.types.TupleTypeDescriptor.Companion.zeroOrMoreOf
 import avail.descriptor.types.TupleTypeDescriptor.Companion.zeroOrOneOf
 import avail.descriptor.types.TypeTag
+import avail.descriptor.types.VariableTypeDescriptor.Companion.mostGeneralVariableType
 import avail.descriptor.types.VariableTypeDescriptor.Companion.variableReadWriteType
 import avail.descriptor.types.VariableTypeDescriptor.Companion.variableTypeFor
 import avail.descriptor.variables.VariableDescriptor.Companion.newVariableWithContentType
 import avail.dispatch.TypeTagDecisionStep
+import avail.interpreter.levelOne.L1Operation.L1Ext_doGetLiteral
 import avail.interpreter.levelOne.L1Operation.L1Ext_doPermute
 import avail.interpreter.levelOne.L1Operation.L1Ext_doPushLabel
 import avail.interpreter.levelOne.L1Operation.L1Ext_doSetLiteral
@@ -169,6 +176,8 @@ import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
 import avail.interpreter.levelTwo.operation.L2_RETURN
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
+import avail.interpreter.levelTwo.operation.L2_TYPE_UNION
+import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.interpreter.levelTwo.operation.NumericComparator
 import avail.interpreter.levelTwo.operation.numbers.L2_ADD_INT_TO_INT
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.BitOperation.Add
@@ -188,7 +197,6 @@ import avail.interpreter.levelTwo.operation.numbers.L2_MULTIPLY_INT_BY_INT
 import avail.interpreter.levelTwo.operation.numbers.L2_SUBTRACT_INT_MINUS_INT
 import avail.interpreter.levelTwo.operation.numbers.L2_UNBOX_INT
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_LONG_AT_NO_FAIL
-import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_SUBRANGE_NO_FAIL
 import avail.interpreter.levelTwo.operation.variables.L2_CREATE_VARIABLE
 import avail.interpreter.levelTwo.operation.variables.L2_GET_ELIDABLE_LOCAL_VARIABLE
 import avail.interpreter.levelTwo.operation.variables.L2_SET_ELIDABLE_LOCAL_VARIABLE
@@ -252,9 +260,12 @@ import avail.interpreter.primitive.types.P_IsInstanceOf
 import avail.interpreter.primitive.types.P_IsSubtypeOf
 import avail.interpreter.primitive.types.P_Satisfactions
 import avail.interpreter.primitive.types.P_Type
+import avail.interpreter.primitive.types.P_TypeIntersection
+import avail.interpreter.primitive.types.P_TypeUnion
 import avail.interpreter.primitive.variables.P_GetClearing
 import avail.interpreter.primitive.variables.P_GetValue
 import avail.interpreter.primitive.variables.P_SetValue
+import avail.interpreter.primitive.variables.P_VariableReadType
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2Generator
 import avail.optimizer.L2GeneratorInterface
@@ -266,9 +277,11 @@ import avail.optimizer.values.Frame
 import avail.optimizer.values.L2SemanticDummy
 import avail.optimizer.values.L2SemanticTemp
 import avail.optimizer.values.L2SemanticValue
+import avail.utility.notNullAnd
 import java.math.BigInteger
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -336,6 +349,9 @@ class SimpleOptimizerTest
 			"_'s⁇value type" to P_MapTypeValueType,
 			"_'s⁇value type" to P_LiteralTokenTypeValueType,
 			"_'s⁇instances" to P_Instances,
+			"_'s⁇read type" to P_VariableReadType,
+			"_∩_" to P_TypeIntersection,
+			"_∪_" to P_TypeUnion,
 			"_to_by_" to P_IntegerIntervalTuple,
 			"Invoke_with tuple_" to P_InvokeWithTuple,
 			"Cast|cast_into_else_" to P_CastIntoElse,
@@ -655,7 +671,7 @@ class SimpleOptimizerTest
 		val four = fromInt(4)
 		val seven = fromInt(7)
 		val rawFunction = helper.rawFunction(instanceType(seven)) {
-			pushLiteral(three)
+			pushLiteral(fromInt(3))
 			pushLiteral(four)
 			call("_+_", returnType!!)
 		}
@@ -717,7 +733,7 @@ class SimpleOptimizerTest
 		// Make sure the operation happens in int registers.
 		expectedInstruction?.let { isExpected ->
 			assertTrue(
-				rawFunction.startingChunk.instructions.any {
+				rawFunction.finalL2Instructions.any {
 					it is L2Instruction && isExpected(it)
 				},
 				"Expected unboxed $name on $range")
@@ -860,7 +876,7 @@ class SimpleOptimizerTest
 		}
 		helper.testOptimize(rawFunction)
 		assertTrue(
-			rawFunction.startingChunk.instructions.any {
+			rawFunction.finalL2Instructions.any {
 				it is L2_ENTER_FREEZE
 			},
 			"Expected the local's creation to be elided across the call")
@@ -1065,7 +1081,7 @@ class SimpleOptimizerTest
 	 * Answer the [L2Instruction]s of the receiver's optimized chunk.
 	 */
 	private val A_RawFunction.l2Instructions: List<L2Instruction>
-		get() = startingChunk.instructions.filterIsInstance<L2Instruction>()
+		get() = finalL2Instructions
 
 	/**
 	 * Answer whether the receiver is in the block of a freeze subgraph, which
@@ -1433,7 +1449,7 @@ class SimpleOptimizerTest
 		guaranteedCalls.forEach { call ->
 			// Follow the return edge along blocks with a single successor,
 			// which a type check would not have.
-			var block = call.ifReturn.targetBlock()
+			var block = call.ifReturnOrNull!!.targetBlock()
 			while (block.successorEdges().size == 1)
 			{
 				block = block.successorEdges().single().targetBlock()
@@ -2124,7 +2140,7 @@ class SimpleOptimizerTest
 		}
 		helper.testOptimize(rawFunction)
 		assertTrue(
-			rawFunction.startingChunk.instructions.any {
+			rawFunction.finalL2Instructions.any {
 				it is L2_TUPLE_LONG_AT_NO_FAIL
 			},
 			"Expected the element to be extracted as a long")
@@ -2156,7 +2172,7 @@ class SimpleOptimizerTest
 		}
 		helper.testOptimize(rawFunction)
 		assertTrue(
-			rawFunction.startingChunk.instructions.any {
+			rawFunction.finalL2Instructions.any {
 				it is L2Instruction && it.isBitLogicOperation(SelectBit)
 			},
 			"Expected an unboxed bit selection")
@@ -3444,19 +3460,18 @@ class SimpleOptimizerTest
 		}
 
 		helper.testOptimize(rawFunction)
-		assert(rawFunction.startingChunk.instructions
+		assert(rawFunction.finalL2Instructions
 			.none { it is L2_IMPOSSIBLE_CODE })
 	}
 
 	/**
 	 * Synchronization's "Signal_" has a block that handles a non-empty queue.
-	 * When it
-	 * invokes `queue[2..]`, a macro that resolves to `queue[2..|queue|]`, the
-	 * primitive [P_ExtractSubtuple] attempts to perform range checks before
-	 * reaching, on the happy path, an [L2_TUPLE_SUBRANGE_NO_FAIL].  During the
-	 * check, it performs a subtraction `2 - 1`, which produces 1, which was
-	 * not being placed in the same synonym as the 1 that was input to the
-	 * subtraction.
+	 * When it invokes `queue[2..]`, a macro that resolves to
+	 * `queue[2..|queue|]`, the primitive [P_ExtractSubtuple] attempts to
+	 * perform range checks before reaching, on the happy path, an
+	 * [L2_RUN_INFALLIBLE_PRIMITIVE] of itself.  During the check, it performs
+	 * a subtraction `2 - 1`, which produces 1, which was not being placed in
+	 * the same synonym as the 1 that was input to the subtraction.
 	 *
 	 * This was fixed generally at the point where a postponable instruction is
 	 * added, detecting production of a constant value and ensuring that the
@@ -4819,9 +4834,8 @@ class SimpleOptimizerTest
 		// Verify the compiled chunk contains return instructions.
 		// If the passed-check branch became unreachable, the return paths
 		// would be eliminated during dead code removal.
-		val startingChunk = rawFunction.startingChunk
 		val hasReturnInstructions =
-			startingChunk.instructions.any { it is L2_RETURN }
+			rawFunction.finalL2Instructions.any { it is L2_RETURN }
 		assertTrue(hasReturnInstructions,
 			"Compiled chunk should contain return instructions; " +
 			"if not, the passed-check branch was likely made unreachable")
@@ -4865,9 +4879,8 @@ class SimpleOptimizerTest
 
 		helper.testOptimize(rawFunction)
 
-		val startingChunk = rawFunction.startingChunk
 		val hasReturnInstructions =
-			startingChunk.instructions.any { it is L2_RETURN }
+			rawFunction.finalL2Instructions.any { it is L2_RETURN }
 		assertTrue(hasReturnInstructions,
 			"Argument version: chunk should contain return instructions")
 	}
@@ -4910,9 +4923,8 @@ class SimpleOptimizerTest
 
 		helper.testOptimize(rawFunction)
 
-		val startingChunk = rawFunction.startingChunk
 		val hasReturnInstructions =
-			startingChunk.instructions.any { it is L2_RETURN }
+			rawFunction.finalL2Instructions.any { it is L2_RETURN }
 		assertTrue(hasReturnInstructions,
 			"Outer version: chunk should contain return instructions")
 	}
@@ -5057,4 +5069,720 @@ class SimpleOptimizerTest
 		assertEquals(two, result)
 	}
 
+	/**
+	 * Optimize residue arithmetic reduced from `Write_to_` in File Iterators.
+	 * Code splitting separates the paths on which `start + newBufferSize`
+	 * fits in an `i64` from those on which it must be boxed, and division
+	 * asks to split again on its dividend being in `i63`.  A merge then
+	 * forces a constant onto one of the resulting edges, and the constant
+	 * must become live there.
+	 *
+	 * ```
+	 * [
+	 *     newBufferSize : whole number,
+	 *     start : natural number,
+	 *     alignment : natural number
+	 * |
+	 *     dividend ::= start + newBufferSize - 1;
+	 *     residue ::= dividend - alignment × (dividend ÷ alignment);
+	 *     newBufferSize - residue;
+	 * ]
+	 * ```
+	 */
+	@Test
+	fun forcedConstantOnBoxedSumEdge()
+	{
+		val rawFunction = helper.rawFunction(TOP()) {
+			argumentTypes(wholeNumbers, naturalNumbers, naturalNumbers)
+			val newBufferSize = declareName("newBufferSize")
+			val start = declareName("start")
+			val alignmentArg = declareName("alignment")
+			val dividend = createConstant(wholeNumbers)
+			assertEquals(declareName("dividend"), dividend)
+			val residue = createConstant(NUMBER())
+			assertEquals(declareName("residue"), residue)
+
+			// dividend ::= start + newBufferSize - 1;
+			L1_doPushLastLocal(start)
+			L1_doPushLocal(newBufferSize)
+			call("_+_", naturalNumbers)
+			pushLiteral(one)
+			call("_-_", wholeNumbers)
+			L1Ext_doSetLocalSlot(dividend)
+
+			// residue ::= dividend - alignment × (dividend ÷ alignment);
+			L1_doPushLocal(dividend)
+			L1_doPushLocal(alignmentArg)
+			L1_doPushLastLocal(dividend)
+			L1_doPushLastLocal(alignmentArg)
+			call("_÷_", NUMBER())
+			call("_×_", NUMBER())
+			call("_-_", NUMBER())
+			L1Ext_doSetLocalSlot(residue)
+
+			// newBufferSize - residue;
+			L1_doPushLastLocal(newBufferSize)
+			L1_doPushLastLocal(residue)
+			call("_-_", NUMBER())
+			L1_doPop()
+			pushLiteral(nil)
+		}
+		helper.testOptimize(rawFunction)
+	}
+
+	/**
+	 * Optimize the size computation of `a counting reader from_to_`, embedded
+	 * in a caller that passes constants:
+	 *
+	 * ```
+	 * Method "size from_to_" is
+	 * [
+	 *     first : integer,
+	 *     last : integer
+	 * |
+	 *     cast last - first + 1 into [n : [0..∞] | n] else [-1]
+	 * ];
+	 * [size from 1 to 10 = 10]
+	 * ```
+	 *
+	 * Once `last - first` is known to be `9`, every edge that knows it also
+	 * knows that `last - first + 1` is `10`.
+	 */
+	@Test
+	fun sizeOfConstantRangeIsConstant()
+	{
+		val nonnegative = integerRangeType(zero, true, positiveInfinity, true)
+		val identity = helper.rawFunction(nonnegative) {
+			argumentTypes(nonnegative)
+			L1_doPushLocal(1)
+		}
+		val fallback = helper.rawFunction(inclusive(-1, -1)) {
+			pushLiteral(fromInt(-1))
+		}
+		helper.defineMethod("size from_to_", integers) {
+			argumentTypes(integers, integers)
+			// :: cast last - first + 1 into [n : [0..∞] | n] else [-1]
+			L1_doPushLocal(2)
+			L1_doPushLocal(1)
+			call("_-_", integers)
+			pushLiteral(one)
+			call("_+_", integers)
+			pushLiteral(createFunction(identity, emptyTuple))
+			pushLiteral(createFunction(fallback, emptyTuple))
+			call("Cast|cast_into_else_", integers)
+		}
+		val size = helper.lookupOrCreate("size from_to_").bundleMethod
+			.definitionsTuple.single().bodyBlock().code()
+		helper.testOptimize(size)
+		val rawFunction = helper.rawFunction(booleanType) {
+			// :: size from 1 to 10 = 10
+			pushLiteral(one)
+			pushLiteral(fromInt(10))
+			call("size from_to_", integers)
+			pushLiteral(fromInt(10))
+			call("_=_", booleanType)
+		}
+		helper.testOptimize(rawFunction)
+		assertEquals(trueObject, helper.executeRawFunction(rawFunction))
+	}
+
+	/**
+	 * Optimize and run the quasi-destructive update of a tuple held in a
+	 * local:
+	 *
+	 * ```
+	 * [
+	 *     t : <natural number…|> := <1,2,3>;
+	 *     <1,5,3> = t[2] → 5
+	 * ]
+	 * ```
+	 *
+	 * Once the local is known to hold `<1,2,3>`, the update's guaranteed
+	 * type is computed from the tuple's element types, and it must say that
+	 * the second element is now `5`.  Otherwise the comparison is proven
+	 * false, and the code that answers `true` is wrongly cut away.
+	 */
+	@Test
+	fun quasiDestructiveUpdateOfConstantTuple()
+	{
+		val naturals = zeroOrMoreOf(naturalNumbers)
+		val rawFunction = helper.rawFunction(booleanType) {
+			val t = createLocal(variableTypeFor(naturals))
+			// :: t := <1,2,3>;
+			pushLiteral(tupleFromIntegerList(listOf(1, 2, 3)).makeShared())
+			L1_doSetLocal(t)
+			// :: <1,5,3> = t[2] → 5
+			pushLiteral(tupleFromIntegerList(listOf(1, 5, 3)).makeShared())
+			L1_doGetLocal(t)
+			pushLiteral(two)
+			pushLiteral(fromInt(5))
+			call("_[_]→_", naturals)
+			call("_=_", booleanType)
+		}
+		helper.testOptimize(rawFunction)
+		assertEquals(trueObject, helper.executeRawFunction(rawFunction))
+	}
+
+	/**
+	 * Optimize and run the extraction of an instance of a type whose instance
+	 * count is already known, as in `_'s⁇instance`:
+	 *
+	 * ```
+	 * [
+	 *     t : boolean's type
+	 * |
+	 *     <|t|, t's instances→tuple[1]>
+	 * ]
+	 * ```
+	 *
+	 * Once the instance count is known to be finite, the set of instances is
+	 * narrowed by its size and its element type.  Its elements are instances
+	 * of `t`, so they are booleans, not types.  Were they said to be types, an
+	 * element taken from the set could be proven not to be a boolean, and a
+	 * check that it is one would always fail.  The count is part of the
+	 * result, so that it is still known when the set of instances is narrowed.
+	 */
+	@Test
+	fun instancesOfKnownCountAreInstancesNotTypes()
+	{
+		val rawFunction = helper.rawFunction(mostGeneralTupleType) {
+			argumentTypes(instanceMeta(booleanType))
+			// :: <|t|, t's instances→tuple[1]>
+			L1_doPushLocal(1)
+			call("`|_`|", wholeNumbers)
+			L1_doPushLocal(1)
+			call("_'s⁇instances", mostGeneralSetType())
+			call("_→tuple", mostGeneralTupleType)
+			pushLiteral(one)
+			call("_[_]", booleanType)
+			L1_doMakeTuple(2)
+		}
+		helper.testOptimize(rawFunction)
+		val instancesRuns = rawFunction.l2Instructions.filter {
+			it is L2_RUN_INFALLIBLE_PRIMITIVE
+				&& it.primitive.constant === P_Instances
+		}
+		assertTrue(
+			instancesRuns.isNotEmpty(),
+			"Expected the instances to be extracted")
+		val setOfBooleans =
+			setTypeForSizesContentType(wholeNumbers, booleanType)
+		instancesRuns.forEach { run ->
+			val resultType = (run as L2_RUN_INFALLIBLE_PRIMITIVE)
+				.result.restriction().type
+			assertTrue(
+				resultType.isSubtypeOf(setOfBooleans),
+				"Expected a set of booleans, but got $resultType")
+		}
+		val result = helper.executeRawFunction(
+			rawFunction, listOf(booleanType))
+		assertTrue(
+			result.tupleAt(2).isInstanceOf(booleanType),
+			"Expected a boolean, but got $result")
+	}
+
+	/**
+	 * Optimize and run the intersection of a variable type's read type with
+	 * `any`, as in the macro `Atomically update_using_`:
+	 *
+	 * ```
+	 * [
+	 *     varType : (read any/write ⊥)'s type
+	 * |
+	 *     varType's read type ∩ any
+	 * ]
+	 * ```
+	 *
+	 * The read type is a subtype of `any`, so the intersection is proven to
+	 * be the read type itself, and the two values become synonyms.  Neither
+	 * is computed until it is needed.  An instruction that would compute the
+	 * intersection reads the read type, which is now the very value it would
+	 * produce, so producing the value must instead compute the read type from
+	 * the variable type.
+	 */
+	@Test
+	fun intersectionProvenEqualToItsArgumentIsProducedFromTheArgument()
+	{
+		val rawFunction = helper.rawFunction(anyMeta) {
+			argumentTypes(
+				instanceMeta(variableReadWriteType(Types.ANY(), bottom)))
+			// :: varType's read type ∩ any
+			L1_doPushLocal(1)
+			call("_'s⁇read type", anyMeta)
+			pushLiteral(Types.ANY())
+			call("_∩_", anyMeta)
+		}
+		helper.testOptimize(rawFunction)
+		rawFunction.l2Instructions.forEach { instruction ->
+			val written = instruction.writeOperands
+				.flatMap { it.semanticValues() }
+				.toSet()
+			instruction.readOperands.forEach { read ->
+				assertFalse(
+					read.semanticValue() in written,
+					"Instruction reads a value it produces: $instruction")
+			}
+		}
+		val readType = variableTypeFor(stringType).readType
+		val result = helper.executeRawFunction(
+			rawFunction, listOf(variableTypeFor(stringType)))
+		assertEquals(readType, result)
+	}
+
+	/**
+	 * Optimize and run the intersection of an unrestricted variable type's
+	 * read type with `any`:
+	 *
+	 * ```
+	 * [
+	 *     varType : variable's type
+	 * |
+	 *     varType's read type ∩ any
+	 * ]
+	 * ```
+	 *
+	 * The read type may be `⊤`, and `⊤ ∩ any` is `any`, so the intersection
+	 * is not the read type.  That every possible read type is an *instance*
+	 * of `any` says nothing about whether it is a *subtype* of `any`.
+	 */
+	@Test
+	fun intersectionOfTopWithAnyIsAny()
+	{
+		val rawFunction = helper.rawFunction(anyMeta) {
+			argumentTypes(instanceMeta(mostGeneralVariableType))
+			// :: varType's read type ∩ any
+			L1_doPushLocal(1)
+			call("_'s⁇read type", topMeta)
+			pushLiteral(Types.ANY())
+			call("_∩_", anyMeta)
+		}
+		helper.testOptimize(rawFunction)
+		assertEquals(TOP(), mostGeneralVariableType.readType)
+		val result = helper.executeRawFunction(
+			rawFunction, listOf(mostGeneralVariableType))
+		assertEquals(Types.ANY(), result)
+	}
+
+	/**
+	 * Optimize and run the unions of an unrestricted type with `⊤` and with
+	 * `⊥`:
+	 *
+	 * ```
+	 * [
+	 *     t : type
+	 * |
+	 *     <t ∪ ⊤, t ∪ ⊥>
+	 * ]
+	 * ```
+	 *
+	 * Every type is a subtype of `⊤`, so `t ∪ ⊤` is `⊤`, and `t ∪ ⊥` is `t`.
+	 * Both are known without computing a union.
+	 */
+	@Test
+	fun unionWithTopIsTopAndWithBottomIsItself()
+	{
+		val rawFunction = helper.rawFunction(mostGeneralTupleType) {
+			argumentTypes(topMeta)
+			// :: <t ∪ ⊤, t ∪ ⊥>
+			L1_doPushLocal(1)
+			pushLiteral(TOP())
+			call("_∪_", topMeta)
+			L1_doPushLocal(1)
+			pushLiteral(bottom)
+			call("_∪_", topMeta)
+			L1_doMakeTuple(2)
+		}
+		helper.testOptimize(rawFunction)
+		assertTrue(
+			rawFunction.l2Instructions.none { it is L2_TYPE_UNION },
+			"Expected no union to be computed")
+		val result =
+			helper.executeRawFunction(rawFunction, listOf(integers))
+		assertEquals(tuple(TOP(), integers), result)
+	}
+
+	/**
+	 * Optimize and run the union of an unrestricted type with `any`:
+	 *
+	 * ```
+	 * [
+	 *     t : type
+	 * |
+	 *     t ∪ any
+	 * ]
+	 * ```
+	 *
+	 * The type may be `⊤`, which is not a subtype of `any`, so the union is
+	 * neither argument in general: `⊤ ∪ any` is `⊤`, but `integer ∪ any` is
+	 * `any`.  That every possible type is an *instance* of `any` says
+	 * nothing about whether it is a *subtype* of `any`.
+	 */
+	@Test
+	fun unionOfUnrestrictedTypeWithAnyIsComputed()
+	{
+		val rawFunction = helper.rawFunction(topMeta) {
+			argumentTypes(topMeta)
+			// :: t ∪ any
+			L1_doPushLocal(1)
+			pushLiteral(Types.ANY())
+			call("_∪_", topMeta)
+		}
+		helper.testOptimize(rawFunction)
+		assertEquals(
+			TOP(), helper.executeRawFunction(rawFunction, listOf(TOP())))
+		assertEquals(
+			Types.ANY(),
+			helper.executeRawFunction(rawFunction, listOf(integers)))
+	}
+
+	/**
+	 * Optimize and run the extraction of the instance of a metatype, as in
+	 * `_'s⁇instance` applied to a reader type's element type:
+	 *
+	 * ```
+	 * [
+	 *     t : (any's type)'s type
+	 * |
+	 *     <|t|, t's instances→tuple[1]>
+	 * ]
+	 * ```
+	 *
+	 * The argument is the metatype of some type `E`, whose sole instance is
+	 * `E` itself.
+	 */
+	@Test
+	fun instanceOfAMetatypeIsItsType()
+	{
+		val rawFunction = helper.rawFunction(mostGeneralTupleType) {
+			argumentTypes(instanceMeta(anyMeta))
+			// :: <|t|, t's instances→tuple[1]>
+			L1_doPushLocal(1)
+			call("`|_`|", wholeNumbers)
+			L1_doPushLocal(1)
+			call("_'s⁇instances", mostGeneralSetType())
+			call("_→tuple", mostGeneralTupleType)
+			pushLiteral(one)
+			call("_[_]", anyMeta)
+			L1_doMakeTuple(2)
+		}
+		helper.testOptimize(rawFunction)
+		val result = helper.executeRawFunction(
+			rawFunction, listOf(instanceMeta(integers)))
+		assertEquals(tuple(one, integers), result)
+	}
+
+	/**
+	 * Optimize a tuple subscript whose bounds cannot be proven:
+	 *
+	 * ```
+	 * [
+	 *     t : tuple,
+	 *     i : integer
+	 * |
+	 *     t[i]
+	 * ]
+	 * ```
+	 *
+	 * Where the bounds check fails, the primitive is known to fail, and since
+	 * it is foldable, it fails the same way when the function is invoked
+	 * there.  The function's code for a failed primitive cannot return, so
+	 * neither can the invocation, which has no result and no return edge.
+	 */
+	@Test
+	fun failedTupleSubscriptDoesNotReturn()
+	{
+		val rawFunction = helper.rawFunction(Types.ANY()) {
+			argumentTypes(mostGeneralTupleType, integers)
+			// :: t[i]
+			L1_doPushLocal(1)
+			L1_doPushLocal(2)
+			call("_[_]", Types.ANY())
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		val fallbacks = instructions
+			.filterIsInstance<L2_INVOKE>()
+			.filter { !it.canExpand.constant }
+		assertTrue(
+			fallbacks.isNotEmpty(),
+			"Expected the failed bounds check to invoke the function")
+		fallbacks.forEach { invoke ->
+			assertFalse(
+				invoke.canReturn || invoke.result.elements.isNotEmpty(),
+				"Expected no return from $invoke")
+		}
+		val tuple = tupleFromIntegerList(listOf(10, 20, 30))
+		assertEquals(
+			fromInt(20),
+			helper.executeRawFunction(rawFunction, listOf(tuple, two)))
+	}
+
+	/**
+	 * A frame embedded from a closure is reified with the closure as its
+	 * function, so its reification paths make the closure again from its
+	 * outers, and an outer read in the frame is the outer's own value:
+	 *
+	 * ```
+	 * [k : [2..3] |
+	 * 	invoke [If k = 2 then [g()] else [h()]] with <>
+	 * ]
+	 * ```
+	 *
+	 * The test of `k = 2` makes `k` the constant 2 on one branch and 3 on
+	 * the other, so neither branch holds it in a register.  Each branch calls
+	 * a function that may reify, and their reification paths merge before
+	 * the embedded frame is reified.  At that merge, `k` is no longer a
+	 * constant, so it must arrive in a register.  It must not be left to be
+	 * produced from the closure as its outer, since the closure is itself
+	 * produced from `k`.
+	 */
+	@Test
+	fun outerOfEmbeddedClosureIsNotProducedFromTheClosure()
+	{
+		val choices = inclusive(2, 3)
+		val thenBlock = helper.rawFunction(TOP()) {
+			callNewDummy("g", emptyList(), TOP())
+		}
+		val elseBlock = helper.rawFunction(TOP()) {
+			callNewDummy("h", emptyList(), TOP())
+		}
+		val block = helper.rawFunction(booleanType) {
+			val k = createOuter(choices)
+			// :: If k = 2 then [g()] else [h()]
+			L1_doPushOuter(k)
+			pushLiteral(two)
+			call("_=_", booleanType)
+			L1_doClose(0, addLiteral(thenBlock))
+			L1_doClose(0, addLiteral(elseBlock))
+			call("If_then_else_", booleanType)
+			L1_doPop()
+			// :: k = 2
+			L1_doPushOuter(k)
+			pushLiteral(two)
+			call("_=_", booleanType)
+		}
+		val twoBlock = helper.rawFunction(singleInt(2)) {
+			primitive = P_PushConstant
+			pushLiteral(two)
+		}
+		val threeBlock = helper.rawFunction(singleInt(3)) {
+			primitive = P_PushConstant
+			pushLiteral(fromInt(3))
+		}
+		val rawFunction = helper.rawFunction(booleanType) {
+			val c = createConstant(booleanType)
+			val k = createConstant(choices)
+			// :: c ::= pick();
+			callNewDummy("pick", emptyList(), booleanType)
+			L1Ext_doSetLocalSlot(c)
+			// :: k ::= If c then [2] else [3];
+			L1_doPushLastLocal(c)
+			L1_doClose(0, addLiteral(twoBlock))
+			L1_doClose(0, addLiteral(threeBlock))
+			call("If_then_else_", choices)
+			L1Ext_doSetLocalSlot(k)
+			// :: invoke [If k = 2 then [g()] else [h()]] with <>
+			L1_doPushLastLocal(k)
+			L1_doClose(1, addLiteral(block))
+			pushLiteral(emptyTuple)
+			call("Invoke_with tuple_", booleanType)
+		}
+		// Optimize the block before its caller, so that it can be embedded.
+		// The branches stay invocations within it, which share the
+		// reification path of its call of "If_then_else_".
+		helper.testOptimize(block)
+		helper.testOptimize(rawFunction)
+		// The block's frame was embedded, so its closure is made only where
+		// that frame is reified.
+		val instructions = rawFunction.l2Instructions
+		assertTrue(
+			instructions.any {
+				it is L2_RUN_INFALLIBLE_PRIMITIVE
+					&& it.primitive.constant === P_CloseFunction
+					&& it.arguments.elements[0].semanticValue().constant
+						.notNullAnd { equals(block) }
+			},
+			"Expected the embedded frame's closure to be made: $instructions")
+	}
+
+	/**
+	 * An invocation whose primitive is known to fail cannot return, since
+	 * the function's code for a failed primitive cannot return.  It may still
+	 * reify, as when that code raises an exception, so its frame is still
+	 * captured as a continuation.  But nothing can return into that
+	 * continuation either, so resuming it leads only to unreachable code,
+	 * immediately after the entry point:
+	 *
+	 * ```
+	 * [
+	 *     t : tuple,
+	 *     i : integer
+	 * |
+	 *     t[i]
+	 * ]
+	 * ```
+	 */
+	@Test
+	fun failedTupleSubscriptCannotBeReturnedInto()
+	{
+		val rawFunction = helper.rawFunction(Types.ANY()) {
+			argumentTypes(mostGeneralTupleType, integers)
+			// :: t[i]
+			L1_doPushLocal(1)
+			L1_doPushLocal(2)
+			call("_[_]", Types.ANY())
+		}
+		helper.testOptimize(rawFunction)
+		val fallbacks = rawFunction.l2Instructions
+			.filterIsInstance<L2_INVOKE>()
+			.filter { !it.canExpand.constant }
+		assertTrue(
+			fallbacks.isNotEmpty(),
+			"Expected the failed bounds check to invoke the function")
+		fallbacks.forEach { invoke ->
+			val reification = invoke.ifReification.targetBlock()
+			val save = reification.instructions()
+				.filterIsInstance<L2_SAVE_ALL_AND_PC_TO_INT>()
+				.single()
+			val resume = save.reference.targetBlock().instructions()
+			assertTrue(
+				resume.size >= 2
+					&& resume[0].isEntryPoint
+					&& resume[1] is L2_UNREACHABLE_CODE,
+				"Expected no return into the reified frame of $invoke, but " +
+					"it resumes with $resume")
+		}
+	}
+
+	/**
+	 * Dividing by zero fails only for an integer dividend.  A floating point
+	 * dividend divided by zero is infinite, or not a number, so a call of
+	 * division with a divisor of zero can return:
+	 *
+	 * ```
+	 * [d : double | d ÷ 0]
+	 * ```
+	 *
+	 * Were division claimed to fail whatever the dividend, the call would be
+	 * taken to answer nothing, and generated as unable to return.
+	 */
+	@Test
+	fun doubleDividedByZeroReturns()
+	{
+		val rawFunction = helper.rawFunction(Types.NUMBER()) {
+			argumentTypes(Types.DOUBLE())
+			// :: d ÷ 0
+			L1_doPushLocal(1)
+			pushLiteral(zero)
+			call("_÷_", Types.NUMBER())
+		}
+		helper.testOptimize(rawFunction)
+		assertEquals(
+			fromDouble(Double.POSITIVE_INFINITY),
+			helper.executeRawFunction(rawFunction, listOf(fromDouble(1.0))))
+	}
+
+	/**
+	 * Adding zero to an extended integer answers it unchanged, even where the
+	 * addition as a whole might fail, as `∞ + -∞` does:
+	 *
+	 * ```
+	 * [x : extended integer | x + 0]
+	 * ```
+	 *
+	 * The identity holds whenever the call succeeds, and with zero as an
+	 * argument it cannot fail, so the call is replaced by its first argument
+	 * outright, with neither an invocation nor a run of the addition left.
+	 */
+	@Test
+	fun extendedIntegerPlusZeroIsItself()
+	{
+		val rawFunction = helper.rawFunction(extendedIntegers) {
+			argumentTypes(extendedIntegers)
+			// :: x + 0
+			L1_doPushLocal(1)
+			pushLiteral(zero)
+			call("_+_", extendedIntegers)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.finalL2Instructions
+		assertTrue(
+			instructions.none {
+				it is L2_INVOKE || it is L2_RUN_INFALLIBLE_PRIMITIVE
+			},
+			"Expected no addition to remain")
+		listOf(positiveInfinity, fromInt(-5)).forEach { x ->
+			assertEquals(x, helper.executeRawFunction(rawFunction, listOf(x)))
+		}
+	}
+
+	/**
+	 * The exclusive or of an integer with itself is zero, without computing
+	 * it:
+	 *
+	 * ```
+	 * [x : integer | x bit⊕ x]
+	 * ```
+	 */
+	@Test
+	fun bitwiseXorWithItselfIsZero()
+	{
+		val rawFunction = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			// :: x bit⊕ x
+			L1_doPushLocal(1)
+			L1_doPushLocal(1)
+			call("_bit⊕_", integers)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.finalL2Instructions
+		assertTrue(
+			instructions.none {
+				it is L2_INVOKE
+					|| it is L2_RUN_INFALLIBLE_PRIMITIVE
+					|| it.isBitLogicOperation(Xor)
+			},
+			"Expected no exclusive or to remain")
+		assertEquals(
+			zero,
+			helper.executeRawFunction(rawFunction, listOf(fromLong(1L shl 40))))
+	}
+
+	/**
+	 * A nonnegative value that fits in a long, masked by a nonnegative
+	 * constant too large for one, is masked in unboxed form by the constant's
+	 * low 63 bits, which leaves the answer unchanged:
+	 *
+	 * ```
+	 * [x : [0..2^63) | x bit∧ (2^64 + 5)]
+	 * ```
+	 */
+	@Test
+	fun bitwiseAndWithHugeMaskIsUnboxed()
+	{
+		val mask =
+			fromBigInteger(BigInteger.TWO.pow(64) + BigInteger.valueOf(5))
+		val rawFunction = helper.rawFunction(integers) {
+			argumentTypes(i63)
+			// :: x bit∧ (2^64 + 5)
+			L1_doPushLocal(1)
+			pushLiteral(mask)
+			call("_bit∧_", integers)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.finalL2Instructions
+		assertTrue(
+			instructions.none {
+				it is L2_INVOKE || it is L2_RUN_INFALLIBLE_PRIMITIVE
+			},
+			"Expected no boxed bitwise and to remain")
+		assertTrue(
+			instructions.any { it.isBitLogicOperation(And) },
+			"Expected an unboxed bitwise and")
+		listOf(0L, 5L, 7L, Long.MAX_VALUE).forEach { x ->
+			assertEquals(
+				fromLong(x and 5L),
+				helper.executeRawFunction(rawFunction, listOf(fromLong(x))))
+		}
+	}
 }

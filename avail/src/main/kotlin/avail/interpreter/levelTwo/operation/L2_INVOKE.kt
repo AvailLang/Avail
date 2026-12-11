@@ -47,13 +47,13 @@ import avail.descriptor.representation.AvailObject
 import avail.descriptor.sets.SetDescriptor.Companion.toSet
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.mostGeneralFunctionType
 import avail.interpreter.execution.Interpreter
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.HiddenVariable
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_FUNCTION
 import avail.interpreter.levelTwo.HiddenVariable.GLOBAL_STATE
 import avail.interpreter.levelTwo.HiddenVariable.LATEST_RETURN_VALUE
 import avail.interpreter.levelTwo.HiddenVariable.STACK_REIFIER
-import avail.interpreter.levelTwo.L2Chunk
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.OFF_RAMP
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.SUCCESS
 import avail.interpreter.levelTwo.L2OperandType
@@ -62,11 +62,14 @@ import avail.interpreter.levelTwo.ReadsHiddenVariable
 import avail.interpreter.levelTwo.WritesHiddenVariable
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
 import avail.interpreter.levelTwo.operand.L2PcOperand
+import avail.interpreter.levelTwo.operand.L2PcVectorOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
+import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE.Companion.throwUnreachableCodeExceptionMethod
+import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE.UnreachableCodeException
 import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
@@ -74,7 +77,6 @@ import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
 import avail.interpreter.primitive.Primitive.Flag
 import avail.interpreter.primitive.functions.P_CloseFunction
-import avail.optimizer.ExecutableChunk
 import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition
@@ -87,6 +89,7 @@ import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.jvm.ReferencedInGeneratedCode
+import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.reoptimizer.L2Inliner
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
@@ -134,7 +137,8 @@ import org.objectweb.asm.Type
  *   primitive already declined there, and asking it again at each
  *   regeneration would nest another copy of its code each time.
  * @property result
- *   Where to write the value it returns.
+ *   Either empty, if the call cannot return, or a single write of the value
+ *   it returns.
  * @property returningFunction
  *   Either empty, or a single write of the function that returned the
  *   [result], which is where a failed check of the result's type puts the
@@ -142,7 +146,11 @@ import org.objectweb.asm.Type
  *   function need not be the one that returns, since a function can replace
  *   its own continuation, so it is read from the interpreter after the return.
  * @property ifReturn
- *   Where to continue after a normal return.
+ *   Either empty, if the call cannot return, or the single edge along which
+ *   to continue after a normal return.  A call that cannot return may still
+ *   reify, but nothing can be returned into the continuation that captures
+ *   its frame either, so the manifests of its edges are
+ *   [doomed][L2ValueManifest.isDoomed].
  * @property ifReification
  *   Where to continue if the stack is reified during the call.
  */
@@ -162,13 +170,34 @@ class L2_INVOKE(
 	var calledFunction: L2ReadBoxedOperand,
 	var arguments: L2ReadBoxedVectorOperand,
 	var canExpand: L2ArbitraryConstantOperand<Boolean>,
-	@On(SUCCESS) var result: L2WriteBoxedOperand,
+	@On(SUCCESS) var result: L2WriteBoxedVectorOperand,
 	@On(SUCCESS) var returningFunction: L2WriteBoxedVectorOperand,
-	@On(SUCCESS) var ifReturn: L2PcOperand,
+	@On(SUCCESS) var ifReturn: L2PcVectorOperand,
 	@On(OFF_RAMP) var ifReification: L2PcOperand
 ): L2ControlFlowInstruction()
 {
 	override val hasSideEffect get() = true
+
+	/** Whether the call can return, which is when it has an [ifReturn]. */
+	val canReturn: Boolean get() = ifReturn.edges.isNotEmpty()
+
+	/** The write of the returned value, or `null` if it cannot return. */
+	val resultOrNull: L2WriteBoxedOperand?
+		get() = result.elements.singleOrNull()
+
+	/** The edge for a normal return, or `null` if it cannot return. */
+	val ifReturnOrNull: L2PcOperand? get() = ifReturn.edges.singleOrNull()
+
+	/**
+	 * Where the call cannot return, mark the manifest
+	 * [doomed][L2ValueManifest.isDoomed] before the edges copy it, since no
+	 * value can be returned into this frame along either of them.
+	 */
+	override fun instructionWasAdded(manifest: L2ValueManifest)
+	{
+		if (!canReturn) manifest.isDoomed = true
+		super.instructionWasAdded(manifest)
+	}
 
 	/**
 	 * Only the reification path decides whether the call can be made, since
@@ -267,7 +296,7 @@ class L2_INVOKE(
 		edge: L2PcOperand,
 		conditions: Set<L2SplitCondition>
 	): Set<L2SplitCondition> = basicBlock().postPhiData!!.run {
-		if (edge !== ifReturn) return emptySet()
+		if (edge !== ifReturnOrNull) return emptySet()
 		val functionType = calledFunction.type
 		if (!functionType.isEnumeration) return emptySet()
 		val argumentTypes = arguments.elements.map { it.type }
@@ -275,7 +304,7 @@ class L2_INVOKE(
 			function: A_Function ->
 			restrictionForType(guaranteedResultType(function, argumentTypes))
 		}
-		val resultValues = result.semanticValues()
+		val resultValues = resultOrNull!!.semanticValues()
 		conditions.filterTo(mutableSetOf()) { condition ->
 			val required = condition.restrictionRequiredOf(resultValues)
 			required !== null
@@ -287,20 +316,22 @@ class L2_INVOKE(
 	 * This is rewritten whenever its function is known to run code with a
 	 * [Primitive], which may be folded or run directly even if it cannot
 	 * [expand][canExpand], or is known exactly and guarantees a narrower
-	 * result than the [result] promises (see [emitTransformedInstruction]).
+	 * result than the [result] promises, or none at all (see
+	 * [emitTransformedInstruction]).
 	 */
 	override fun PostPhiData.rewritesWhenRegenerated(): Boolean
 	{
 		val function: A_Function? = calledFunction.constantOrNull
 		val rawFunction = function?.code()
 			?: P_CloseFunction.rawFunctionIn(
-				ifReturn.manifest(), calledFunction.semanticValue())
+				ifReification.manifest(), calledFunction.semanticValue())
 		if (rawFunction?.codePrimitive() !== null) return true
 		function ?: return false
+		val write = resultOrNull ?: return false
 		val guaranteed = guaranteedResultType(
 			function, arguments.elements.map { it.type })
-		return !guaranteed.isVacuousType
-			&& !result.restriction().containedByType(guaranteed)
+		return guaranteed.isVacuousType
+			|| !write.restriction().containedByType(guaranteed)
 	}
 
 	/**
@@ -318,7 +349,11 @@ class L2_INVOKE(
 	 * [result] to what it guarantees for these arguments (see
 	 * [guaranteedResultType]).  The call may have been of any of several
 	 * functions, promising only what they all guarantee, until code splitting
-	 * separated the paths that call each.
+	 * separated the paths that call each.  If it guarantees no result at all,
+	 * the call cannot return, and loses its [result] and [ifReturn].  A call
+	 * that already cannot return may still have code generated in its place,
+	 * such as a restart that becomes a jump, but any answer produced there is
+	 * unreachable.
 	 */
 	override fun L2GeneratorInterface.emitTransformedInstruction()
 	{
@@ -331,9 +366,9 @@ class L2_INVOKE(
 			val callSite = RewrittenCallSite(
 				this,
 				calledFunction,
-				result,
+				resultOrNull,
 				returningFunction,
-				ifReturn
+				ifReturnOrNull
 			) { edgeTo(ifReification.targetBlock()) }
 			if (tryToGeneratePrimitiveInPlace(
 					calledFunction,
@@ -346,29 +381,40 @@ class L2_INVOKE(
 				return
 			}
 		}
-		if (function === null)
+		val write = resultOrNull
+		if (function === null || write === null)
 		{
 			+this@L2_INVOKE
 			return
 		}
 		val guaranteed = guaranteedResultType(
 			function, arguments.elements.map { it.type })
-		val promised = result.restriction()
-		if (guaranteed.isVacuousType || promised.containedByType(guaranteed))
+		val promised = write.restriction()
+		when
 		{
-			+this@L2_INVOKE
-			return
+			// The function cannot return here, so neither can the call.
+			guaranteed.isVacuousType -> +L2_INVOKE(
+				calledFunction,
+				arguments,
+				canExpand,
+				L2WriteBoxedVectorOperand(emptyList()),
+				L2WriteBoxedVectorOperand(emptyList()),
+				L2PcVectorOperand(emptyList()),
+				ifReification)
+			promised.containedByType(guaranteed) -> +this@L2_INVOKE
+			else -> +L2_INVOKE(
+				calledFunction,
+				arguments,
+				canExpand,
+				L2WriteBoxedVectorOperand(
+					listOf(
+						boxedWrite(
+							write.semanticValues(),
+							promised.intersectionWithType(guaranteed)))),
+				returningFunction,
+				ifReturn,
+				ifReification)
 		}
-		+L2_INVOKE(
-			calledFunction,
-			arguments,
-			canExpand,
-			boxedWrite(
-				result.semanticValues(),
-				promised.intersectionWithType(guaranteed)),
-			returningFunction,
-			ifReturn,
-			ifReification)
 	}
 
 	override fun StringBuilder.appendToWithWarnings(
@@ -378,7 +424,7 @@ class L2_INVOKE(
 	{
 		renderPreamble()
 		append(' ')
-		append(result.registerString())
+		append(resultOrNull?.registerString() ?: "(cannot return)")
 		append(" ← ")
 		append(calledFunction.registerString())
 		append("(")
@@ -432,9 +478,9 @@ class L2_INVOKE(
 		// :: interpreter, callingChunk, callingFn, interpreter, calledFn
 		generatePushArgumentsAndInvoke(
 			arguments.elements,
-			result,
+			resultOrNull,
 			returningFunction,
-			ifReturn,
+			ifReturnOrNull,
 			ifReification)
 	}
 
@@ -453,7 +499,7 @@ class L2_INVOKE(
 		@JvmStatic
 		fun addPendingEmbeddingPressure(interpreter: Interpreter)
 		{
-			interpreter.chunk!!.code!!
+			interpreter.chunk!!.code
 				.addReoptimizationPressure(pendingEmbeddingPressure)
 		}
 
@@ -561,7 +607,7 @@ class L2_INVOKE(
 
 		/**
 		 * Generate code to push the arguments and invoke.  This expects the
-		 * stack to already contain the [Interpreter], the calling [L2Chunk],
+		 * stack to already contain the [Interpreter], the calling [Chunk],
 		 * the calling [A_Function], another occurrence of the [Interpreter],
 		 * and the function to call.
 		 *
@@ -571,20 +617,22 @@ class L2_INVOKE(
 		 *   The [List] of [L2ReadBoxedOperand] arguments.
 		 * @param result
 		 *   Where to write the return result if the call returns without
-		 *   reification.
+		 *   reification, or `null` if it cannot return.
 		 * @param returningFunction
 		 *   Either empty, or a single write of the function that returned, read
 		 *   from the interpreter after a return without reification.
 		 * @param onNormalReturn
-		 *   Where to jump if the call completes.
+		 *   Where to jump if the call completes, or `null` if it cannot
+		 *   return, in which case a return throws an
+		 *   [UnreachableCodeException].
 		 * @param onReification
 		 *   Where to jump if reification is requested during the call.
 		 */
 		fun JVMTranslator.generatePushArgumentsAndInvoke(
 			argsRegsList: List<L2ReadBoxedOperand>,
-			result: L2WriteBoxedOperand,
+			result: L2WriteBoxedOperand?,
 			returningFunction: L2WriteBoxedVectorOperand,
-			onNormalReturn: L2PcOperand,
+			onNormalReturn: L2PcOperand?,
 			onReification: L2PcOperand)
 		{
 			// Caller set up:
@@ -602,12 +650,12 @@ class L2_INVOKE(
 				// :: interp, callingChunk, callingFn,  interp, fn, argsArray
 				generateCall(Interpreter.preinvokeMethod)
 			}
-			// :: interpreter, callingChunk, callingFn, executableChunk
+			// :: interpreter, callingChunk, callingFn, calleeChunk
 			loadInterpreter()
-			// :: interpreter, callingChunk, callingFn, executableChunk, interp
+			// :: interpreter, callingChunk, callingFn, calleeChunk, interp
 			intConstant(0)
-			// :: interp, callingChunk, callingFn, executableChunk, interp, 0
-			generateCall(ExecutableChunk.runChunkMethod)
+			// :: interp, callingChunk, callingFn, calleeChunk, interp, 0
+			generateCall(Chunk.runChunkMethod)
 			// :: interpreter, callingChunk, callingFn, valueOrNull
 			generateCall(Interpreter.postinvokeMethod)
 			// :: valueOrNull
@@ -616,18 +664,29 @@ class L2_INVOKE(
 			val isReification = Label()
 			method.visitJumpInsn(Opcodes.IFNULL, isReification)
 			// :: value
-			store(result.register())
-			// ::
-			returningFunction.elements.forEach { write ->
-				// :: returningFunction = interpreter.returningFunction;
-				loadInterpreter()
-				load(Interpreter.returningFunctionField)
-				method.visitTypeInsn(
-					Opcodes.CHECKCAST,
-					Type.getInternalName(AvailObject::class.java))
-				store(write.register())
+			if (result === null || onNormalReturn === null)
+			{
+				// The VM guarantees that the call cannot return.
+				method.visitInsn(Opcodes.POP)
+				// :: throw throwUnreachableCodeException();
+				generateCall(throwUnreachableCodeExceptionMethod)
+				method.visitInsn(Opcodes.ATHROW)
 			}
-			jump(onNormalReturn)
+			else
+			{
+				store(result.register())
+				// ::
+				returningFunction.elements.forEach { write ->
+					// :: returningFunction = interpreter.returningFunction;
+					loadInterpreter()
+					load(Interpreter.returningFunctionField)
+					method.visitTypeInsn(
+						Opcodes.CHECKCAST,
+						Type.getInternalName(AvailObject::class.java))
+					store(write.register())
+				}
+				jump(onNormalReturn)
+			}
 
 			method.visitLabel(isReification)
 			// :: [null]

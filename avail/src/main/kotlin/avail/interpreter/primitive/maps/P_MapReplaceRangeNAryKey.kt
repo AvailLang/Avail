@@ -55,10 +55,10 @@ import avail.exceptions.AvailErrorCode.E_KEY_NOT_FOUND
 import avail.exceptions.AvailErrorCode.E_NEGATIVE_SIZE
 import avail.exceptions.AvailErrorCode.E_SUBSCRIPT_OUT_OF_BOUNDS
 import avail.exceptions.AvailException
-import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolatedN
+import avail.interpreter.primitive.Stable
 
 /**
  * **Primitive:** Replace the range of values in a tuple inside a top level map
@@ -68,7 +68,7 @@ import avail.interpreter.primitive.PrimitiveIsolatedN
  * @author Richard Arriaga &lt;rich@availlang.org&gt;
  */
 @Suppress("unused")
-object P_MapReplaceRangeNAryKey : PrimitiveIsolatedN(5, CanInline), Foldable
+object P_MapReplaceRangeNAryKey : PrimitiveIsolatedN(5, CanInline), Stable
 {
 	override fun attemptIsolated(
 		context: PrimitiveContext,

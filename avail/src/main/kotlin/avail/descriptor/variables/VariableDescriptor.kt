@@ -89,15 +89,15 @@ import avail.exceptions.AvailException
 import avail.exceptions.VariableGetException
 import avail.exceptions.VariableSetException
 import avail.interpreter.execution.Interpreter
-import avail.interpreter.levelTwo.L2Chunk
+import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.primitive.variables.P_SetValue
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.ReferencedInGeneratedCode
 import avail.serialization.SerializerOperation
 import avail.utility.ifZero
-import org.availlang.json.JSONWriter
 import java.util.concurrent.atomic.AtomicReference
+import org.availlang.json.JSONWriter
 
 /**
  * My [object&#32;instances][AvailObject] are variables which can hold any
@@ -586,7 +586,7 @@ open class VariableDescriptor protected constructor(
 		self[VALUE] = nil
 	}
 
-	override fun o_AddDependentChunk(self: AvailObject, chunk: L2Chunk)
+	override fun o_AddDependentChunk(self: AvailObject, chunk: Chunk)
 	{
 		assert(!isShared)
 		val sharedVariable: A_Variable = self.makeShared()
@@ -594,7 +594,7 @@ open class VariableDescriptor protected constructor(
 		self.becomeIndirectionTo(sharedVariable)
 	}
 
-	override fun o_RemoveDependentChunk(self: AvailObject, chunk: L2Chunk)
+	override fun o_RemoveDependentChunk(self: AvailObject, chunk: Chunk)
 	{
 		assert(!isShared)
 		throw AssertionError("Chunk removed but not added!")
