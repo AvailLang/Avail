@@ -59,6 +59,7 @@ import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i63
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.u32
@@ -146,23 +147,22 @@ object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Stable
 	override fun L2GeneratorInterface.readAsTwoInts(
 		semanticValue1: L2SemanticValue,
 		semanticValue2: L2SemanticValue,
-		onFailure: L2BasicBlock,
-		range: A_Type
+		onFailure: L2BasicBlock
 	): Pair<L2ReadIntOperand, L2ReadIntOperand>?
 	{
-		readTwoInts(semanticValue1, semanticValue2, onFailure, range)
+		readTwoInts(semanticValue1, semanticValue2, onFailure, i64)
 			?.let { return it }
 		val type1 = restrictionFor(semanticValue1).type
 		val type2 = restrictionFor(semanticValue2).type
-		// Special case.  If type1 is a non-negative value in the range, it has
-		// no bits at or above the range's sign bit.  So if type2 is any integer
-		// constant, we can pre-mask it with the range's upper bound and use
-		// that constant as an int argument instead.
-		val nonnegativeRange = range.typeIntersection(wholeNumbers)
+		// Special case.  If type1 is a non-negative value in i64, it has no
+		// bits at or above i64's sign bit.  So if type2 is any integer
+		// constant, we can pre-mask it with i64's upper bound and use that
+		// constant as an int argument instead.
+		val nonnegativeRange = i64.typeIntersection(wholeNumbers)
 		if (type1.isSubtypeOf(nonnegativeRange)
 			&& type2.run { lowerBound == upperBound })
 		{
-			val masked = type2.upperBound.bitwiseAnd(range.upperBound, false)
+			val masked = type2.upperBound.bitwiseAnd(i64.upperBound, false)
 				.extractLong
 			return Pair(
 				readIntNoFail(semanticValue1),
@@ -172,7 +172,7 @@ object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Stable
 		if (type2.isSubtypeOf(nonnegativeRange)
 			&& type1.run { lowerBound == upperBound })
 		{
-			val masked = type1.upperBound.bitwiseAnd(range.upperBound, false)
+			val masked = type1.upperBound.bitwiseAnd(i64.upperBound, false)
 				.extractLong
 			return Pair(
 				unboxedIntConstant(masked),

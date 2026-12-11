@@ -1373,7 +1373,7 @@ interface L2GeneratorInterface : L2Visualizable
 			semanticValue1: L2SemanticValue,
 			semanticValue2: L2SemanticValue,
 			onFailure: L2BasicBlock,
-			range: A_Type = i32
+			range: A_Type
 		): Pair<L2ReadIntOperand, L2ReadIntOperand>?
 		{
 			if (!currentManifest.canUnboxInt(semanticValue1, range)

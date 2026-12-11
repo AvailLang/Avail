@@ -216,59 +216,6 @@ Semantic restriction "_(«_‡,»)" is
 ];
 
 /**
- * @method "_[_]"
- * @restricts "function meta's type"
- * @restricts "natural number's type"
- */
-Semantic restriction "_[_]" is
-[
-	functionMeta : function meta's type,
-	index : natural number's type
-|
-	functionType ::= functionMeta's instance;
-	parametersType ::= functionType's parameters' type;
-	/* If functionType is maximally generic, then parametersType may be ⊥.
-	 * In this case we don't know anything about the types of the parameters, so
-	 * don't strengthen the primitive's answer.
-	 */
-	if parametersType = ⊥ then [⊤]
-	else
-	[
-		limit ::= cast ⌈parametersType⌉
-			into [ t : whole number | t ];
-		start ::= ⌊index⌋;
-		If start > limit then
-		[
-			Reject parse, expected:
-				"a subscript ("
-				++ “start”
-				++ " ≤ theSubscript ≤ "
-				++ “⌈index⌉”
-				++ ") that could ever be valid ("
-				++ “⌊parametersType⌋”
-				++ " ≤ |theFunctionType| ≤ "
-				++ “limit”
-				++ ")"
-		];
-		result : any's type := ⊥;
-		end ::= ⌈index⌉ min limit;
-		From start to end min limit do
-		[
-			subscript : natural number
-		|
-			result := eject result ∪ functionType[subscript];
-			true
-		];
-		/* If result is ⊥, then we don't know anything about the types of the
-		 * parameters in the specified range. In this case, don't strengthen the
-		 * primitive's answer.
-		 */
-		if result = ⊥ then [⊤]
-		else [result's type]
-	]
-];
-
-/**
  * @method "new_applying_"
  * @restricts "function meta's type"
  * @restricts "function meta"

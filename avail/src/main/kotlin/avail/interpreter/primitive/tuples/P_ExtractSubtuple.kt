@@ -60,6 +60,7 @@ import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumer
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i31
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.naturalNumbers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.wholeNumbers
@@ -320,7 +321,8 @@ object P_ExtractSubtuple : PrimitiveIsolated3(CanInline), Stable
 		val (lowInt, highInt) = readTwoInts(
 			low.semanticValue(),
 			high.semanticValue(),
-			outOfRange
+			outOfRange,
+			i32
 		) ?: return false
 		assert(lowInt.type.isSubtypeOf(naturalNumbers))
 		assert(highInt.type.isSubtypeOf(wholeNumbers))

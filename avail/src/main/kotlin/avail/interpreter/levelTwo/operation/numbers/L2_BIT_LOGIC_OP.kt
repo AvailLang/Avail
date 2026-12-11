@@ -776,8 +776,7 @@ constructor(
 					readAsTwoInts(
 						a.semanticValue(),
 						b.semanticValue(),
-						fallback,
-						range
+						fallback
 					) ?: return false
 				}
 				if (currentlyReachable())

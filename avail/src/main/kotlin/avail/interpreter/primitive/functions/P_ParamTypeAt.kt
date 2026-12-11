@@ -60,7 +60,6 @@ import avail.interpreter.levelTwo.operation.L2_GET_TYPE
 import avail.interpreter.levelTwo.register.BOXED_KIND
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCanFail
 import avail.interpreter.primitive.Primitive.Fallibility.CallSiteCannotFail
-import avail.interpreter.primitive.Primitive.Fallibility.CallSiteMustFail
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.PrimitiveContext
 import avail.interpreter.primitive.PrimitiveIsolated2
@@ -104,6 +103,14 @@ object P_ParamTypeAt : PrimitiveIsolated2(CanInline), Stable
 				naturalNumbers),
 			anyMeta)
 
+	/**
+	 * Function types are contravariant in their parameters, so each instance
+	 * of the function type's metatype accepts at least as many parameters as
+	 * the function type itself, and perhaps more.  In particular `⊥`, an
+	 * instance of every function metatype, accepts any number of them.  So
+	 * the call cannot fail when the index cannot exceed the function type's
+	 * greatest count of parameters, and is never sure to fail.
+	 */
 	override fun fallibilityForArgumentTypes(
 		argumentTypes: List<A_Type>): Fallibility
 	{
@@ -111,20 +118,14 @@ object P_ParamTypeAt : PrimitiveIsolated2(CanInline), Stable
 
 		val functionType = functionMeta.instance
 		val sizeRange = functionType.argsTupleType.sizeRange
-		if (sizeRange.isBottom)
+		return when
 		{
 			// We know nothing about the actual function's parameter count.
-			return CallSiteCanFail
+			sizeRange.isBottom -> CallSiteCanFail
+			indexType.upperBound.lessOrEqual(sizeRange.upperBound) ->
+				CallSiteCannotFail
+			else -> CallSiteCanFail
 		}
-		if (indexType.upperBound.lessOrEqual(sizeRange.lowerBound))
-		{
-			return CallSiteCannotFail
-		}
-		if (indexType.lowerBound.greaterThan(sizeRange.upperBound))
-		{
-			return CallSiteMustFail
-		}
-		return CallSiteCannotFail
 	}
 
 	override fun L2GeneratorInterface.tryToGenerateSpecialPrimitiveInvocation(

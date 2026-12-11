@@ -1,6 +1,7 @@
 ### Standard library
 
 - A continuation's or a label's caller is answered as a tuple of at most one continuation, of the type `continuation?` (formerly the special object `continuation variable`), instead of as a new variable, so asking twice gives equal answers (avail-tjf.9)
+- Asking a function type for a parameter type no longer rejects an index past the static arity, nor narrows the answer to subtypes of the static parameter type, since a subtype of a function type may accept more parameters, and more general ones (avail-tjf.9)
 
 ### VM and optimizer
 
@@ -40,6 +41,11 @@
 - When one case of a multi-way dispatch on an object's variant became impossible, the neighboring ranges were joined without being widened, sending some variants to another case's code, and an edge shared by adjacent hashes claimed to carry only the first of them (avail-tjf.9)
 - After a control flow merge, a closure and an outer it captured could each be expected to be recomputed from the other, so neither could be produced and optimization aborted; such a merge now keeps one of them in a register (avail-tjf.9)
 - Dividing a floating-point number by zero was assumed always to fail, so the optimizer treated the code after it as unreachable; only an integer divided by zero fails (avail-tjf.9)
+- Asking a function type for a parameter type at an index past its arity was assumed always to fail, though a subtype of the function type may accept more parameters; and an index that might be past the arity was assumed never to fail (avail-tjf.9)
+
+### Beads closed
+
+- avail-tjf.9
 
 ### Beads opened
 

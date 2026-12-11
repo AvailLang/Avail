@@ -54,7 +54,6 @@ import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumer
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
 import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.NUMBER
@@ -280,8 +279,7 @@ object P_Multiplication : PrimitiveIsolated2(CanInline), Stable
 				inRange = edgeTo(intSuccess),
 				outOfRange = edgeTo(outputOutOfRange)
 			).run { emitTransformedInstruction() }
-		},
-		range = i64)
+		})
 
 	override fun propagateManifestRestrictions(
 		arguments: List<L2SemanticValue>,

@@ -62,7 +62,6 @@ import avail.descriptor.sets.SetDescriptor.Companion.setFromCollection
 import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
 import avail.descriptor.types.FunctionTypeDescriptor
-import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i32
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.naturalNumbers
 import avail.descriptor.types.PrimitiveTypeDescriptor.Types.TOP
@@ -131,13 +130,13 @@ import avail.utility.bitfield.PackedBits
 import avail.utility.cartesianProductForEach
 import avail.utility.cast
 import avail.utility.isNullOr
+import org.objectweb.asm.Opcodes.DUP
+import org.objectweb.asm.Opcodes.POP
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.lang.String.format
 import java.nio.charset.StandardCharsets.UTF_8
 import java.util.regex.Pattern
-import org.objectweb.asm.Opcodes.DUP
-import org.objectweb.asm.Opcodes.POP
 
 /**
  * This abstraction represents the interface between Avail's Level One
@@ -1596,12 +1595,9 @@ constructor(
 	 * @param semanticValue2
 	 *   The second [L2SemanticValue] to read as an unboxed int.
 	 * @param onFailure
-	 *   Where to jump in the event that a dynamic type test against the
-	 *   [range] fails. The manifest at this location will not contain bindings
-	 *   for the unboxed `int` (since unboxing was not possible).
-	 * @param range
-	 *   The integer range that each unboxed value must lie within, at most
-	 *   [i64].
+	 *   Where to jump in the event that a dynamic type test against [i64]
+	 *   fails.  The manifest at this location will not contain bindings for
+	 *   the unboxed `int` (since unboxing was not possible).
 	 * @return
 	 *   If the two unboxings are both possible, the [Pair] of unboxed
 	 *   [L2ReadIntOperand]s, with this generator set to the success path,
@@ -1610,10 +1606,9 @@ constructor(
 	open fun L2GeneratorInterface.readAsTwoInts(
 		semanticValue1: L2SemanticValue,
 		semanticValue2: L2SemanticValue,
-		onFailure: L2BasicBlock,
-		range: A_Type = i32
+		onFailure: L2BasicBlock
 	): Pair<L2ReadIntOperand, L2ReadIntOperand>? =
-		readTwoInts(semanticValue1, semanticValue2, onFailure, range)
+		readTwoInts(semanticValue1, semanticValue2, onFailure, i64)
 
 	/**
 	 * Describe an [L2_RUN_INFALLIBLE_PRIMITIVE] of this primitive with the

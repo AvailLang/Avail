@@ -301,8 +301,7 @@ object P_BitShiftLeft : PrimitiveIsolated2(CanInline), Stable
 		ifOutputIsPossiblyInt = {
 			// Fall back completely if the shift could overflow an i64.
 			jumpTo(intFailure)
-		},
-		range = i64)
+		})
 
 	override fun privateBlockTypeRestriction(): A_Type =
 		functionType(
