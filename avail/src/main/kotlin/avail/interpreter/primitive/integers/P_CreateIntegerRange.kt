@@ -31,17 +31,24 @@
  */
 package avail.interpreter.primitive.integers
 
+import avail.descriptor.atoms.AtomDescriptor.Companion.trueObject
 import avail.descriptor.representation.A_Atom.Companion.extractBoolean
 import avail.descriptor.representation.A_BasicObject
+import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_Type
+import avail.descriptor.representation.A_Type.Companion.lowerBound
+import avail.descriptor.representation.A_Type.Companion.upperBound
 import avail.descriptor.representation.AvailObject
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.EnumerationTypeDescriptor.Companion.booleanType
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
+import avail.descriptor.types.InstanceMetaDescriptor.Companion.instanceMeta
 import avail.descriptor.types.IntegerRangeTypeDescriptor
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.extendedIntegers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.extendedIntegersMeta
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integerRangeType
+import avail.interpreter.levelTwo.operand.TypeRestriction
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
 import avail.interpreter.primitive.Primitive.Flag.CanInline
 import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.PrimitiveContext
@@ -78,4 +85,29 @@ object P_CreateIntegerRange
 				extendedIntegers,
 				booleanType),
 			extendedIntegersMeta)
+
+	/**
+	 * Every range this builds lies within the range from the least possible
+	 * lower bound to the greatest possible upper bound, so the result is an
+	 * instance of that range's metatype.  Each end of that range is
+	 * inclusive only when its bound's type admits that extreme value and its
+	 * flag's type admits `true`; otherwise every range built excludes the
+	 * extreme value.
+	 */
+	context(_: Protected)
+	override fun restrictionGuaranteedByVM(
+		rawFunction: A_RawFunction?,
+		argumentTypes: List<A_Type>
+	): TypeRestriction
+	{
+		val (minType, minIncType, maxType, maxIncType) = argumentTypes
+		val min = minType.lowerBound
+		val max = maxType.upperBound
+		val hull = integerRangeType(
+			min,
+			min.isInstanceOf(minType) && trueObject.isInstanceOf(minIncType),
+			max,
+			max.isInstanceOf(maxType) && trueObject.isInstanceOf(maxIncType))
+		return restrictionForType(instanceMeta(hull))
+	}
 }
