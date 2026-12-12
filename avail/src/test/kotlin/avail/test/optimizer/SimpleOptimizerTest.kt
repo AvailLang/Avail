@@ -200,6 +200,7 @@ import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_LONG_AT_NO_FAIL
 import avail.interpreter.levelTwo.operation.variables.L2_CREATE_VARIABLE
 import avail.interpreter.levelTwo.operation.variables.L2_GET_ELIDABLE_LOCAL_VARIABLE
 import avail.interpreter.levelTwo.operation.variables.L2_SET_ELIDABLE_LOCAL_VARIABLE
+import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Primitive.BinaryIntGeneratorHelper
 import avail.interpreter.primitive.controlflow.P_ExitContinuationWithResultIf
 import avail.interpreter.primitive.controlflow.P_IfFalseThenElse
@@ -1676,6 +1677,102 @@ class SimpleOptimizerTest
 					(1812433253L * (5L xor (5L shr 30)) + 7L)
 						and 4294967295L)),
 			state.getValue())
+	}
+
+	/**
+	 * A Mersenne Twister's seed element `y`, computed from a u32, is used as
+	 * an int on one side of a conditional, which assigns `y + 1` to a local
+	 * variable, and not at all on the other.  At the merge one incoming edge
+	 * holds `y` in an int register, while the other knows it only by the
+	 * invocations that compute it.  Using `y` after the merge computes it on
+	 * ints along that other edge, rather than through boxed primitives that
+	 * are then unboxed.
+	 */
+	@Test
+	fun testSeedElementUsedOnOneSideOfMergeStaysUnboxed()
+	{
+		val mask = fromLong(4294967295L)
+		val thenBlock = helper.rawFunction(TOP()) {
+			val w = createOuter(variableTypeFor(wholeNumbers))
+			val y = createOuter(u32)
+			// :: w := y + 1;
+			L1_doPushOuter(y)
+			pushLiteral(one)
+			call("_+_", naturalNumbers)
+			L1_doSetOuter(w)
+			// :: 0
+			pushLiteral(zero)
+		}
+		val elseBlock = helper.rawFunction(TOP()) {
+			pushLiteral(zero)
+		}
+		val rawFunction = helper.rawFunction(mostGeneralTupleType) {
+			argumentTypes(mostGeneralTupleType, inclusive(1, 623), booleanType)
+			val w = createLocal(variableTypeFor(wholeNumbers))
+			val y = createConstant(u32)
+			// :: w : whole number := 0;
+			pushLiteral(zero)
+			L1_doSetLocal(w)
+			// :: y ::= (1812433253 × (t[1] bit⊕ (t[1] >> 30)) + i)
+			// ::     bit∧ 4294967295;
+			pushLiteral(fromLong(1812433253L))
+			L1_doPushLocal(1)
+			pushLiteral(one)
+			call("_[_]", u32)
+			L1_doPushLocal(1)
+			pushLiteral(one)
+			call("_[_]", u32)
+			pushLiteral(fromInt(30))
+			call("_>>_", inclusive(0, 3))
+			call("_bit⊕_", wholeNumbers)
+			call("_×_", wholeNumbers)
+			L1_doPushLocal(2)
+			call("_+_", naturalNumbers)
+			pushLiteral(mask)
+			call("_bit∧_", u32)
+			L1Ext_doSetLocalSlot(y)
+			// :: If flag then [w := y + 1; 0] else [0];
+			L1_doPushLocal(3)
+			L1_doPushLocal(w)
+			L1_doPushLocal(y)
+			L1_doClose(2, addLiteral(thenBlock))
+			pushLiteral(createFunction(elseBlock, emptyTuple))
+			call("If_then_else_", TOP())
+			L1_doPop()
+			// :: <(y + 1) bit∧ 4294967295, w>
+			L1_doPushLocal(y)
+			pushLiteral(one)
+			call("_+_", naturalNumbers)
+			pushLiteral(mask)
+			call("_bit∧_", u32)
+			L1_doGetLocal(w)
+			L1_doMakeTuple(2)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		val arithmetic = setOf<Primitive>(
+			P_Addition,
+			P_Multiplication,
+			P_BitwiseXor,
+			P_BitwiseAnd,
+			P_BitShiftRight)
+		assertTrue(
+			instructions.none {
+				it is L2_RUN_INFALLIBLE_PRIMITIVE
+					&& it.primitive.constant in arithmetic
+			},
+			"Expected unboxed arithmetic: $instructions")
+		val element = (1812433253L * (5L xor (5L shr 30)) + 7L) and 4294967295L
+		val masked = fromLong((element + 1L) and 4294967295L)
+		assertEquals(
+			tuple(masked, fromLong(element + 1L)),
+			helper.executeRawFunction(
+				rawFunction, listOf(tuple(fromInt(5)), fromInt(7), trueObject)))
+		assertEquals(
+			tuple(masked, zero),
+			helper.executeRawFunction(
+				rawFunction,
+				listOf(tuple(fromInt(5)), fromInt(7), falseObject)))
 	}
 
 	/**
