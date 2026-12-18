@@ -222,11 +222,15 @@ object P_CloseFunction
 	override fun StringBuilder.describeL2Invocation(
 		arguments: List<L2ReadBoxedOperand>)
 	{
+		append(this@P_CloseFunction.name)
 		val rawFunction: A_RawFunction? = arguments[0].semanticValue().constant
 		if (rawFunction === null)
 		{
-			append(this@P_CloseFunction)
-			append(arguments)
+			append(":")
+			arguments.forEachIndexed { index, operand ->
+				newlineTab(1)
+				append("#$index = $operand")
+			}
 			return
 		}
 		val allNames = rawFunction.declarationNames
@@ -251,6 +255,8 @@ object P_CloseFunction
 			counters[it] = newCount
 			it + newCount
 		}
+		newlineTab(1)
+		append("function = ")
 		append(increaseIndentation(decompiler.block.toString(), 1))
 		outerPairs.forEach { (baseName, read) ->
 			newlineTab(1)

@@ -57,6 +57,7 @@ import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
+import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
 import avail.interpreter.levelTwo.operation.L2_MAKE_IMMUTABLE
 import avail.interpreter.levelTwo.operation.L2_MOVE
 import avail.interpreter.levelTwo.operation.L2_MOVE_BOXED
@@ -341,6 +342,60 @@ class L2Optimizer internal constructor(
 	}
 
 	/**
+	 * Mark as [cold][L2BasicBlock.isCold] each block that leads only to code
+	 * we don't expect to be reached often, such as the hooks for failed
+	 * dynamic type tests and failed method lookups, or a call that never
+	 * returns.  A block whose last instruction is [cold][L2Instruction.isCold]
+	 * is cold, as is a block whose forward successors are all cold (or entry
+	 * points), while a block whose last instruction is
+	 * [warm][L2Instruction.isWarm], such as a loop's back edge, is not.  A
+	 * block created cold stays cold.
+	 *
+	 * This runs wherever the graph's coldness must be current: before code
+	 * splitting, whose cold code raises no wishes, and after placeholder
+	 * instructions are expanded, since an expansion can split a cold block
+	 * and continue its code in a new block, which is not yet known to be
+	 * cold.  The final graph's coldness decides, among other things, which
+	 * method lookups charge reoptimization (see
+	 * [L2_LOOKUP_BY_VALUES.LookupKind]).
+	 */
+	fun computeColdness()
+	{
+		controlFlowGraph.backwardVisit { block ->
+			val lastInstruction = block.instructions().last()
+			if (lastInstruction.isWarm)
+			{
+				// Such as a loop's back edge, which runs the loop again.
+				block.isCold = false
+				return@backwardVisit
+			}
+			if (lastInstruction.isCold)
+			{
+				block.isCold = true
+				return@backwardVisit
+			}
+			val successors =
+				block.successorEdges().filterNot(L2PcOperand::isBackward)
+			if (successors.isEmpty())
+			{
+				// The final instruction wasn't considered cold, and there are
+				// no forward-pointing successors.  It's not cold.
+				return@backwardVisit
+			}
+			if (successors.all { edge ->
+				edge.targetBlock().isCold
+					|| edge.targetBlock().entryPointOrNull() !== null
+			})
+			{
+				// There's at least one successor edge, and all of them are
+				// already cold (or an entry point).  This block is therefore
+				// also cold.
+				block.isCold = true
+			}
+		}
+	}
+
+	/**
 	 * Find places where control flow diverges due to a condition that was known
 	 * at some point earlier in the chain of phis leading to it.  Find all
 	 * vertices from the phi where control flow merged and the knowledge of the
@@ -378,45 +433,11 @@ class L2Optimizer internal constructor(
 		val startingRequests =
 			mutableMapOf<L2BasicBlock, MutableSet<L2SplitCondition>>()
 		val allConditions = mutableSetOf<L2SplitCondition>()
-		// Find instructions that invoke hooks for failed dynamic type tests,
-		// failed method lookups, and anything else that we don't expect to be
-		// reached often.  Paths that always lead to reification might also be
-		// considered cold (to be determined).  Instructions in cold blocks
-		// raise no wishes of their own, but a cold block still splits for the
-		// wishes of warm code it leads back to, such as the reification path of
-		// a call, which resumes after the call.
-		controlFlowGraph.backwardVisit { block ->
-			val lastInstruction = block.instructions().last()
-			if (lastInstruction.isWarm)
-			{
-				// Such as a loop's back edge, which runs the loop again.
-				block.isCold = false
-				return@backwardVisit
-			}
-			if (lastInstruction.isCold)
-			{
-				block.isCold = true
-				return@backwardVisit
-			}
-			var successors =
-				block.successorEdges().filterNot(L2PcOperand::isBackward)
-			if (successors.isEmpty())
-			{
-				// The final instruction wasn't considered cold, and there are
-				// no forward-pointing successors.  It's not cold.
-				return@backwardVisit
-			}
-			if (successors.all { edge ->
-				edge.targetBlock().isCold
-					|| edge.targetBlock().entryPointOrNull() !== null
-			})
-			{
-				// There's at least one successor edge, and all of them are
-				// already cold (or an entry point).  This block is therefore
-				// also cold.
-				block.isCold = true
-			}
-		}
+		// Instructions in cold blocks raise no wishes of their own, but a cold
+		// block still splits for the wishes of warm code it leads back to,
+		// such as the reification path of a call, which resumes after the
+		// call.
+		computeColdness()
 		controlFlowGraph.forwardVisit { block ->
 			val postPhiData = block.postPhiData!!
 			hasRewrites = hasRewrites || block.instructions().any {

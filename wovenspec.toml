@@ -133,6 +133,14 @@ path       = "avail/doc/Optimization/Level_Two/Variable_elision.md"
 [spec_source.adapter_config]
 mode = "heading_text"
 
+[[spec_source]]
+spec_id    = "continuation-freezing"
+version_id = "v1"
+adapter    = "markdown"
+path       = "avail/doc/Optimization/Level_Two/Continuation_freezing.md"
+[spec_source.adapter_config]
+mode = "heading_text"
+
 # Detected by `init --docs`: 1 headings, nesting 0 deep, unnumbered.
 [[spec_source]]
 spec_id    = "module-resolution"

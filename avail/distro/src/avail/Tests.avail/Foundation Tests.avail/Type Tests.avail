@@ -104,6 +104,32 @@ Test "type algebra" in type test suite is
 	Require: ((-∞..0] ∩ [0..∞)) ⊆ [0..0];
 ];
 
+Test "tuple type intersection past a shorter maximum size" in type test suite
+is
+[
+	pair ::= <any…|2>;
+	shortEnumerated ::= <{4, 1, 6}ᵀ, {1, 6}ᵀ, {1, 6}ᵀ, {1}ᵀ…|0..4>;
+	expected ::= <{4, 1, 6}ᵀ, {1, 6}ᵀ…|2>;
+	Require: pair ∩ shortEnumerated = expected;
+	Require: shortEnumerated ∩ pair = expected;
+	/* A disjoint position caps the size before it. */
+	Require: <{1}ᵀ, any…|0..2> ∩ <{2}ᵀ, any…|0..2> = <⊥…|0>;
+	/* Unless every tuple must reach that position. */
+	Require: <{1}ᵀ, any…|2> ∩ <{2}ᵀ, any…|2..3> = ⊥;
+];
+
+Test "tuple type union past a shorter maximum size" in type test suite is
+[
+	pair ::= <any…|2>;
+	shortEnumerated ::= <{4, 1, 6}ᵀ, {1, 6}ᵀ, {1, 6}ᵀ, {1}ᵀ…|0..4>;
+	Require: string ∪ pair = <any, any, character…|>;
+	Require: pair ∪ string = <any, any, character…|>;
+	Require: (string ∪ pair) ∪ shortEnumerated
+		= string ∪ (pair ∪ shortEnumerated);
+	/* No leading types where the longer default already covers them. */
+	Require: <character…|0..2> ∪ tuple = tuple;
+];
+
 Test "membership" in type test suite is
 [
 	awesome ::= {17,6,2,0,"pickle","shark"}ᵀ;

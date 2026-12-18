@@ -54,6 +54,7 @@ import avail.interpreter.levelTwo.HiddenVariable.CURRENT_FUNCTION
 import avail.interpreter.levelTwo.HiddenVariable.GLOBAL_STATE
 import avail.interpreter.levelTwo.HiddenVariable.LATEST_RETURN_VALUE
 import avail.interpreter.levelTwo.HiddenVariable.STACK_REIFIER
+import avail.interpreter.levelTwo.HideInSimpleVisualization
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.OFF_RAMP
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.SUCCESS
 import avail.interpreter.levelTwo.L2OperandType
@@ -169,14 +170,35 @@ import org.objectweb.asm.Type
 class L2_INVOKE(
 	var calledFunction: L2ReadBoxedOperand,
 	var arguments: L2ReadBoxedVectorOperand,
+	@HideInSimpleVisualization
 	var canExpand: L2ArbitraryConstantOperand<Boolean>,
 	@On(SUCCESS) var result: L2WriteBoxedVectorOperand,
+	@HideInSimpleVisualization
 	@On(SUCCESS) var returningFunction: L2WriteBoxedVectorOperand,
 	@On(SUCCESS) var ifReturn: L2PcVectorOperand,
 	@On(OFF_RAMP) var ifReification: L2PcOperand
 ): L2ControlFlowInstruction()
 {
 	override val hasSideEffect get() = true
+
+	/**
+	 * Only [ifReturn] can be impossible here, since otherwise the call can't
+	 * be made at all.  The call then can't return, so it becomes a call that
+	 * can't, writing nothing, and keeping whether it [canExpand].
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		assert(ifReification !in impossible)
+		+L2_INVOKE(
+			calledFunction = calledFunction,
+			arguments = arguments,
+			canExpand = canExpand,
+			result = L2WriteBoxedVectorOperand(emptyList()),
+			returningFunction = L2WriteBoxedVectorOperand(emptyList()),
+			ifReturn = L2PcVectorOperand(emptyList()),
+			ifReification = ifReification)
+	}
 
 	/** Whether the call can return, which is when it has an [ifReturn]. */
 	val canReturn: Boolean get() = ifReturn.edges.isNotEmpty()
@@ -417,6 +439,21 @@ class L2_INVOKE(
 		}
 	}
 
+	override fun simpleAppendTo(builder: StringBuilder): Unit = builder.run {
+		builder.renderPreamble()
+		append(' ')
+		append(resultOrNull?.registerString() ?: "(cannot return)")
+		append(" ← ")
+		append(calledFunction.registerString())
+		append("(")
+		append(arguments.elements.joinToString(", "))
+		append(")")
+		if (!canExpand.constant) append(" (no expand)")
+		returningFunction.elements.singleOrNull()?.let {
+			append(" (returningFunction → $it)")
+		}
+	}
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,
@@ -430,11 +467,10 @@ class L2_INVOKE(
 		append("(")
 		append(arguments.elements.joinToString(", "))
 		append(")")
-		renderOperandsExcludingFields(
-			desiredOperandTypes,
-			::result,
-			::calledFunction,
-			::arguments)
+		if (!canExpand.constant) append(" (no expand)")
+		returningFunction.elements.singleOrNull()?.let {
+			append(" (returningFunction → $it)")
+		}
 	}
 
 	/**

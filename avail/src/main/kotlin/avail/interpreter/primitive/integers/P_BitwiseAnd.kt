@@ -58,6 +58,7 @@ import avail.descriptor.sets.SetDescriptor.Companion.setFromCollection
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
 import avail.descriptor.types.FunctionTypeDescriptor.Companion.functionType
+import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i63
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.i64
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
@@ -292,7 +293,9 @@ object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Stable
 	/**
 	 * Answer the bitwise and of an [i63] value and a nonnegative constant,
 	 * computed in unboxed form with the constant masked to 63 bits, which
-	 * leaves the answer unchanged.
+	 * leaves the answer unchanged.  The answer is restricted as this
+	 * primitive guarantees for the value's range and the constant, which
+	 * bounds it by the constant, not by the value's range.
 	 *
 	 * @receiver
 	 *   The [L2GeneratorInterface] on which to emit code.
@@ -309,12 +312,14 @@ object P_BitwiseAnd : PrimitiveIsolated2(CannotFail, CanInline), Stable
 		callSite: L2CallSite)
 	{
 		val answer = newTemp("masked and")
+		val answerRestriction = guaranteedRestriction(
+			null, listOf(value.restriction.type, instanceType(constant)))
 		+L2_BIT_LOGIC_OP(
 			And,
 			readIntNoFail(value.semanticValue()),
 			unboxedIntConstant(
 				constant.bitwiseAnd(i63.upperBound, true).extractLong),
-			intWrite(setOf(answer), value.restriction))
+			intWrite(setOf(answer), answerRestriction))
 		callSite.useAnswer(readBoxed(answer))
 	}
 

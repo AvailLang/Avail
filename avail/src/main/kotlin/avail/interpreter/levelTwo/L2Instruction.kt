@@ -52,7 +52,6 @@ import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_INVOKE
-import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
 import avail.interpreter.levelTwo.operation.L2_MAKE_IMMUTABLE
 import avail.interpreter.levelTwo.operation.L2_MOVE
@@ -64,7 +63,6 @@ import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.BitOperation
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_AT_CONSTANT
 import avail.interpreter.levelTwo.operation.variables.L2_CREATE_VARIABLE
 import avail.interpreter.levelTwo.operation.variables.L2_GET_VARIABLE
-import avail.interpreter.levelTwo.operation.variables.L2_SET_ELIDABLE_LOCAL_VARIABLE
 import avail.interpreter.levelTwo.register.L2BoxedRegister
 import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.levelTwo.register.RegisterKind
@@ -492,27 +490,6 @@ constructor() :
 	 */
 	open fun canBeLeftBehindAtMerge(manifest: L2ValueManifest): Boolean =
 		false
-
-	/**
-	 * Answer an equivalent of this instruction that lacks the given
-	 * [impossible] edges, which are among its [targetEdges] and can never be
-	 * taken, or answer the instruction itself if it has no such form.  The
-	 * answer may reuse this instruction's operands, including its remaining
-	 * edges, and is not yet in any block.
-	 *
-	 * By default the instruction itself is answered, keeping its impossible
-	 * edges, each of which then leads only to impossible code.  A conditional
-	 * jump with a single possible edge reduces to an [L2_JUMP] along it.
-	 *
-	 * @param impossible
-	 *   The edges of this instruction that can never be taken.  At least one
-	 *   of its [reachabilityDecidingEdges] is not among them.
-	 * @return
-	 *   The reduced instruction, or this instruction.
-	 */
-	open fun withoutImpossibleEdges(
-		impossible: List<L2PcOperand>
-	): L2Instruction = this
 
 	/**
 	 * Answer the [targetEdges] whose impossibility makes this instruction
@@ -1188,26 +1165,20 @@ constructor() :
 			}
 		}
 		// See if some paths were found to be impossible in a previous pass.
+		// If every path that decides reachability is impossible, this
+		// instruction can't be reached, so rewrite it as impossible.  If only
+		// some are, the generator drops them when it adds the instruction
+		// (see L2Generator.knownImpossibleBlocks).
 		val impossible = targetEdges.filter { originalEdge ->
 			originalEdge.targetBlock().instructions().last() is
 				L2_IMPOSSIBLE_CODE
 		}
-		if (impossible.isNotEmpty())
+		if (impossible.isNotEmpty()
+			&& reachabilityDecidingEdges.all { edge ->
+				impossible.any { it === edge }
+			})
 		{
-			// Every path that decides reachability is impossible, so this
-			// instruction can't be reached.  Rewrite it as impossible.
-			if (reachabilityDecidingEdges.all { edge ->
-					impossible.any { it === edge }
-				})
-			{
-				return regenerator.impossibleCodeInstruction()
-			}
-			// Otherwise rewrite it without the impossible edges, if it can be.
-			val reduced = withoutImpossibleEdges(impossible)
-			if (reduced !== this)
-			{
-				return reduced.transformedByRegenerator(regenerator)
-			}
+			return regenerator.impossibleCodeInstruction()
 		}
 		readOperands.forEach { read ->
 			if (manifest.restrictionFor(read).isImpossible)
@@ -1633,28 +1604,6 @@ constructor() :
 	}
 
 	/**
-	 * Rewrite this postponed instruction in the manifest, replacing it and
-	 * sometimes others in the process.  For example, if an [L2_CREATE_VARIABLE]
-	 * produces a variable that's used in an [L2_SET_ELIDABLE_LOCAL_VARIABLE],
-	 * both can be replaced by an [L2_CREATE_VARIABLE] that has the more
-	 * up-to-date value as its initialization value.
-	 *
-	 * Since postponed instructions have an empty list for their write operand's
-	 * semantic values, we pass the synonym under which the instruction has been
-	 * postponed.
-	 *
-	 * @receiver
-	 *   The [L2ValueManifest] containing this postponed instruction.
-	 * @param
-	 *   The [L2Synonym] under which the instruction is to be postponed.
-	 * @return
-	 *   `true` if a replacement was made, otherwise `false`.
-	 */
-	open fun L2ValueManifest.rewritePostponed(
-		synonym: L2Synonym
-	): Boolean = false
-
-	/**
 	 * We're generating in [BySemanticValue] mode, and we have decided that this
 	 * postponed instruction (cloned from the original graph) needs to be
 	 * cloned and emitted in the new graph.  If the instruction uses
@@ -1925,12 +1874,6 @@ constructor() :
 		val hasSources = sources.isNotEmpty() || commands.isNotEmpty()
 		when
 		{
-			!hasTargets && !hasSources -> { }
-			hasTargets && !hasSources ->
-			{
-				builder.append(": → ")
-				targets.joinTo(builder)
-			}
 			hasTargets && hasSources ->
 			{
 				builder.append(": ")
@@ -1939,7 +1882,12 @@ constructor() :
 				commands.joinTo(builder, "/")
 				sources.joinTo(builder, ", ")
 			}
-			!hasTargets && hasSources ->
+			hasTargets ->
+			{
+				builder.append(": → ")
+				targets.joinTo(builder)
+			}
+			hasSources ->
 			{
 				builder.append(": ")
 				commands.joinTo(builder, "/")

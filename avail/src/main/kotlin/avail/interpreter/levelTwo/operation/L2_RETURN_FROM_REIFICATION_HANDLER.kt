@@ -37,7 +37,9 @@ import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.STACK_REIFIER
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.WritesHiddenVariable
+import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import org.objectweb.asm.Opcodes
 
@@ -62,6 +64,11 @@ constructor(
 	override val isCold: Boolean get() = true
 
 	override val hasSideEffect: Boolean get() = true
+
+	/** This has no edges, so none of them can be impossible. */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = error("an instruction without edges has none to do without")
 
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,

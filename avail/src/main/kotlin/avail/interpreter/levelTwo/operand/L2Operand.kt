@@ -330,6 +330,13 @@ abstract class L2Operand : PublicCloneable<L2Operand>()
 							return false
 						}
 					}
+					is L2WriteBoxedVectorOperand ->
+					{
+						if (operand.elements.contains(this))
+						{
+							return false
+						}
+					}
 				}
 			}
 			// Operand wasn't found inside the instruction.

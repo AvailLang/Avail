@@ -94,7 +94,8 @@ constructor(
 		LoopHead,
 		Cold,
 		Irremovable,
-		StartedGeneration
+		StartedGeneration,
+		UnreachableTarget
 	}
 
 	/** Whether this block is the head of a loop. */
@@ -123,6 +124,16 @@ constructor(
 	 * generation.
 	 */
 	var isIrremovable by BlockFlag.Irremovable
+
+	/**
+	 * Whether this block is led to only by edges that can never be taken,
+	 * kept by an instruction that can't do without them (see
+	 * [L2ControlFlowInstruction.emitWithoutImpossibleEdges]).  The block holds
+	 * only an [L2_UNREACHABLE_CODE].  An edge leading here is not checked for
+	 * impossibility as its instruction is added, since it already leads
+	 * nowhere.
+	 */
+	var isUnreachableTarget by BlockFlag.UnreachableTarget
 
 	/** Whether we've started adding instructions to this basic block. */
 	var hasStartedCodeGeneration by BlockFlag.StartedGeneration

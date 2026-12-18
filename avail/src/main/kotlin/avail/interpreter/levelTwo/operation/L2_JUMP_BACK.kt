@@ -60,6 +60,14 @@ class L2_JUMP_BACK(
 	// It jumps, which counts as a side effect.
 	override val hasSideEffect get() = true
 
+	/**
+	 * A backward edge is never checked for impossibility as it is added,
+	 * since the loop head it leads to has already been generated.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = error("a backward jump has no edge it can do without")
+
 	/** A loop's jump back to its head is warm, since the loop runs again. */
 	override val isWarm get() = true
 

@@ -289,13 +289,10 @@ constructor(
 			val result = generateObjectTupleFrom(subrangeSize) {
 				self.tupleAt(it + start - 1)
 			}
+			result.makeSubobjectsImmutable()
 			if (canDestroy)
 			{
 				self.assertObjectUnreachableIfMutable()
-			}
-			else
-			{
-				result.makeSubobjectsImmutable()
 			}
 			result[HASH_OR_ZERO] = 0
 			return result

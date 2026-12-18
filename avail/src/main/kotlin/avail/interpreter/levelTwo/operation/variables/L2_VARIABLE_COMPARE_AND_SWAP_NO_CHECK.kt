@@ -46,6 +46,7 @@ import avail.interpreter.levelTwo.WritesHiddenVariable
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operation.L2ControlFlowInstruction
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
@@ -78,6 +79,26 @@ class L2_VARIABLE_COMPARE_AND_SWAP_NO_CHECK(
 ): L2ControlFlowInstruction()
 {
 	override val hasSideEffect get() = true
+
+	/**
+	 * If only one of the paths that don't swap is possible, jump along it,
+	 * since the instruction changes nothing before taking either: a failed
+	 * comparison needs nothing more, and the code after a
+	 * [VariableSetException] performs the swap in full.  Otherwise the
+	 * outcome depends on the comparison, which nothing else performs, so the
+	 * instruction keeps its impossible edges, leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		val possible = targetEdges.filter { it !in impossible }
+		if (possible.size == 1 && possible.single() !== ifSwapSucceeded)
+		{
+			jumpTo(possible.single().targetBlock())
+			return
+		}
+		emitWithUnreachableEdges(impossible)
+	}
 
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,

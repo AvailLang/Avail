@@ -34,8 +34,11 @@ package avail.interpreter.levelTwo.operation
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose
 import avail.interpreter.levelTwo.operand.L2PcOperand
+import avail.interpreter.levelTwo.operand.L2PcVectorOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.optimizer.L2BasicBlock
+import avail.optimizer.L2Generator.Companion.edgeTo
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.manifest.L2ValueManifest
 import avail.utility.mapToSet
 
@@ -65,6 +68,83 @@ abstract class L2ControlFlowInstruction : L2Instruction()
 	 *   reification and later resumption of a continuation.
 	 */
 	override val targetEdges: List<L2PcOperand> get() = layout.pcOperands(this)
+
+	/**
+	 * Emit an equivalent of this instruction that lacks the given [impossible]
+	 * edges, which are among its [targetEdges] and can never be taken.  At
+	 * least one of its [reachabilityDecidingEdges] is not among them.  The
+	 * emitted code may reuse this instruction's operands, including its
+	 * remaining edges, and must end the current block, typically by jumping
+	 * along a remaining edge, without leading anywhere an impossible edge led.
+	 *
+	 * Each instruction says how it does without each of its edges, so that
+	 * none keeps an edge to code that can't be reached.  An edge whose only
+	 * alternative is a fallback, such as a failed read of a variable that the
+	 * primitive's general invocation handles, is taken outright when the
+	 * success edge is impossible, since the instruction does nothing before
+	 * failing.  An instruction that can't do without an edge, because nothing
+	 * else does its work, keeps the edge but leads it to a block that ends in
+	 * an [L2_UNREACHABLE_CODE] (see [emitWithUnreachableEdges]).  Whatever is
+	 * emitted carries this instruction's restraints on later expansion, such
+	 * as [L2_INVOKE.canExpand].
+	 *
+	 * @receiver
+	 *   The [L2GeneratorInterface] on which to write the instructions.
+	 * @param impossible
+	 *   The edges of this instruction that can never be taken.
+	 */
+	abstract fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+
+	/**
+	 * Emit a copy of this instruction, except that each of the given
+	 * [impossible] edges leads instead to a new
+	 * [unreachable&#32;target][L2BasicBlock.isUnreachableTarget], which holds
+	 * only an [L2_UNREACHABLE_CODE].  This is the form of an instruction that
+	 * can't do without the edges, since nothing else does its work.
+	 *
+	 * @receiver
+	 *   The [L2GeneratorInterface] on which to write the instructions.
+	 * @param impossible
+	 *   The edges of this instruction that can never be taken.
+	 */
+	protected fun L2GeneratorInterface.emitWithUnreachableEdges(
+		impossible: List<L2PcOperand>)
+	{
+		// The copy's edges are copies too, so find the impossible ones by
+		// their position among the target edges.
+		val impossibleIndices = targetEdges.indices
+			.filter { targetEdges[it] in impossible }
+			.toSet()
+		val unreachableBlocks = mutableListOf<L2BasicBlock>()
+		var index = 0
+		fun retargeted(edge: L2PcOperand): L2PcOperand
+		{
+			if (index++ !in impossibleIndices) return edge
+			val block = createBasicBlock(
+				"unreachable ${edge.optionalName ?: "edge"}",
+				edge.targetBlock().zone,
+				isCold = true)
+			block.isUnreachableTarget = true
+			unreachableBlocks.add(block)
+			return edgeTo(block, edge.optionalName)
+		}
+		val copy = clone()
+		layout.updateOperands(copy) { operand ->
+			when (operand)
+			{
+				is L2PcOperand -> retargeted(operand)
+				is L2PcVectorOperand ->
+					L2PcVectorOperand(operand.edges.map(::retargeted))
+				else -> operand
+			}
+		}
+		+copy
+		unreachableBlocks.forEach { block ->
+			startBlock(block)
+			addUnreachableCode()
+		}
+	}
 
 	/**
 	 * This instruction was just added to its [L2BasicBlock].

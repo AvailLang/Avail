@@ -34,6 +34,7 @@ package avail.interpreter.levelTwo.operation
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.NonOperandField
 import avail.interpreter.levelTwo.operand.L2PcOperand
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
 
@@ -105,16 +106,14 @@ abstract class L2ConditionalJump : L2ControlFlowInstruction()
 
 	/**
 	 * A test with only one possible outcome reduces to an [L2_JUMP] along the
-	 * edge for that outcome.
+	 * edge for that outcome.  A test with more than two outcomes overrides
+	 * this to drop just the impossible ones.
 	 */
-	override fun withoutImpossibleEdges(
-		impossible: List<L2PcOperand>
-	): L2Instruction =
-		targetEdges
-			.filter { edge -> impossible.none { it === edge } }
-			.singleOrNull()
-			?.let(::L2_JUMP)
-			?: this
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		+L2_JUMP(targetEdges.single { it !in impossible })
+	}
 
 	companion object
 	{

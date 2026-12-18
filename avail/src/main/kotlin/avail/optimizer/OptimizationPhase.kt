@@ -174,6 +174,14 @@ internal enum class OptimizationPhase constructor(
 		{ removeDeadCode(FOLLOW_SEMANTIC_VALUES_AND_REGISTERS) }),
 
 	/**
+	 * A placeholder's replacement may have split a cold block, continuing its
+	 * code in new blocks that are not yet known to be cold, so compute the
+	 * graph's coldness again.  Later phases, and the translation of the final
+	 * graph, rely on it.
+	 */
+	COMPUTE_COLDNESS_AFTER_REPLACEMENTS(L2Optimizer::computeColdness),
+
+	/**
 	 * Insert phi moves along preceding edges.  This requires the CFG to be in
 	 * edge-split form, although strict SSA isn't required.
 	 */

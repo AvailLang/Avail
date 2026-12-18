@@ -112,33 +112,42 @@ object P_SetValue : PrimitiveIsolated2(
 
 		val success = createBasicBlock("set local success")
 		val failure = createBasicBlock("set local failure/observe")
-		// Emit the set-variable instruction.
+		// Emit the set-variable instruction through its transformation, which
+		// dissolves it if the variable has not been created yet.
 		if (valueType.isSubtypeOf(varInnerType))
 		{
-			+L2_SET_VARIABLE_NO_CHECK(
+			L2_SET_VARIABLE_NO_CHECK(
 				varReg,
 				valueReg,
 				edgeTo(success),
-				edgeTo(failure))
+				edgeTo(failure)
+			).run { emitTransformedInstruction() }
 		}
 		else
 		{
-			+L2_SET_VARIABLE(
+			L2_SET_VARIABLE(
 				varReg,
 				valueReg,
 				edgeTo(success),
-				edgeTo(failure))
+				edgeTo(failure)
+			).run { emitTransformedInstruction() }
 		}
 
 		// Emit the failure path.  Simply invoke the primitive function.
 		startBlock(failure)
-		callSite.generateFallback(arguments)
+		if (currentlyReachable())
+		{
+			callSite.generateFallback(arguments)
+		}
 
 		// End with the success block.  Note that the failure path could have
 		// also made it to the callSite's after-everything block if the
 		// call returns successfully.
 		startBlock(success)
-		callSite.useAnswer(boxedConstant(nil))
+		if (currentlyReachable())
+		{
+			callSite.useAnswer(boxedConstant(nil))
+		}
 		return true
 	}
 

@@ -44,7 +44,6 @@ import avail.descriptor.representation.A_Number.Companion.minusCanDestroy
 import avail.descriptor.representation.A_Number.Companion.noFailPlusCanDestroy
 import avail.descriptor.representation.A_Tuple
 import avail.descriptor.representation.A_Tuple.Companion.tupleAt
-import avail.descriptor.representation.A_Tuple.Companion.tupleAtPuttingCanDestroy
 import avail.descriptor.representation.A_Tuple.Companion.tupleSize
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.defaultType
@@ -54,7 +53,6 @@ import avail.descriptor.representation.A_Type.Companion.lowerBound
 import avail.descriptor.representation.A_Type.Companion.sizeRange
 import avail.descriptor.representation.A_Type.Companion.tupleOfTypesFromTo
 import avail.descriptor.representation.A_Type.Companion.typeAtIndex
-import avail.descriptor.representation.A_Type.Companion.typeIntersection
 import avail.descriptor.representation.A_Type.Companion.typeIntersectionOfTupleType
 import avail.descriptor.representation.A_Type.Companion.typeTuple
 import avail.descriptor.representation.A_Type.Companion.typeUnion
@@ -341,42 +339,10 @@ class ConcatenatedTupleTypeDescriptor private constructor(
 		self: AvailObject,
 		aTupleType: A_Type): A_Type
 	{
-		val newSizesObject =
-			self.sizeRange.typeIntersection(aTupleType.sizeRange)
-		val lead1 = self.typeTuple
-		val lead2 = aTupleType.typeTuple
-		var newLeading: A_Tuple
-		newLeading = if (lead1.tupleSize > lead2.tupleSize)
-		{
-			lead1
-		}
-		else
-		{
-			lead2
-		}
-		newLeading.makeImmutable()
-		//  Ensure first write attempt will force copying.
-		val newLeadingSize = newLeading.tupleSize
-		for (i in 1 .. newLeadingSize)
-		{
-			val intersectionObject = self.typeAtIndex(i).typeIntersection(
-				aTupleType.typeAtIndex(i))
-			if (intersectionObject.isBottom)
-			{
-				return bottom
-			}
-			newLeading = newLeading.tupleAtPuttingCanDestroy(
-				i, intersectionObject, true)
-		}
-		// Make sure entries in newLeading are immutable, as typeIntersection
-		// can answer one of its arguments.
-		newLeading.makeSubobjectsImmutable()
-		val newDefault =
-			self.typeAtIndex(newLeadingSize + 1).typeIntersection(
-				aTupleType.typeAtIndex(newLeadingSize + 1))
-		newDefault.makeImmutable()
-		return tupleTypeForSizesTypesDefaultType(
-			newSizesObject, newLeading, newDefault)
+		// Intersecting needs the leading types, which reify this anyway, so
+		// let the reified tuple type do it.
+		becomeRealTupleType(self)
+		return self.typeIntersectionOfTupleType(aTupleType)
 	}
 
 	/**
@@ -409,34 +375,10 @@ class ConcatenatedTupleTypeDescriptor private constructor(
 		self: AvailObject,
 		aTupleType: A_Type): A_Type
 	{
-		val newSizesObject = self.sizeRange.typeUnion(
-			aTupleType.sizeRange)
-		val lead1 = self.typeTuple
-		val lead2 = aTupleType.typeTuple
-		var newLeading: A_Tuple
-		newLeading =
-			if (lead1.tupleSize > lead2.tupleSize) lead1
-			else lead2
-		newLeading.makeImmutable()
-		// Ensure first write attempt will force copying.
-		val newLeadingSize = newLeading.tupleSize
-		for (i in 1 .. newLeadingSize)
-		{
-			val unionObject = self.typeAtIndex(i).typeUnion(
-				aTupleType.typeAtIndex(i))
-			newLeading = newLeading.tupleAtPuttingCanDestroy(
-				i,
-				unionObject,
-				true)
-		}
-		// Make sure entries in newLeading are immutable, as typeUnion can
-		// answer one of its arguments.
-		newLeading.makeSubobjectsImmutable()
-		val newDefault = self.typeAtIndex(newLeadingSize + 1).typeUnion(
-			aTupleType.typeAtIndex(newLeadingSize + 1))
-		newDefault.makeImmutable()
-		return tupleTypeForSizesTypesDefaultType(
-			newSizesObject, newLeading, newDefault)
+		// Uniting needs the leading types, which reify this anyway, so let
+		// the reified tuple type do it.
+		becomeRealTupleType(self)
+		return self.typeUnionOfTupleType(aTupleType)
 	}
 
 	override fun o_UnionOfTypesAtThrough(

@@ -122,19 +122,15 @@ object P_GetClearing : PrimitiveIsolated1(
 			"extracted",
 			restrictionForType(varInnerType))
 
-		// DO NOT try to generate a clearing L2_GET_ELIDABLE_LOCAL_VARIABLE
-		// here.  We can recognize the circumstance just fine by examining the
-		// semanticValue of varReg, but that instruction produces a variableOut
-		// that's at odds with the way we track locals between L1 instructions
-		// that could cause a local to escape.  Especially in the presence of
-		// polymorphism.
-
-		// Emit the get-variable-clearing instruction.
-		+L2_GET_VARIABLE_CLEARING(
+		// Emit the get-variable-clearing instruction through its
+		// transformation, which dissolves it if the variable has not been
+		// created yet, leaving the postponed creation unassigned.
+		L2_GET_VARIABLE_CLEARING(
 			varReg,
 			extractedValue,
 			edgeTo(success),
-			edgeTo(failure))
+			edgeTo(failure)
+		).run { emitTransformedInstruction() }
 
 		// Emit the failure path, which is the fallback to invoking the
 		// primitive function and having it fail (presumably) into its failure
@@ -150,7 +146,10 @@ object P_GetClearing : PrimitiveIsolated1(
 		startBlock(success)
 		// Reading and clearing the variable can't cause any local variables to
 		// become shared or acquire reactors.
-		callSite.useAnswer(readBoxed(extractedValue))
+		if (currentlyReachable())
+		{
+			callSite.useAnswer(readBoxed(extractedValue))
+		}
 		return true
 	}
 

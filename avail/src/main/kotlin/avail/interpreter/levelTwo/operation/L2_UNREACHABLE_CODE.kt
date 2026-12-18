@@ -31,7 +31,9 @@
  */
 package avail.interpreter.levelTwo.operation
 
+import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.optimizer.L2BasicBlock
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.JVMTranslator
@@ -58,6 +60,11 @@ class L2_UNREACHABLE_CODE(
 	override val isCold get() = true
 
 	override val hasSideEffect get() = true
+
+	/** This has no edges, so none of them can be impossible. */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = error("an instruction without edges has none to do without")
 
 	/**
 	 * [UnreachableCodeException] is thrown only if unreachable code is actually

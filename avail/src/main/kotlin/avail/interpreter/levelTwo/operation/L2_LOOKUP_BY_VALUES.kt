@@ -89,6 +89,7 @@ import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
+import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES.LookupKind.MegamorphicFallback
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2DispatchSite
 import avail.optimizer.L2Generator.Companion.edgeTo
@@ -137,19 +138,17 @@ import org.objectweb.asm.Opcodes
  *   The [A_Bundle] in which to look up a method definition.
  * @property arguments
  *   The arguments supplied ot the lookup site.
- * @property trackForReoptimization
- *   If true, generate code that calls [addReoptimizationPressure] for the
- *   calling raw function, eventually leading to reoptimization of the chunk.
- *   This is set to false when the complexity of the call indicates the dispatch
- *   should not be inlined, and any attempt to track it would be wasted effort,
- *   since it would be reoptimized into the same code.
+ * @property kind
+ *   The [LookupKind] of this lookup, which says whether it can still expand
+ *   into dispatch logic, and whether its successful lookups charge
+ *   reoptimization (see [addReoptimizationPressure]).
  * @property inlinedChunksPath
  *   The chunks whose code was embedded, one inside the next, to bring this
  *   lookup into the chunk containing it, innermost first.  It is empty when
  *   the lookup was generated for the containing chunk's own code.  When
  *   [L2Inliner] embeds a callee's chunk, each lookup it copies from that
  *   chunk's graph gets this path with the callee's chunk appended.  A
- *   tracked lookup that falls back charges the running chunk's code, as
+ *   charging lookup that falls back charges the running chunk's code, as
  *   always, but also each chunk on this path, since that chunk's graph is
  *   where the dispatch that missed came from.  Those chunks may never run
  *   themselves, being embedded wherever they are called, so their code is
@@ -159,10 +158,6 @@ import org.objectweb.asm.Opcodes
  *   that is no longer valid, or no longer its code's
  *   [startingChunk][A_RawFunction.startingChunk], is skipped, since its code
  *   has already been translated again.
- * @property isDispatchFallback
- *   Whether this is the slow lookup to which dispatch logic, already
- *   expanded from a lookup for the same call, sends the cases it leaves
- *   undecided.  Such a lookup never expands again.
  * @property lookedUpFunction
  *   Where to write the looked up function if successful.  For a send, this
  *   writes the call site's [L2SemanticLookup], which the send's [L2_INVOKE]
@@ -179,16 +174,31 @@ class L2_LOOKUP_BY_VALUES
 constructor(
 	var messageBundle: L2ConstantOperand,
 	var arguments: L2ReadBoxedVectorOperand,
-	var trackForReoptimization: L2ArbitraryConstantOperand<Boolean>,
+	var kind: L2ArbitraryConstantOperand<LookupKind>,
 	var inlinedChunksPath:
 		L2ArbitraryConstantOperand<Array<WeakReference<Chunk>>>,
-	var isDispatchFallback: L2ArbitraryConstantOperand<Boolean>,
 	@On(SUCCESS) var lookedUpFunction: L2WriteBoxedOperand,
 	@On(SUCCESS) var ifLookupSucceeded: L2PcOperand,
 	@On(FAILURE) var ifLookupFailed: L2PcOperand
 ) : L2ControlFlowInstruction()
 {
 	override val hasSideEffect get() = true
+
+	/**
+	 * If the lookup must fail, jump to [ifLookupFailed], which needs nothing
+	 * written.  Nothing else finds the function, so a lookup that can't fail
+	 * keeps its failure edge, leading nowhere, along with its [kind].
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		if (ifLookupSucceeded in impossible)
+		{
+			jumpTo(ifLookupFailed.targetBlock())
+			return
+		}
+		emitWithUnreachableEdges(impossible)
+	}
 
 	override fun instructionWasAdded(
 		manifest: L2ValueManifest)
@@ -248,7 +258,7 @@ constructor(
 	 * lookup that has not expanded, are not, since code that leads only to
 	 * such a lookup would then be cold too, and raise no wishes.
 	 */
-	override val isCold: Boolean get() = isDispatchFallback.constant
+	override val isCold: Boolean get() = kind.constant.isDispatchFallback
 
 	/** Lookups must not clobber the arguments. */
 	override val readsThatMightDestroy: List<L2ReadBoxedOperand>
@@ -269,7 +279,7 @@ constructor(
 		conditions: Set<L2SplitCondition>
 	): Set<L2SplitCondition>
 	{
-		if (edge !== ifLookupSucceeded || isDispatchFallback.constant)
+		if (edge !== ifLookupSucceeded || kind.constant.isDispatchFallback)
 		{
 			return emptySet()
 		}
@@ -299,7 +309,7 @@ constructor(
 	 * The dispatch's own fallback never expands again.
 	 */
 	private val isMonomorphic: Boolean
-		get() = !isDispatchFallback.constant
+		get() = !kind.constant.isDispatchFallback
 			&& lookedUpFunction.restriction().constantOrNull !== null
 
 	/**
@@ -332,7 +342,7 @@ constructor(
 	 */
 	override fun L2GeneratorInterface.emitExpandedInstruction()
 	{
-		if (isDispatchFallback.constant)
+		if (kind.constant.isDispatchFallback)
 		{
 			+this@L2_LOOKUP_BY_VALUES
 			return
@@ -350,7 +360,7 @@ constructor(
 		if (solutionCount > maxPolymorphismToInlineDispatch)
 		{
 			jumpTo(site.slowLookup)
-			site.generateSlowLookup(trackForReoptimization = false)
+			site.generateSlowLookup(MegamorphicFallback)
 			return
 		}
 		val semanticArguments = arguments.elements.map { it.semanticValue() }
@@ -403,7 +413,7 @@ constructor(
 			}
 		}
 		assert(!currentlyReachable())
-		site.generateSlowLookup(trackForReoptimization.constant)
+		site.generateSlowLookup(kind.constant.fallbackKind)
 	}
 
 	/**
@@ -491,11 +501,11 @@ constructor(
 		 * If any path reached the [slowLookup] block, generate the fallback
 		 * copy of the lookup there, with the original lookup's targets.
 		 *
-		 * @param trackForReoptimization
-		 *   Whether the fallback's successful lookups count toward
-		 *   reoptimizing the chunk.
+		 * @param fallbackKind
+		 *   The fallback's [LookupKind], which is a
+		 *   [dispatch&#32;fallback][LookupKind.isDispatchFallback].
 		 */
-		fun generateSlowLookup(trackForReoptimization: Boolean) =
+		fun generateSlowLookup(fallbackKind: LookupKind) =
 			generator.run {
 				val block = slowLookupOrNull ?: return@run
 				startBlock(block)
@@ -506,9 +516,8 @@ constructor(
 						arguments.elements.map {
 							readBoxed(it.semanticValue())
 						}),
-					L2ArbitraryConstantOperand(trackForReoptimization),
+					L2ArbitraryConstantOperand(fallbackKind),
 					inlinedChunksPath,
-					L2ArbitraryConstantOperand(true),
 					boxedWrite(
 						lookedUpFunction.semanticValues(),
 						lookedUpFunction.restriction()),
@@ -546,17 +555,7 @@ constructor(
 		// :: interpreter, bundle
 		objectArray(arguments.elements, AvailObject::class.java)
 		// :: interpreter, bundle, argsArray
-		if (trackForReoptimization.constant)
-		{
-			loadLiteralObject(inlinedChunksPath.constant)
-			// :: interpreter, bundle, argsArray, inlinedChunksPath
-			generateCall(lookupWithTrackingMethod)
-		}
-		else
-		{
-			generateCall(lookupMethod)
-		}
-
+		kind.constant.run { generateLookupCall(this@L2_LOOKUP_BY_VALUES) }
 		// :: function?
 		method.visitInsn(Opcodes.DUP)
 		// :: function?, function?
@@ -575,6 +574,126 @@ constructor(
 		store(lookedUpFunction.register())
 		// ::
 		jumpOrFallThrough(ifLookupSucceeded)
+	}
+
+	/**
+	 * What an [L2_LOOKUP_BY_VALUES] is for, which decides whether it can still
+	 * expand into dispatch logic, and whether its successful lookups charge
+	 * reoptimization (see [addReoptimizationPressure]).  A charge is worth
+	 * making only where a reoptimization could expand the dispatch further,
+	 * since otherwise it would only produce the same code again.
+	 *
+	 * @property isDispatchFallback
+	 *   Whether this is the slow lookup to which dispatch logic, already
+	 *   expanded from a lookup for the same call, sends the cases it leaves
+	 *   undecided.  Such a lookup never expands again, and is in a cold block.
+	 */
+	enum class LookupKind(val isDispatchFallback: Boolean)
+	{
+		/**
+		 * The lookup of a send, which code splitting may expand into dispatch
+		 * logic, as when a call of `_+_` on two values of unknown numeric
+		 * types is followed by code that wishes to know which definition it
+		 * reached.  Its successful lookups charge reoptimization, unless it is
+		 * in a cold block, where code splitting raises no wish to expand it,
+		 * such as the code after a fallible primitive, which runs only when
+		 * the primitive fails.
+		 */
+		Expandable(false)
+		{
+			override fun chargesReoptimization(
+				lookup: L2_LOOKUP_BY_VALUES
+			): Boolean = !lookup.basicBlock().isCold
+		},
+
+		/**
+		 * The lookup of a send that could reach more than
+		 * [maxPolymorphismToInlineDispatch] definitions when it was
+		 * generated, as when a call of `“_”` could reach any of its many
+		 * definitions.  Its successful lookups charge nothing, since
+		 * reoptimizing would generate the same lookup.  It still expands if
+		 * a regeneration narrows its arguments enough.
+		 */
+		Megamorphic(false)
+		{
+			override fun chargesReoptimization(
+				lookup: L2_LOOKUP_BY_VALUES
+			): Boolean = false
+		},
+
+		/**
+		 * The fallback of the dispatch logic that an [Expandable] lookup
+		 * expanded into, reached only for the arguments the dispatch leaves
+		 * undecided.  Its successful lookups always charge reoptimization,
+		 * which expands the dispatch to decide those arguments too.
+		 */
+		DispatchFallback(true)
+		{
+			override fun chargesReoptimization(
+				lookup: L2_LOOKUP_BY_VALUES
+			): Boolean = true
+		},
+
+		/**
+		 * The fallback of a lookup that could reach too many definitions to
+		 * expand into dispatch logic, or of the dispatch logic that a
+		 * [Megamorphic] lookup expanded into.  Its successful lookups charge
+		 * nothing, as for a [Megamorphic] lookup.
+		 */
+		MegamorphicFallback(true)
+		{
+			override fun chargesReoptimization(
+				lookup: L2_LOOKUP_BY_VALUES
+			): Boolean = false
+		};
+
+		/**
+		 * Answer whether the given lookup of this kind charges
+		 * reoptimization for each successful lookup.
+		 *
+		 * @param lookup
+		 *   An [L2_LOOKUP_BY_VALUES] of this kind, in its basic block.
+		 * @return
+		 *   Whether to charge.
+		 */
+		abstract fun chargesReoptimization(
+			lookup: L2_LOOKUP_BY_VALUES
+		): Boolean
+
+		/**
+		 * The kind of the fallback that dispatch logic expanded from a lookup
+		 * of this kind ends with.  A fallback never expands.
+		 */
+		val fallbackKind: LookupKind
+			get() = when (this)
+			{
+				Expandable -> DispatchFallback
+				Megamorphic -> MegamorphicFallback
+				DispatchFallback, MegamorphicFallback ->
+					throw IllegalStateException("a fallback never expands")
+			}
+
+		/**
+		 * Generate the JVM call that performs the given lookup, with the
+		 * interpreter, the bundle, and the array of arguments on the stack,
+		 * leaving the function found, or `null`, in their place.
+		 *
+		 * @param lookup
+		 *   The [L2_LOOKUP_BY_VALUES] being translated, which has this kind.
+		 */
+		fun JVMTranslator.generateLookupCall(lookup: L2_LOOKUP_BY_VALUES)
+		{
+			if (chargesReoptimization(lookup))
+			{
+				loadLiteralObject(lookup.inlinedChunksPath.constant)
+				// :: interpreter, bundle, argsArray, inlinedChunksPath
+				generateCall(lookupWithTrackingMethod)
+			}
+			else
+			{
+				generateCall(lookupMethod)
+			}
+		}
 	}
 
 	companion object

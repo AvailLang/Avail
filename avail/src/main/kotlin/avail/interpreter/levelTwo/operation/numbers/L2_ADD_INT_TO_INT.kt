@@ -133,6 +133,22 @@ class L2_ADD_INT_TO_INT(
 		+this@L2_ADD_INT_TO_INT
 	}
 
+	/**
+	 * If the sum can't overflow, the unchecked addition suffices.  If it must
+	 * overflow, jump to [outOfRange], which needs nothing written.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		if (inRange in impossible)
+		{
+			jumpTo(outOfRange.targetBlock())
+			return
+		}
+		+L2_BIT_LOGIC_OP(Add, augend, addend, sum)
+		jumpTo(inRange.targetBlock())
+	}
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,

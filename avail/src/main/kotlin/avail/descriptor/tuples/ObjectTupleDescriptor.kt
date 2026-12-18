@@ -250,6 +250,11 @@ class ObjectTupleDescriptor private constructor(mutability: Mutability)
 			return self
 		}
 		val newSize = size1 + size2
+		if (!canDestroy)
+		{
+			self.makeImmutable()
+			otherTuple.makeImmutable()
+		}
 		if (newSize <= maximumCopySize)
 		{
 			// Copy the objects.
@@ -258,11 +263,6 @@ class ObjectTupleDescriptor private constructor(mutability: Mutability)
 			result.setSlotsFromTuple(TUPLE_AT_, size1 + 1, otherTuple, 1, size2)
 			result[HASH_OR_ZERO] = 0
 			return result
-		}
-		if (!canDestroy)
-		{
-			self.makeImmutable()
-			otherTuple.makeImmutable()
 		}
 		return if (otherTuple.treeTupleLevel == 0)
 		{
@@ -306,8 +306,11 @@ class ObjectTupleDescriptor private constructor(mutability: Mutability)
 			val result = createUninitialized(size)
 			result.setSlotsFromObjectSlots(
 				TUPLE_AT_, 1, self, TUPLE_AT_, start, size)
-			if (canDestroy)
+			if (canDestroy && isMutable)
 			{
+				// The copied elements now belong to the result, so clear their
+				// slots before destroying the rest of the original.
+				self.fillSlots(TUPLE_AT_, start, size, nil)
 				self.assertObjectUnreachableIfMutable()
 			}
 			else

@@ -36,6 +36,7 @@ import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.OFF_RAMP
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.SUCCESS
 import avail.interpreter.levelTwo.On
 import avail.interpreter.levelTwo.operand.L2PcOperand
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import avail.performance.Statistic
 import org.objectweb.asm.Opcodes
@@ -63,6 +64,14 @@ class L2_REIFY_IF_INTERRUPT(
 {
 	// It jumps, which counts as a side effect.
 	override val hasSideEffect: Boolean get() = true
+
+	/**
+	 * Nothing else checks whether an interrupt has been requested, so the
+	 * instruction keeps its impossible edge, leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = emitWithUnreachableEdges(impossible)
 
 	override fun JVMTranslator.translateToJVM()
 	{

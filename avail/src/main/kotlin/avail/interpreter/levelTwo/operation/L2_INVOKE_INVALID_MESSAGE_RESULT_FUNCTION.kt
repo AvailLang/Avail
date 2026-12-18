@@ -43,9 +43,11 @@ import avail.interpreter.levelTwo.On
 import avail.interpreter.levelTwo.WritesHiddenVariable
 import avail.interpreter.levelTwo.operand.L2ConstantOperand
 import avail.interpreter.levelTwo.operand.L2IntImmediateOperand
+import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2PcVectorOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.reoptimizer.L2Inliner
 import org.objectweb.asm.Opcodes
@@ -110,6 +112,15 @@ L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION(
 
 	// Never remove this.
 	override val hasSideEffect get() = true
+
+	/**
+	 * Nothing else reports the wrong value, and an absent [onReification]
+	 * means that the calling frame is the running chunk's own, so the
+	 * instruction keeps an impossible edge, leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = emitWithUnreachableEdges(impossible)
 
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,

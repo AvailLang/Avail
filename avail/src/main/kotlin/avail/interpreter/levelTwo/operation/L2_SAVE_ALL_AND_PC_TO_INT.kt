@@ -100,6 +100,14 @@ constructor(
 {
 	override val hasSideEffect get() = true
 
+	/**
+	 * Nothing else saves the registers for the continuation, so the
+	 * instruction keeps its impossible edges, leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = emitWithUnreachableEdges(impossible)
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,

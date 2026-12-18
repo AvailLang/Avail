@@ -155,6 +155,22 @@ class L2_SUBTRACT_INT_MINUS_INT(
 		+this@L2_SUBTRACT_INT_MINUS_INT
 	}
 
+	/**
+	 * If the difference can't overflow, the unchecked subtraction suffices.
+	 * If it must overflow, jump to [outOfRange], which needs nothing written.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		if (inRange in impossible)
+		{
+			jumpTo(outOfRange.targetBlock())
+			return
+		}
+		+L2_BIT_LOGIC_OP(Sub, minuend, subtrahend, difference)
+		jumpTo(inRange.targetBlock())
+	}
+
 	override fun JVMTranslator.translateToJVM()
 	{
 		// :: longDifference = minuend - subtrahend;

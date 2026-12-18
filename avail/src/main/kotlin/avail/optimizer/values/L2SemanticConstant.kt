@@ -52,8 +52,20 @@ internal class L2SemanticConstant constructor(value: A_BasicObject) :
 	/** The constant Avail value represented by this semantic value. */
 	val value: A_BasicObject = value.makeImmutable()
 
-	override fun equalsSemanticValue(other: L2SemanticValue): Boolean =
-		other is L2SemanticConstant && value.equals(other.value)
+	/** A cached representation of the semantic constant as a string. */
+	@Volatile
+	var toStringCache: String? = null
+
+	override fun equalsSemanticValue(other: L2SemanticValue): Boolean
+	{
+		if (this === other) return true
+		if (other !is L2SemanticConstant) return false
+		if (!value.equals(other.value)) return false
+		// Spread the toStringCache into other semantic constants
+		toStringCache?.let { other.toStringCache = it }
+		other.toStringCache?.let { toStringCache = it }
+		return true
+	}
 
 	override fun transform(
 		semanticValueTransformer:
@@ -81,7 +93,7 @@ internal class L2SemanticConstant constructor(value: A_BasicObject) :
 	override val defaultRestriction: TypeRestriction
 		get() = restrictionForConstant(value)
 
-	override fun toString(): String
+	private fun toStringInternal(): String
 	{
 		var valueString = TypeRestriction.valueToString(value, false)
 		if (valueString.length > 50)
@@ -92,5 +104,11 @@ internal class L2SemanticConstant constructor(value: A_BasicObject) :
 			.replace("\n", "\\n")
 			.replace("\t", "\\t")
 		return "Constant($valueString)"
+	}
+
+	override fun toString(): String
+	{
+		toStringCache?.let { return it }
+		return toStringInternal().also { toStringCache = it }
 	}
 }

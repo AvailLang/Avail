@@ -69,6 +69,7 @@ import avail.interpreter.levelTwo.operand.L2ConstantOperand
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
@@ -97,6 +98,22 @@ class L2_LOOKUP_BY_TYPES(
 ) : L2ControlFlowInstruction()
 {
 	override val hasSideEffect get() = true
+
+	/**
+	 * If the lookup must fail, jump to [ifLookupFailed], which needs nothing
+	 * written.  Nothing else finds the function, so a lookup that can't fail
+	 * keeps its failure edge, leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		if (ifLookupSucceeded in impossible)
+		{
+			jumpTo(ifLookupFailed.targetBlock())
+			return
+		}
+		emitWithUnreachableEdges(impossible)
+	}
 
 	override fun instructionWasAdded(
 		manifest: L2ValueManifest)

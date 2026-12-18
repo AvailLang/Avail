@@ -32,6 +32,7 @@
 package avail.interpreter.levelTwo.operation
 
 import avail.interpreter.levelTwo.operand.L2PcOperand
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 
 /**
@@ -45,6 +46,14 @@ class L2_JUMP(var target: L2PcOperand
 {
 	// It jumps, which counts as a side effect.
 	override val hasSideEffect: Boolean get() = true
+
+	/**
+	 * A jump's only edge decides whether the jump can be reached, so a jump
+	 * along an impossible edge becomes impossible code instead.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = error("a jump has no edge it can do without")
 
 	override val producesAnyJvmCode: Boolean
 		get() = offset == -1 || target.offset() != offset

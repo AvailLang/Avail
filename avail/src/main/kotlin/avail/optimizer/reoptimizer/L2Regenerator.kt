@@ -610,6 +610,7 @@ constructor(
 				zone = originalBlock.zone,
 				isLoopHead = isLoopHead(originalBlock),
 				isCold = originalBlock.isCold)
+			newBlock.isUnreachableTarget = originalBlock.isUnreachableTarget
 			newBlock.debugNote.append(originalBlock.debugNote)
 			blockMap[originalBlock] = mutableMapOf(
 				emptySet<L2SplitCondition>() to newBlock)
@@ -631,6 +632,12 @@ constructor(
 			{
 				impossibleBlocks.add(originalBlock)
 			}
+		}
+		// An edge is first generated to the image of its target that has no
+		// split conditions, so an edge leading to one of these can never be
+		// taken.
+		impossibleBlocks.mapTo(targetGenerator.knownImpossibleBlocks) {
+			blockMap[it]!![emptySet()]!!
 		}
 		// If we encounter an edge that contains inconsistent restrictions, we
 		// should always split it and jump to a block that simply contains an
@@ -689,6 +696,8 @@ constructor(
 							isLoopHead = isLoopHead(originalBlock),
 							isCold = originalBlock.isCold)
 						newBlock.isIrremovable = originalBlock.isIrremovable
+						newBlock.isUnreachableTarget =
+							originalBlock.isUnreachableTarget
 						newBlock.debugNote.append(originalBlock.debugNote)
 						newBlock
 					}

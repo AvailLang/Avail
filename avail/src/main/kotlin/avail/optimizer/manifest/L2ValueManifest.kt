@@ -723,36 +723,6 @@ class L2ValueManifest
 		states[resolve(valueClass)]!!
 
 	/**
-	 * Repeatedly reduce the postponed instructions until no more reductions are
-	 * available.
-	 */
-	fun rewriteAllPostponed()
-	{
-		do
-		{
-			var changed = false
-			states.entries.toList().forEach { (valueClass, state) ->
-				// A previous rewrite may have disrupted the synonym structure,
-				// so we have to check it here.  It can only have had an effect
-				// if it answered true, in which case we'll do another pass to
-				// make sure we get every rewrite that we can.
-				if (valueClass in states)
-				{
-					state.forEachRepresentation { representation, _ ->
-						representation.postponedInstruction
-							?.let { instruction ->
-								val newChange = instruction.run {
-									rewritePostponed(state.synonym)
-								}
-								changed = newChange or changed
-							}
-					}
-				}
-			}
-		} while (changed)
-	}
-
-	/**
 	 * In later passes, the control flow graph is effectively held together by
 	 * registers, rather than semantic values.  Answer whether we still care
 	 * about semantic values in this manifest.
@@ -3328,11 +3298,7 @@ class L2ValueManifest
 	{
 		assert(classOf.isEmpty())
 		assert(states.isEmpty())
-		// Here's a good place to reduce postponed instructions into simpler
-		// equivalents, since we're right at the merge that would consume them,
-		// and each edge will be visited once.
 		val block = generator.currentBlock()
-		block.predecessorEdges().forEach { it.manifest().rewriteAllPostponed() }
 		// No value can be returned into the frame here if none can be along
 		// any incoming edge.  Deciding this before an impossible edge is
 		// removed below is conservative, since that edge can only make it
@@ -4146,41 +4112,75 @@ class L2ValueManifest
 	}
 
 	/**
-	 * Recurse through the postponed instructions, starting with the writer of
-	 * [valueToCheck], looking for a dependency chain for [stopInstruction],
-	 * which is also postponed.  If such a dependency path is found, answer
-	 * true, otherwise answer false.  Avoid recursing into the same path twice
-	 * by adding to the [ignore] set.
+	 * Answer whether producing [valueToCheck] would run the postponed
+	 * [stopInstruction].  The search follows each way the value would be
+	 * produced: a value held in a register, or a constant, needs nothing
+	 * else; a postponed instruction of any kind needs whatever it reads; and
+	 * a value whose postponement was elided needs the arguments of the
+	 * [producible&#32;invocation][producibleInvocationFor] that names it, as a
+	 * closure needs the variables it captures.
 	 *
 	 * @param valueToCheck
-	 *   The [L2SemanticValue] at which to search ancestor postponed
-	 *   instructions.
+	 *   The [L2SemanticValue] whose production to search.
 	 * @param stopInstruction
-	 *   The [L2Instruction] which, if reached recursively, causes the
-	 *   original call to return true, indicating it was found.
-	 * @param ignore
-	 *   The [MutableSet] of [L2Instruction]s that have been reached so far,
-	 *   which prevents investigating the same dependencies more than once.
+	 *   The postponed [L2Instruction] to look for.
 	 * @return
-	 *   Whether the [stopInstruction] was reachable as an ancestor of the
-	 *   [valueToCheck].
+	 *   Whether producing [valueToCheck] would run [stopInstruction].
 	 */
 	fun checkDependency(
 		valueToCheck: L2SemanticValue,
+		stopInstruction: L2Instruction
+	): Boolean = checkDependency(valueToCheck, stopInstruction, mutableSetOf())
+
+	/**
+	 * Answer whether producing [valueToCheck] would run the postponed
+	 * [stopInstruction], given that the values in [visited] have already been
+	 * searched without finding it.
+	 *
+	 * @param valueToCheck
+	 *   The [L2SemanticValue] whose production to search.
+	 * @param stopInstruction
+	 *   The postponed [L2Instruction] to look for.
+	 * @param visited
+	 *   The [ValueClass]es, or the unknown values themselves, already
+	 *   searched.
+	 * @return
+	 *   Whether producing [valueToCheck] would run [stopInstruction].
+	 */
+	private fun checkDependency(
+		valueToCheck: L2SemanticValue,
 		stopInstruction: L2Instruction,
-		ignore: MutableSet<L2Instruction>
+		visited: MutableSet<Any>
 	): Boolean
 	{
-		val instruction =
-			postponedInstructionFor(valueToCheck, BOXED_KIND) ?: return false
-		if (instruction == stopInstruction) return true
-		if (instruction in ignore) return false
-		ignore += instruction
-		var any = instruction.readOperands.any { read ->
-			checkDependency(read.semanticValue(), stopInstruction, ignore)
+		if (!visited.add(classOrNull(valueToCheck) ?: valueToCheck))
+		{
+			return false
 		}
-		ignore -= instruction
-		return any
+		if (hasLiveSemanticValueInAnyKind(valueToCheck)
+			|| constantOrNullFor(valueToCheck) !== null)
+		{
+			return false
+		}
+		val postponed = listOfNotNull(
+			postponedInstructionFor(valueToCheck, BOXED_KIND),
+			postponedInstructionFor(valueToCheck, INTEGER_KIND),
+			postponedInstructionFor(valueToCheck, FLOAT_KIND))
+		if (postponed.isNotEmpty())
+		{
+			return postponed.any { instruction ->
+				instruction === stopInstruction
+					|| instruction.readOperands.any { read ->
+						checkDependency(
+							read.semanticValue(), stopInstruction, visited)
+					}
+			}
+		}
+		val invocation = producibleInvocationFor(valueToCheck)
+			?: return false
+		return invocation.argumentSemanticValues.any {
+			checkDependency(it, stopInstruction, visited)
+		}
 	}
 
 	/**

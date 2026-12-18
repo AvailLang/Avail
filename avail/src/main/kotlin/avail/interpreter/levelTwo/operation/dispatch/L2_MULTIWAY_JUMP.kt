@@ -42,6 +42,7 @@ import avail.interpreter.levelTwo.operand.L2PcVectorOperand
 import avail.interpreter.levelTwo.operand.L2ReadIntOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operation.L2ConditionalJump
+import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2Optimizer.GenerationMode.BySemanticValue
@@ -129,6 +130,30 @@ constructor(
 		splitter.constant.run {
 			emitSplitterInstruction(value, branchEdges.edges)
 		}
+	}
+
+	/**
+	 * Each impossible edge's range of ints can't occur, so a neighboring
+	 * edge takes it over (see
+	 * [AbstractMultiWaySplitter.reducedEdgesAndSplits]).  A single remaining
+	 * edge is just a jump.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		val possible = targetEdges.filter { it !in impossible }
+		if (possible.size == 1)
+		{
+			+L2_JUMP(possible.single())
+			return
+		}
+		val (newEdges, newSplits) = splitter.constant.reducedEdgesAndSplits(
+			branchEdges.edges, possible.toSet())
+		+L2_MULTIWAY_JUMP(
+			value,
+			L2ArbitraryConstantOperand(
+				splitter.constant.cloneWithSplitPoints(newSplits)),
+			L2PcVectorOperand(newEdges))
 	}
 
 	/** Delegate to the MultiWaySplitter. */

@@ -292,23 +292,25 @@ object P_FunctionOuter
 	}
 
 	/**
-	 * Show the outer's index and name, as in `r5[3=id]`, when the index read
-	 * names its constant.
+	 * Show the outer's index and name, as in `FunctionOuter(f, 3=id)`, when the
+	 * index read names its constant.
 	 */
 	override fun StringBuilder.describeL2Invocation(
 		arguments: List<L2ReadBoxedOperand>)
 	{
+		append(this@P_FunctionOuter.name)
+		append("(")
 		val (function, indexRead) = arguments
 		val index = indexRead.semanticValue().constant?.extractInt
 		append(function)
-		append('[')
+		append(", ")
 		append(index ?: indexRead)
 		val frame = (function.semanticValue() as? L2SemanticFunction)?.frame
 		if (frame !== null && index !== null)
 		{
 			outerName(frame.code, index)?.let { append("=$it") }
 		}
-		append(']')
+		append(")")
 	}
 
 	/** Read the outer straight from the function. */

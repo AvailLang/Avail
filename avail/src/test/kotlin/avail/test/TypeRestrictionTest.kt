@@ -280,6 +280,25 @@ class TypeRestrictionTest
 	}
 
 	/**
+	 * A constant type is stronger than any restriction it satisfies, even
+	 * one that excludes types its own metatype admits.  The constant
+	 * `number` has the type `{number}ᵀ`, whose instances include `ℤ∞`, but
+	 * the constant is not `ℤ∞`, so it is stronger than the subtypes of
+	 * `number` other than the subtypes of `ℤ∞`.  A block that learns which
+	 * type a value is must not be taken to have weakened what it knew.
+	 */
+	@Test
+	fun testConstantTypeIsStrongerThanRestrictionExcludingOtherTypes()
+	{
+		val numberTypes = restrictionForType(instanceMeta(Types.NUMBER()))
+			.minusType(extendedIntegersMeta)
+		val numberConstant = restrictionForConstant(Types.NUMBER())
+		assert(numberTypes.constantOrNull === null)
+		assertEquals(numberConstant, numberConstant.intersection(numberTypes))
+		assert(numberConstant.isStrongerThan(numberTypes))
+	}
+
+	/**
 	 * If two boxed registers are in the same synonym, and one of them has an
 	 * extracted int variant set to a constant, setting the other one's
 	 * extracted int variant to a different constant wasn't causing the manifest

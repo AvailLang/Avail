@@ -37,6 +37,7 @@ import avail.descriptor.atoms.AtomDescriptor.Companion.createAtom
 import avail.descriptor.atoms.AtomDescriptor.SpecialAtom.OBJECT_FIELD_RESTRICTION_KEY
 import avail.descriptor.maps.MapDescriptor.Companion.emptyMap
 import avail.descriptor.numbers.IntegerDescriptor
+import avail.descriptor.numbers.IntegerDescriptor.Companion.fromInt
 import avail.descriptor.objects.ObjectTypeDescriptor
 import avail.descriptor.objects.ObjectTypeDescriptor.Companion.mostGeneralObjectType
 import avail.descriptor.objects.ObjectTypeDescriptor.Companion.objectTypeFromMap
@@ -51,10 +52,12 @@ import avail.descriptor.representation.A_Type.Companion.typeIntersection
 import avail.descriptor.representation.A_Type.Companion.typeUnion
 import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.descriptor.sets.SetDescriptor.Companion.emptySet
+import avail.descriptor.sets.SetDescriptor.Companion.setFromCollection
 import avail.descriptor.tokens.TokenDescriptor
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.tuples.StringDescriptor.Companion.stringFrom
 import avail.descriptor.tuples.TupleDescriptor.Companion.emptyTuple
+import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
 import avail.descriptor.types.BottomPojoTypeDescriptor.Companion.pojoBottom
 import avail.descriptor.types.BottomTypeDescriptor
 import avail.descriptor.types.BottomTypeDescriptor.Companion.bottom
@@ -72,7 +75,9 @@ import avail.descriptor.types.InstanceMetaDescriptor.Companion.topMeta
 import avail.descriptor.types.InstanceTypeDescriptor.Companion.instanceType
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.extendedIntegers
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.extendedIntegersMeta
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.inclusive
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.integers
+import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.singleInt
 import avail.descriptor.types.IntegerRangeTypeDescriptor.Companion.wholeNumbers
 import avail.descriptor.types.ListPhraseTypeDescriptor.Companion.createListPhraseType
 import avail.descriptor.types.LabelTypeDescriptor.Companion.labelMeta
@@ -96,6 +101,7 @@ import avail.descriptor.types.TupleTypeDescriptor.Companion.mappingElementTypes
 import avail.descriptor.types.TupleTypeDescriptor.Companion.mostGeneralTupleType
 import avail.descriptor.types.TupleTypeDescriptor.Companion.stringType
 import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleMeta
+import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForSizesTypesDefaultType
 import avail.descriptor.types.TupleTypeDescriptor.Companion.zeroOrMoreOf
 import avail.descriptor.types.VariableTypeDescriptor
 import avail.descriptor.types.VariableTypeDescriptor.Companion.mostGeneralVariableType
@@ -290,9 +296,36 @@ class TypeConsistencyTest
 			private val UNIT_STRING = Node(
 				"UNIT_STRING", stringFrom("x").kind(), STRING)
 
+			/** The type `<any…|2>`, of pairs. */
+			private val PAIR = Node(
+				"PAIR",
+				tupleTypeForSizesTypesDefaultType(
+					singleInt(2), emptyTuple, Types.ANY()),
+				TUPLE)
+
+			/**
+			 * The type `<{4,1,6}ᵀ, {1,6}ᵀ, {1,6}ᵀ, {1}ᵀ…|0..4>`, which has
+			 * more leading types than the maximum size of a [PAIR].  Their
+			 * intersection is `<{4,1,6}ᵀ, {1,6}ᵀ…|2>`, not ⊥.
+			 */
+			private val SHORT_ENUMERATED_TUPLE = Node(
+				"SHORT_ENUMERATED_TUPLE",
+				tupleTypeForSizesTypesDefaultType(
+					inclusive(0, 4),
+					tuple(
+						enumerationOf(4, 1, 6),
+						enumerationOf(1, 6),
+						enumerationOf(1, 6)),
+					enumerationOf(1)),
+				TUPLE)
+
 			/** The type `type of <>`. */
 			private val EMPTY_TUPLE = Node(
-				"EMPTY_TUPLE", emptyTuple.kind(), TUPLE, STRING)
+				"EMPTY_TUPLE",
+				emptyTuple.kind(),
+				TUPLE,
+				STRING,
+				SHORT_ENUMERATED_TUPLE)
 
 			/** The type `set`. */
 			private val SET = Node(
@@ -1635,8 +1668,126 @@ class TypeConsistencyTest
 		}
 	}
 
+	/**
+	 * Check that intersecting two tuple types, where one has more leading
+	 * types than the other's maximum size, caps the size instead of answering
+	 * [bottom].  A position past one type's maximum size has element type ⊥
+	 * there, but that only says no tuple of the intersection reaches that
+	 * position.  Mistaking it for an empty intersection made the optimizer
+	 * treat reachable code as impossible.
+	 *
+	 *    <any…|2> ∩ <{4,1,6}ᵀ, {1,6}ᵀ, {1,6}ᵀ, {1}ᵀ…|0..4>
+	 *        = <{4,1,6}ᵀ, {1,6}ᵀ…|2>
+	 */
+	@Test
+	fun testTupleTypeIntersectionCapsSizeAtEmptyLeadingPosition()
+	{
+		val pair = tupleTypeForSizesTypesDefaultType(
+			singleInt(2), emptyTuple, Types.ANY())
+		val longer = tupleTypeForSizesTypesDefaultType(
+			inclusive(0, 4),
+			tuple(enumerationOf(4, 1, 6), enumerationOf(1, 6),
+				enumerationOf(1, 6)),
+			enumerationOf(1))
+		val expected = tupleTypeForSizesTypesDefaultType(
+			singleInt(2),
+			tuple(enumerationOf(4, 1, 6)),
+			enumerationOf(1, 6))
+		// Neither is a subtype of the other, so the intersection is computed.
+		assertT(
+			!pair.isSubtypeOf(longer), "precondition: %s ⊆ %s", pair, longer)
+		assertT(
+			!longer.isSubtypeOf(pair), "precondition: %s ⊆ %s", longer, pair)
+		Assertions.assertEquals(expected, pair.typeIntersection(longer))
+		Assertions.assertEquals(expected, longer.typeIntersection(pair))
+	}
+
+	/**
+	 * Check that a disjoint leading position caps an intersection's size at
+	 * the position before it, down to the type of only the empty tuple.
+	 *
+	 *    <{1}ᵀ, any…|0..2> ∩ <{2}ᵀ, any…|0..2> = <…|0>
+	 */
+	@Test
+	fun testTupleTypeIntersectionCapsSizeAtZero()
+	{
+		val ones = tupleTypeForSizesTypesDefaultType(
+			inclusive(0, 2), tuple(enumerationOf(1)), Types.ANY())
+		val twos = tupleTypeForSizesTypesDefaultType(
+			inclusive(0, 2), tuple(enumerationOf(2)), Types.ANY())
+		val empty = tupleTypeForSizesTypesDefaultType(
+			singleInt(0), emptyTuple, bottom)
+		Assertions.assertEquals(empty, ones.typeIntersection(twos))
+		Assertions.assertEquals(empty, twos.typeIntersection(ones))
+	}
+
+	/**
+	 * Check that a disjoint leading position within every tuple's required
+	 * size makes a tuple type intersection [bottom].
+	 *
+	 *    <{1}ᵀ, any…|2> ∩ <{2}ᵀ, any…|2..3> = ⊥
+	 */
+	@Test
+	fun testTupleTypeIntersectionIsBottomAtRequiredDisjointPosition()
+	{
+		val ones = tupleTypeForSizesTypesDefaultType(
+			singleInt(2), tuple(enumerationOf(1)), Types.ANY())
+		val twos = tupleTypeForSizesTypesDefaultType(
+			inclusive(2, 3), tuple(enumerationOf(2)), Types.ANY())
+		Assertions.assertEquals(bottom, ones.typeIntersection(twos))
+		Assertions.assertEquals(bottom, twos.typeIntersection(ones))
+	}
+
+	/**
+	 * Check that a tuple type union keeps track of where the shorter type's
+	 * tuples end.  Past a pair's second element only strings have elements,
+	 * so they are characters there, not `any`.
+	 *
+	 *    string ∪ <any…|2> = <any, any, character…|0..∞>
+	 */
+	@Test
+	fun testTupleTypeUnionKeepsShorterTypesEnd()
+	{
+		val pair = tupleTypeForSizesTypesDefaultType(
+			singleInt(2), emptyTuple, Types.ANY())
+		val expected = tupleTypeForSizesTypesDefaultType(
+			wholeNumbers,
+			tuple(Types.ANY(), Types.ANY()),
+			Types.CHARACTER())
+		Assertions.assertEquals(expected, stringType.typeUnion(pair))
+		Assertions.assertEquals(expected, pair.typeUnion(stringType))
+	}
+
+	/**
+	 * Check that a tuple type union adds no leading types when the longer
+	 * type's default already includes the shorter type's.
+	 *
+	 *    <character…|0..2> ∪ <any…|0..∞> = tuple
+	 */
+	@Test
+	fun testTupleTypeUnionWithSubsumedShorterDefault()
+	{
+		val shortString = tupleTypeForSizesTypesDefaultType(
+			inclusive(0, 2), emptyTuple, Types.CHARACTER())
+		Assertions.assertEquals(
+			mostGeneralTupleType, shortString.typeUnion(mostGeneralTupleType))
+		Assertions.assertEquals(
+			mostGeneralTupleType, mostGeneralTupleType.typeUnion(shortString))
+	}
+
 	companion object
 	{
+		/**
+		 * Answer the enumeration of the given [Int]s.
+		 *
+		 * @param values
+		 *   The integers that are the enumeration's instances.
+		 * @return
+		 *   The enumeration type.
+		 */
+		private fun enumerationOf(vararg values: Int): A_Type =
+			enumerationWith(setFromCollection(values.map(::fromInt)))
+
 		/**
 		 * Test fixture: clear and then create all special objects well-known to
 		 * the Avail runtime, then set up the graph of types.

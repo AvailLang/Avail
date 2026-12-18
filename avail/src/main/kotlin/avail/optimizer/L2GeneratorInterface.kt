@@ -1253,12 +1253,15 @@ interface L2GeneratorInterface : L2Visualizable
 	 * [reachability barrier][L2BasicBlock.isBehindReachabilityBarrier], such
 	 * as on the return path of a call, the contradiction can't remove anything
 	 * before the barrier, so the position is simply a dead end, and we use an
-	 * [L2_UNREACHABLE_CODE].
+	 * [L2_UNREACHABLE_CODE].  So too in a block that is the
+	 * [target][L2BasicBlock.isUnreachableTarget] of edges kept only because
+	 * their instruction can't do without them.
 	 */
 	fun impossibleCodeInstruction(): L2Instruction = when
 	{
-		currentBlockOrNull().notNullAnd { isBehindReachabilityBarrier } ->
-			L2_UNREACHABLE_CODE()
+		currentBlockOrNull().notNullAnd {
+			isBehindReachabilityBarrier || isUnreachableTarget
+		} -> L2_UNREACHABLE_CODE()
 		else -> L2_IMPOSSIBLE_CODE()
 	}
 

@@ -142,7 +142,6 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInfo
 import org.junit.jupiter.api.assertThrows
@@ -1258,12 +1257,12 @@ class InliningTest
 	/**
 	 * A local variable captured only by a block that is embedded in its
 	 * creator never escapes, so the creator's chunk creates it only in cold
-	 * code, when the stack is reified or frozen.
+	 * code, when the stack is reified or frozen.  Pushing the variable to
+	 * close the block over it does not realize it: the closing is never
+	 * emitted on the warm path, since the embedded block reads its outer
+	 * straight from the caller's variable, whose creation stays postponed
+	 * while every read and write of it dissolves.
 	 */
-	// TODO: A local that the L1 code pushes is aliased, and the translator
-	//  creates it eagerly, before any embedding can show that it does not
-	//  escape.  Eliding it needs escape to be found from the graph instead.
-	@Disabled("an embedded block's captured local is not elided yet")
 	@Test
 	fun testCapturedLocalIsElidedWhenWarm()
 	{

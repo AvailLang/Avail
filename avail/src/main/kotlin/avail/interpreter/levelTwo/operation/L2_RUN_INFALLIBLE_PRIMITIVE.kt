@@ -35,7 +35,6 @@ import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.AvailObject
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.levelTwo.L2Instruction
-import avail.interpreter.levelTwo.L2Instruction.InstructionEquivalence
 import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
@@ -52,8 +51,8 @@ import avail.interpreter.primitive.privatehelpers.P_GetGlobalVariableValue
 import avail.interpreter.primitive.types.P_Satisfactions
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition.Companion.ancestralConstants
-import avail.optimizer.L2SplitCondition.Companion.knownExactlyConditions
 import avail.optimizer.L2SplitCondition.Companion.existsCondition
+import avail.optimizer.L2SplitCondition.Companion.knownExactlyConditions
 import avail.optimizer.PostPhiData
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
@@ -193,16 +192,32 @@ constructor(
 	override fun canBeLeftBehindAtMerge(manifest: L2ValueManifest): Boolean =
 		runsInvocationItProduces(manifest)
 
+	override val name: String get() = "Prim"
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,
 		warningStyleChange: (Boolean)->Unit)
 	{
 		renderPreamble()
-		append("\n\t")
-		append(result.registerString())
-		append(" ← ")
+		append(" ")
+		val before = length
 		primitive.constant.run { describeL2Invocation(arguments.elements) }
+		if (length > before + 80) append("\n\t→ ")
+		else append(" → ")
+		append(result.registerString())
+		if (!canExpand.constant) append(" (no expand)")
+	}
+
+	override fun simpleAppendTo(builder: StringBuilder): Unit = builder.run {
+		renderPreamble()
+		append(" ")
+		arguments.elements.joinTo(this@run, ", ", "${primitive.constant.name}(", ")") {
+			it.register().toString()
+		}
+		append(" → ")
+		append(result.register().toString())
+		if (!canExpand.constant) append(" (no expand)")
 	}
 
 	/**

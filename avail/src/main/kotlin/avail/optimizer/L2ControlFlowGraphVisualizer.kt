@@ -428,7 +428,8 @@ class L2ControlFlowGraphVisualizer constructor(
 							append(escape(basicBlock.name()))
 						}
 						if (basicBlock.debugNote.isNotEmpty()
-							&& focusValue == null)
+							&& focusValue == null
+							&& visualizeManifest)
 						{
 							font(
 								face = "Arial",

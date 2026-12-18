@@ -1625,10 +1625,7 @@ constructor(
 	open fun StringBuilder.describeL2Invocation(
 		arguments: List<L2ReadBoxedOperand>)
 	{
-		append(this@Primitive)
-		append('(')
-		append(arguments)
-		append(')')
+		arguments.joinTo(this, ", ", "$name(", ")")
 	}
 
 	/**

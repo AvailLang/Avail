@@ -37,14 +37,12 @@ import avail.descriptor.types.VariableTypeDescriptor
 import avail.descriptor.variables.VariableDescriptor
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2OperandType
-import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
 import avail.interpreter.levelTwo.operand.L2ConstantOperand
 import avail.interpreter.levelTwo.operand.L2IntImmediateOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
-import avail.optimizer.L1Translator
 import avail.optimizer.L2Generator.Companion.enableVariableElision
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
@@ -69,17 +67,13 @@ import avail.utility.isNullOr
  *   Where to write the new variable.
  * @property initialValueOrNil
  *   The variable's initial value, or [nil] to leave it unassigned.
- * @property isElidable
- *   Whether the local variable is elidable, which allows its creation to be
- *   postponed.  An aliased local is not elidable.
  */
 class L2_CREATE_VARIABLE
 constructor(
 	var localIndex: L2IntImmediateOperand,
 	var outerType: L2ConstantOperand,
 	var variable: L2WriteBoxedOperand,
-	var initialValueOrNil: L2ReadBoxedOperand,
-	var isElidable: L2ArbitraryConstantOperand<Boolean>
+	var initialValueOrNil: L2ReadBoxedOperand
 ): L2Instruction()
 {
 	override fun StringBuilder.appendToWithWarnings(
@@ -112,12 +106,15 @@ constructor(
 	 * slot, and moves the creation into its freeze subgraph, which runs only
 	 * if the continuation becomes immutable or shared.
 	 *
-	 * Only the creation of an [elidable][isElidable] local is postponed.  An
-	 * aliased local's variable is created where the [L1Translator] put it,
-	 * since other code may access it.
+	 * Every creation is postponed, whatever the variable is for, until
+	 * something other than a read or write of the variable needs the variable
+	 * itself.  Until then each read and write of it dissolves into the
+	 * postponed creation (see [dissolveVariableRead] and
+	 * [dissolveVariableWrite]), and once it is created, it is treated as
+	 * escaped (doc/Optimization/Level_Two/Variable_elision.md §Escape).
 	 */
 	override fun canBePostponed(manifest: L2ValueManifest): Boolean =
-		enableVariableElision && isElidable.constant
+		enableVariableElision
 
 	override fun JVMTranslator.translateToJVM()
 	{

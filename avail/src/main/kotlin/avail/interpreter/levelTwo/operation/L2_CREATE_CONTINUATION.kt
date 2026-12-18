@@ -58,7 +58,6 @@ import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2ReadIntOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operation.variables.L2_CREATE_VARIABLE
-import avail.interpreter.levelTwo.operation.variables.L2_SET_ELIDABLE_LOCAL_VARIABLE
 import avail.interpreter.levelTwo.register.BOXED_KIND
 import avail.optimizer.L2ControlFlowGraph
 import avail.optimizer.L2Generator.Companion.edgeTo
@@ -137,6 +136,14 @@ constructor (
 	 * computation of its [destination].
 	 */
 	override val hasSideEffect get() = true
+
+	/**
+	 * Nothing else builds the continuation, so the instruction keeps its
+	 * impossible edges, leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = emitWithUnreachableEdges(impossible)
 
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
@@ -370,9 +377,9 @@ constructor (
 	companion object
 	{
 		/**
-		 * Answer whether the given read is of a variable whose creation, or
-		 * whose assignment after its creation, is still postponed in this
-		 * manifest.
+		 * Answer whether the given read is of a variable whose creation is
+		 * still postponed in this manifest.  Every write since has been folded
+		 * into that creation's initial value.
 		 *
 		 * @receiver
 		 *   The [L2ValueManifest] where the read would happen.
@@ -390,7 +397,6 @@ constructor (
 			return when (postponedInstructionFor(semanticValue, BOXED_KIND))
 			{
 				is L2_CREATE_VARIABLE -> true
-				is L2_SET_ELIDABLE_LOCAL_VARIABLE -> true
 				else -> false
 			}
 		}

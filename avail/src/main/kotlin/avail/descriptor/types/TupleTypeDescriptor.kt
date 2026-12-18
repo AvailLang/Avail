@@ -569,6 +569,7 @@ private constructor(
 	{
 		var newSizesObject =
 			self[SIZE_RANGE].typeIntersection(aTupleType.sizeRange)
+		if (newSizesObject.isBottom) return bottom
 		val lead1: A_Tuple = self[TYPE_TUPLE]
 		val lead2 = aTupleType.typeTuple
 		var newLeading: A_Tuple
@@ -584,7 +585,22 @@ private constructor(
 				aTupleType.typeAtIndex(i))
 			if (intersectionObject.isBottom)
 			{
-				return bottom
+				// No tuple of both types has an element at index i, which only
+				// caps the size at i - 1.  That cap is empty only if every
+				// tuple of both types must be at least i long.
+				val cap: A_Number = fromInt(i - 1)
+				if (cap.lessThan(newSizesObject.lowerBound)) return bottom
+				newLeading =
+					newLeading.copyTupleFromToCanDestroy(1, i - 1, true)
+				newLeading.makeSubobjectsImmutable()
+				return tupleTypeForSizesTypesDefaultType(
+					integerRangeType(
+						newSizesObject.lowerBound,
+						newSizesObject.lowerInclusive,
+						cap,
+						true),
+					newLeading,
+					bottom)
 			}
 			newLeading =
 				newLeading.tupleAtPuttingCanDestroy(i, intersectionObject, true)
@@ -657,6 +673,45 @@ private constructor(
 				aTupleType.typeAtIndex(newLeadingSize + 1))
 		// Safety until all primitives are destructive
 		newDefault.makeImmutable()
+		// Past the smaller of two different maximum sizes, only the longer
+		// tuples have elements, so only their default type follows.  Unless
+		// that is already the union of both defaults, the union is exact only
+		// if the union of the defaults becomes leading types up to that size.
+		val upper1 = self[SIZE_RANGE].upperBound
+		val upper2 = aTupleType.sizeRange.upperBound
+		if (!upper1.equals(upper2))
+		{
+			val (shorterUpper, longer) = when
+			{
+				upper1.lessThan(upper2) -> upper1 to aTupleType
+				else -> upper2 to self
+			}
+			// Spelling out more than a few leading types would make this and
+			// every later operation on the union slow, so past that the union
+			// of the defaults stands in for the longer type's default, which
+			// it includes.
+			if (shorterUpper.isInt
+				&& shorterUpper.extractInt - newLeadingSize in
+					1 .. maximumUnionLeadingExtension)
+			{
+				val shorterSize = shorterUpper.extractInt
+				val tail = longer.typeAtIndex(shorterSize + 1)
+				if (!tail.equals(newDefault))
+				{
+					val leading = newLeading
+					val types = buildList<A_BasicObject> {
+						(1 .. newLeadingSize).mapTo(this) {
+							leading.tupleAt(it)
+						}
+						repeat(shorterSize - newLeadingSize) { add(newDefault) }
+					}
+					return tupleTypeForSizesTypesDefaultType(
+						newSizesObject,
+						tupleFromList(types),
+						tail.makeImmutable())
+				}
+			}
+		}
 		return tupleTypeForSizesTypesDefaultType(
 			newSizesObject, newLeading, newDefault)
 	}
@@ -697,6 +752,16 @@ private constructor(
 
 	companion object
 	{
+		/**
+		 * The most leading types that a union of two tuple types adds to
+		 * record where the tuples of the type with the smaller maximum size
+		 * end.  Within this many positions the union is exact; beyond them it
+		 * is a slightly looser supertype, which keeps union from building, and
+		 * every later operation from walking, a leading type for each of
+		 * potentially billions of positions.
+		 */
+		private const val maximumUnionLeadingExtension = 32
+
 		/**
 		 * Create the tuple type specified by the arguments. The size range
 		 * indicates the allowable tuple sizes for conforming tuples, the type

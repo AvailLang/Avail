@@ -44,6 +44,7 @@ import avail.interpreter.levelTwo.WritesHiddenVariable
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operation.L2ControlFlowInstruction
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
@@ -66,6 +67,23 @@ class L2_SET_VARIABLE_NO_CHECK(
 {
 	override val hasSideEffect get() = true
 
+	/**
+	 * If the write must fail, jump to [ifWriteFailed], whose code performs
+	 * the write in full, since the instruction changes nothing before failing.
+	 * Nothing else writes the variable, so a write that can't fail keeps its
+	 * failure edge, leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		if (ifWriteSucceeded in impossible)
+		{
+			jumpTo(ifWriteFailed.targetBlock())
+			return
+		}
+		emitWithUnreachableEdges(impossible)
+	}
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,
@@ -78,6 +96,23 @@ class L2_SET_VARIABLE_NO_CHECK(
 		append(valueToWrite.registerString())
 		renderOperandsExcludingFields(
 			desiredOperandTypes, ::variable, ::valueToWrite)
+	}
+
+	/**
+	 * Dissolve the write if the variable has not been created yet (see
+	 * [dissolveVariableWrite]), and otherwise emit it.
+	 */
+	override fun L2GeneratorInterface.emitTransformedInstruction()
+	{
+		if (!dissolveVariableWrite(
+				variable,
+				valueToWrite,
+				ifWriteSucceeded,
+				ifWriteFailed,
+				checksType = false))
+		{
+			analyzeAndOptionallyRewrite()?.let { +it }
+		}
 	}
 
 	override fun JVMTranslator.translateToJVM()

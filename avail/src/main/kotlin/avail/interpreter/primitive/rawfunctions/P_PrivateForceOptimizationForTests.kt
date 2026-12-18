@@ -38,6 +38,7 @@ import avail.descriptor.representation.AvailObject
 import avail.descriptor.representation.NilDescriptor.Companion.nil
 import avail.descriptor.sets.SetDescriptor.Companion.set
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
+import avail.descriptor.representation.A_String.Companion.asNativeString
 import avail.descriptor.tuples.ObjectTupleDescriptor.Companion.tuple
 import avail.descriptor.types.AbstractEnumerationTypeDescriptor.Companion.enumerationWith
 import avail.descriptor.types.CompiledCodeTypeDescriptor.Companion.mostGeneralCompiledCodeType
@@ -47,6 +48,7 @@ import avail.exceptions.AvailErrorCode.E_ILLEGAL_TRACE_MODE
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.levelTwo.HiddenVariable.GLOBAL_STATE
 import avail.interpreter.levelTwo.WritesHiddenVariable
+import avail.interpreter.primitive.Primitive.Flag.CannotFail
 import avail.interpreter.primitive.Primitive.Flag.HasSideEffect
 import avail.interpreter.primitive.Primitive.Flag.Private
 import avail.interpreter.primitive.Primitive1
@@ -55,7 +57,9 @@ import avail.optimizer.OptimizationLevel
 
 /**
  * **Primitive:** This private primitive is used by tests to force L2
- * optimization of a supplied [A_RawFunction].
+ * optimization of a supplied [A_RawFunction].  The raw function must not be
+ * an infallible primitive, whose body never runs, and which the runtime
+ * therefore never optimizes.
  */
 @WritesHiddenVariable(GLOBAL_STATE::class)
 object P_PrivateForceOptimizationForTests : Primitive1(Private, HasSideEffect)
@@ -64,6 +68,12 @@ object P_PrivateForceOptimizationForTests : Primitive1(Private, HasSideEffect)
 		interpreter: Interpreter,
 		code: AvailObject
 	): A_BasicObject? = interpreter.run {
+		// The runtime never optimizes the code of an infallible primitive,
+		// since its body never runs, so forcing it is a mistake in the test.
+		assert(code.codePrimitive()?.hasFlag(CannotFail) != true) {
+			"forced optimization of infallible primitive " +
+				"'${code.methodName.asNativeString()}'"
+		}
 		try
 		{
 			L1Translator.`🌼translateToLevelTwo`(

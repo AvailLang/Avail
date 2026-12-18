@@ -242,6 +242,22 @@ class L2_MULTIPLY_INT_BY_INT(
 		}
 	}
 
+	/**
+	 * If the product can't overflow, the unchecked multiplication suffices.
+	 * If it must overflow, jump to [outOfRange], which needs nothing written.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		if (inRange in impossible)
+		{
+			jumpTo(outOfRange.targetBlock())
+			return
+		}
+		+L2_BIT_LOGIC_OP(Mul, multiplicand, multiplier, product)
+		jumpTo(inRange.targetBlock())
+	}
+
 	override fun JVMTranslator.translateToJVM()
 	{
 		// :: longProduct = multiplicand * multiplier;

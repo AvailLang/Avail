@@ -152,6 +152,8 @@ import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_TYPES
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
+import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES.LookupKind.Expandable
+import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES.LookupKind.Megamorphic
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
 import avail.interpreter.levelTwo.operation.L2_NOP
 import avail.interpreter.levelTwo.operation.L2_REIFY_IF_INTERRUPT
@@ -167,11 +169,6 @@ import avail.interpreter.levelTwo.operation.variables.GetClearMode
 import avail.interpreter.levelTwo.operation.variables.GetClearMode.ClearIfMutable
 import avail.interpreter.levelTwo.operation.variables.GetClearMode.NeverClear
 import avail.interpreter.levelTwo.operation.variables.L2_CREATE_VARIABLE
-import avail.interpreter.levelTwo.operation.variables.L2_GET_ELIDABLE_LOCAL_VARIABLE
-import avail.interpreter.levelTwo.operation.variables.L2_GET_VARIABLE
-import avail.interpreter.levelTwo.operation.variables.L2_GET_VARIABLE_CLEARING_IF_MUTABLE
-import avail.interpreter.levelTwo.operation.variables.L2_SET_ELIDABLE_LOCAL_VARIABLE
-import avail.interpreter.levelTwo.operation.variables.L2_SET_VARIABLE
 import avail.interpreter.levelTwo.operation.variables.L2_SET_VARIABLE_NO_CHECK
 import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.primitive.Foldable
@@ -190,7 +187,6 @@ import avail.interpreter.primitive.semanticInvocation
 import avail.optimizer.L2ControlFlowGraph.ZoneType
 import avail.optimizer.L2ControlFlowGraph.ZoneType.PROPAGATE_REIFICATION_FOR_INVOKE
 import avail.optimizer.L2Generator.Companion.edgeTo
-import avail.optimizer.L2Generator.Companion.enableVariableElision
 import avail.optimizer.L2Generator.Companion.maxPolymorphismToInlineDispatch
 import avail.optimizer.L2GeneratorInterface.SpecialBlock.AFTER_OPTIONAL_PRIMITIVE
 import avail.optimizer.L2GeneratorInterface.SpecialBlock.RESTART_LOOP_HEAD
@@ -263,47 +259,6 @@ class L1Translator private constructor(
 	 * the [A_RawFunction] builds.
 	 */
 	private val numLocals: Int = code.numLocals
-
-	/**
-	 * The one-based slot indices of the local variables that the
-	 * [A_RawFunction] *aliases*, by pushing the variable itself rather than its
-	 * value, with [L1Operation.L1_doPushLocal] or
-	 * [L1Operation.L1_doPushLastLocal].  Such a push hands the variable to
-	 * other code, perhaps a closure or a tuple, and any invocation might then
-	 * read or write it.  An aliased local is never elided: it is created
-	 * eagerly, and every access to it uses the general variable instructions,
-	 * which are ordered against invocations and against each other
-	 * (doc/Optimization/Level_Two/Variable_elision.md §Aliased locals).
-	 */
-	private val aliasedLocals: Set<Int> = buildSet {
-		val decoder = L1InstructionDecoder()
-		code.setUpInstructionDecoder(decoder, 1)
-		val localSlots = numArgs + 1 .. numArgs + numLocals
-		while (!decoder.atEnd())
-		{
-			val operation = decoder.getOperation()
-			val operands = operation.operandTypes.map { decoder.getOperand() }
-			when (operation)
-			{
-				L1Operation.L1_doPushLocal, L1Operation.L1_doPushLastLocal ->
-					operands[0].takeIf { it in localSlots }?.let(::add)
-				else -> { }
-			}
-		}
-	}
-
-	/**
-	 * Answer whether the local variable in the given slot is subject to
-	 * variable elision, which is to say elision is enabled and the local is not
-	 * one of the [aliasedLocals].
-	 *
-	 * @param slotIndex
-	 *   The one-based index of a local variable's slot.
-	 * @return
-	 *   `true` if the local may be elided, otherwise `false`.
-	 */
-	private fun isElidableLocal(slotIndex: Int): Boolean =
-		enableVariableElision && slotIndex !in aliasedLocals
 
 	/**
 	 * The number of slots in the virtualized continuation.  This includes the
@@ -792,9 +747,13 @@ class L1Translator private constructor(
 				L2ConstantOperand(bundle),
 				L2ReadBoxedVectorOperand(argumentReads),
 				L2ArbitraryConstantOperand(
-					solutions.size <= maxPolymorphismToInlineDispatch),
+					when
+					{
+						solutions.size <= maxPolymorphismToInlineDispatch ->
+							Expandable
+						else -> Megamorphic
+					}),
 				L2ArbitraryConstantOperand(emptyArray()),
-				L2ArbitraryConstantOperand(false),
 				functionWrite,
 				edgeTo(lookupSucceeded),
 				edgeTo(lookupFailed))
@@ -1223,9 +1182,12 @@ class L1Translator private constructor(
 			ZoneType.DEAD_END.createZone("failed $rw"),
 			isCold = true)
 
-		// Emit the specified get-variable instruction variant.
-		+clearMode.createInstruction(
-			variable, write, edgeTo(success), edgeTo(failure))
+		// Emit the specified get-variable instruction variant through its
+		// transformation, which dissolves it if the variable has not been
+		// created yet.
+		clearMode.createInstruction(
+			variable, write, edgeTo(success), edgeTo(failure)
+		).run { emitTransformedInstruction() }
 
 		startBlock(failure)
 		+L2_FALL_BACK_TO_L1(
@@ -1244,10 +1206,10 @@ class L1Translator private constructor(
 	 * Emit a local-variable-reading instruction, and an off-ramp to deal with
 	 * the case that the variable is unassigned.  Leave the value in the top
 	 * stack slot if the event that the read was successful, and continue code
-	 * generation on the success path.  Also update the semantic slot holding
-	 * that variable, to ensure causally correct access.  One of the
-	 * [aliasedLocals] is read with a general get-variable instruction instead,
-	 * since other code may access the same variable.
+	 * generation on the success path.  The read is emitted through its
+	 * transformation, which dissolves it into a move or a jump while the
+	 * variable's creation is still postponed
+	 * (doc/Optimization/Level_Two/Variable_elision.md §Postponement).
 	 *
 	 * @param localSlotIndex
 	 *   The slot index of the local to read.
@@ -1261,7 +1223,6 @@ class L1Translator private constructor(
 		val extractedValue = createSemanticSlot(stackp, pc)
 		val variable = semanticSlot(localSlotIndex)
 		val variableRestriction = currentManifest.restrictionFor(variable)
-		val isElidable = isElidableLocal(localSlotIndex)
 
 		val success = createBasicBlock("successfully read variable")
 		val failure = createBasicBlock(
@@ -1269,46 +1230,15 @@ class L1Translator private constructor(
 			ZoneType.DEAD_END.createZone("failed read"),
 			isCold = true)
 
-		// Emit the specified get-variable instruction variant.
-		when {
-			!isElidable && clear -> {
-				+L2_GET_VARIABLE_CLEARING_IF_MUTABLE(
-					variable = readBoxed(variable),
-					extractedValue = boxedWrite(
-						extractedValue,
-						restrictionForType(variableRestriction.type.readType)),
-					ifReadSucceeded = edgeTo(success),
-					ifReadFailed = edgeTo(failure))
-			}
-			!isElidable -> {
-				+L2_GET_VARIABLE(
-					variable = readBoxed(variable),
-					extractedValue = boxedWrite(
-						extractedValue,
-						restrictionForType(variableRestriction.type.readType)),
-					ifReadSucceeded = edgeTo(success),
-					ifReadFailed = edgeTo(failure))
-			}
-			// Emit an elided local's read through its transformation, which
-			// becomes a move if the local's creation or last write is still
-			// postponed.
-			else -> {
-				val variableOut = createSemanticSlot(localSlotIndex, pc)
-				forceSlot(localSlotIndex, variableOut)
-				val get = L2_GET_ELIDABLE_LOCAL_VARIABLE(
-					clearMode = L2ArbitraryConstantOperand(
-						if (clear) ClearIfMutable else NeverClear),
-					frame = L2ArbitraryConstantOperand(topFrame),
-					variable = readBoxed(variable),
-					variableOut = boxedWrite(variableOut, variableRestriction),
-					extractedValue = boxedWrite(
-						extractedValue,
-						restrictionForType(variableRestriction.type.readType)),
-					ifReadSucceeded = edgeTo(success),
-					ifReadFailed = edgeTo(failure))
-				get.run { emitTransformedInstruction() }
-			}
-		}
+		val clearMode = if (clear) ClearIfMutable else NeverClear
+		val get = clearMode.createInstruction(
+			readBoxed(variable),
+			boxedWrite(
+				extractedValue,
+				restrictionForType(variableRestriction.type.readType)),
+			edgeTo(success),
+			edgeTo(failure))
+		get.run { emitTransformedInstruction() }
 		startBlock(failure)
 		if (currentlyReachable())
 		{
@@ -1494,9 +1424,7 @@ class L1Translator private constructor(
 					numArgs + localIndex,
 					pc,
 					restrictionForType(localType)),
-				initialValueOrNil = boxedConstant(nil),
-				isElidable = L2ArbitraryConstantOperand(
-					isElidableLocal(numArgs + localIndex)))
+				initialValueOrNil = boxedConstant(nil))
 		}
 		var startOfConstantsToClear = numArgs + numLocals + 1
 		primitive?.let {
@@ -1603,9 +1531,8 @@ class L1Translator private constructor(
 		val slotIndex = instructionDecoder.getOperand()
 		stackp--
 		forceSlot(stackp, readSlot(slotIndex).semanticValue())
-		// Even if this is a local variable, we don't have to worry about slot
-		// versioning to maintain causality, because no L1 code after here will
-		// access that slot.
+		// No L1 code after here reads the slot, so it no longer holds the
+		// value.
 		nilSlot(slotIndex)
 	}
 
@@ -1614,15 +1541,6 @@ class L1Translator private constructor(
 		val slotIndex = instructionDecoder.getOperand()
 		stackp--
 		forceSlot(stackp, readSlot(slotIndex).semanticValue())
-		if (slotIndex in numArgs + 1 .. numArgs + numLocals)
-		{
-			// We're pushing a local variable.  Update the slot versioning to
-			// ensure the variable continues to be accessed causally.  Any L1
-			// instructions after this point will use the new semantic value.
-			val newSlot = createSemanticSlot(slotIndex, pc)
-			move(semanticSlot(slotIndex), listOf(newSlot))
-			forceSlot(slotIndex, newSlot)
-		}
 	}
 
 	override fun L1_doPushLastOuter()
@@ -1668,47 +1586,34 @@ class L1Translator private constructor(
 	override fun L1_doSetLocal()
 	{
 		val slotIndex = instructionDecoder.getOperand()
-		// Note that L1 raw functions statically guarantee that the value will
-		// always satisfy a local variable's content type.
-		if (isElidableLocal(slotIndex))
+		// L1 raw functions statically guarantee that the value will always
+		// satisfy a local variable's content type, so the write need not check
+		// it.  The write is emitted through its transformation, which dissolves
+		// it into the variable's creation while that is still postponed.  Once
+		// the variable has been created, it may have been handed to other code,
+		// so the write stays ordered against anything else that might access
+		// it, and falls back to L1 if the variable has write reactors.
+		val success = createBasicBlock("set local success")
+		val failure = createBasicBlock(
+			"set local failure",
+			isCold = true)
+		val set = L2_SET_VARIABLE_NO_CHECK(
+			variable = readSlot(slotIndex),
+			valueToWrite = readSlot(stackp),
+			ifWriteSucceeded = edgeTo(success),
+			ifWriteFailed = edgeTo(failure))
+		set.run { emitTransformedInstruction() }
+		startBlock(failure)
+		if (currentlyReachable())
 		{
-			// Optimized translation: use the elidable local variant, which can
-			// be postponed by optimization passes.
-			+L2_SET_ELIDABLE_LOCAL_VARIABLE(
-				readSlot(slotIndex),
-				readSlot(stackp),
-				writeSlot(
-					slotIndex,
-					pc,
-					restrictionForType(
-						code.localTypeAt(slotIndex - numArgs))))
+			+L2_FALL_BACK_TO_L1(
+				currentFunction,
+				L2IntImmediateOperand(pcOfCurrentInstruction),
+				L2IntImmediateOperand(stackpOfCurrentInstruction),
+				L2ReadBoxedVectorOperand(semanticSlots.map(::readBoxed)))
 		}
-		else
-		{
-			// The local is aliased, or elision is disabled: use the standard
-			// set variable instruction, which stays ordered against anything
-			// else that might access the variable.
-			val success = createBasicBlock("set local success")
-			val failure = createBasicBlock(
-				"set local failure",
-				isCold = true)
-			+L2_SET_VARIABLE(
-				variable = readSlot(slotIndex),
-				valueToWrite = readSlot(stackp),
-				ifWriteSucceeded = edgeTo(success),
-				ifWriteFailed = edgeTo(failure))
-			startBlock(failure)
-			if (currentlyReachable())
-			{
-				+L2_FALL_BACK_TO_L1(
-					currentFunction,
-					L2IntImmediateOperand(pcOfCurrentInstruction),
-					L2IntImmediateOperand(stackpOfCurrentInstruction),
-					L2ReadBoxedVectorOperand(semanticSlots.map(::readBoxed)))
-			}
-			assert(!currentlyReachable())
-			startBlock(success)
-		}
+		assert(!currentlyReachable())
+		startBlock(success)
 		nilSlot(stackp)
 		stackp++
 	}

@@ -140,6 +140,23 @@ class L2_DIVIDE_INT_BY_INT(
 		+this@L2_DIVIDE_INT_BY_INT
 	}
 
+	/**
+	 * If the division must fail, jump to [outOfRangeOrZeroDiv], which needs
+	 * nothing written.  If it can't fail, it still rounds toward negative
+	 * infinity, which the unchecked division only agrees with for some
+	 * operands, so the division keeps its failure edge, leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		if (success in impossible)
+		{
+			jumpTo(outOfRangeOrZeroDiv.targetBlock())
+			return
+		}
+		emitWithUnreachableEdges(impossible)
+	}
+
 	override fun JVMTranslator.translateToJVM()
 	{
 		// :: if (divisor <= 0) goto outOfRangeOrZeroDiv;

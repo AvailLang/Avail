@@ -173,6 +173,8 @@ import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_EQUALS_CONSTANT
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_KIND_OF_OBJECT
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
+import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES.LookupKind.DispatchFallback
+import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES.LookupKind.Expandable
 import avail.interpreter.levelTwo.operation.L2_RETURN
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
@@ -198,8 +200,11 @@ import avail.interpreter.levelTwo.operation.numbers.L2_SUBTRACT_INT_MINUS_INT
 import avail.interpreter.levelTwo.operation.numbers.L2_UNBOX_INT
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_LONG_AT_NO_FAIL
 import avail.interpreter.levelTwo.operation.variables.L2_CREATE_VARIABLE
-import avail.interpreter.levelTwo.operation.variables.L2_GET_ELIDABLE_LOCAL_VARIABLE
-import avail.interpreter.levelTwo.operation.variables.L2_SET_ELIDABLE_LOCAL_VARIABLE
+import avail.interpreter.levelTwo.operation.variables.L2_GET_VARIABLE
+import avail.interpreter.levelTwo.operation.variables.L2_GET_VARIABLE_CLEARING
+import avail.interpreter.levelTwo.operation.variables.L2_GET_VARIABLE_CLEARING_IF_MUTABLE
+import avail.interpreter.levelTwo.operation.variables.L2_SET_VARIABLE
+import avail.interpreter.levelTwo.operation.variables.L2_SET_VARIABLE_NO_CHECK
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Primitive.BinaryIntGeneratorHelper
 import avail.interpreter.primitive.controlflow.P_ExitContinuationWithResultIf
@@ -245,6 +250,7 @@ import avail.interpreter.primitive.sets.P_SetIsSubset
 import avail.interpreter.primitive.sets.P_SetSize
 import avail.interpreter.primitive.sets.P_SetToTuple
 import avail.interpreter.primitive.sets.P_TupleToSet
+import avail.interpreter.primitive.tuples.P_ConcatenateTuples
 import avail.interpreter.primitive.tuples.P_ExtractSubtuple
 import avail.interpreter.primitive.tuples.P_IntegerIntervalTuple
 import avail.interpreter.primitive.tuples.P_TupleAt
@@ -271,6 +277,7 @@ import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2Generator
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2Optimizer.GenerationMode.BySemanticValue
+import avail.optimizer.L2Optimizer.Companion.shouldSanityCheck
 import avail.optimizer.L2Optimizer.GenerationMode.WithFixedRegisterMap
 import avail.optimizer.L2Synonym
 import avail.optimizer.manifest.L2ValueManifest
@@ -1146,8 +1153,8 @@ class SimpleOptimizerTest
 	}
 
 	/**
-	 * Check that a read of an elided local whose creation or last assignment
-	 * is still postponed takes its value from that instruction, so that the
+	 * Check that a read of an elided local whose creation is still postponed
+	 * takes its value from that creation's initial value, so that the
 	 * local's variable is never created outside a freeze subgraph.  The
 	 * function assigns its argument to a local, then reads it twice, the
 	 * second time clearing it, and adds the two reads.
@@ -1172,7 +1179,10 @@ class SimpleOptimizerTest
 			instructions.isNotEmpty(),
 			"Expected the function to have an optimized chunk")
 		assertTrue(
-			instructions.none { it is L2_GET_ELIDABLE_LOCAL_VARIABLE },
+			instructions.none {
+				it is L2_GET_VARIABLE
+					|| it is L2_GET_VARIABLE_CLEARING_IF_MUTABLE
+			},
 			"Expected every read of the local to become a move")
 		assertTrue(
 			instructions.all {
@@ -1374,7 +1384,7 @@ class SimpleOptimizerTest
 		val lookups = instructions.filterIsInstance<L2_LOOKUP_BY_VALUES>()
 		assertTrue(
 			lookups.all {
-				it.isDispatchFallback.constant && it.basicBlock().isCold
+				it.kind.constant == DispatchFallback && it.basicBlock().isCold
 			},
 			"Expected only the dispatch's cold fallback lookup: $instructions")
 		assertTrue(
@@ -1391,6 +1401,96 @@ class SimpleOptimizerTest
 		assertEquals(
 			two,
 			helper.executeRawFunction(rawFunction, listOf(stringFrom("x"))))
+		assertTrue(
+			lookups.all { it.kind.constant.chargesReoptimization(it) },
+			"Expected the dispatch's fallback to charge: $instructions")
+	}
+
+	/**
+	 * A polymorphic send in cold code is never expanded into dispatch logic,
+	 * since code splitting raises no wishes there.  Its successful lookups
+	 * must therefore not charge reoptimization, which would only rebuild the
+	 * same chunk, again and again.  Here the whole function is cold, since
+	 * after the send it calls a method that never returns, as a primitive
+	 * failure handler does when it raises an exception.
+	 */
+	@Test
+	fun testColdPolymorphicSendDoesNotChargeReoptimization()
+	{
+		val probe = "cold dispatch probe_"
+		helper.defineMethod(probe, integers) {
+			argumentTypes(integers)
+			pushLiteral(two)
+		}
+		helper.defineMethod(probe, Types.NUMBER()) {
+			argumentTypes(Types.NUMBER())
+			L1_doPushLastLocal(1)
+		}
+		val rawFunction = helper.rawFunction(bottom) {
+			argumentTypes(Types.NUMBER())
+			L1_doPushLocal(1)
+			call(probe, Types.NUMBER())
+			L1_doPop()
+			pushLiteral(stringFrom("never returns"))
+			call("Crash:_", bottom)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		val lookups = instructions.filterIsInstance<L2_LOOKUP_BY_VALUES>()
+		assertTrue(
+			lookups.isNotEmpty()
+				&& lookups.all {
+					it.kind.constant == Expandable && it.basicBlock().isCold
+				},
+			"Expected only unexpanded lookups in cold code: $instructions")
+		assertTrue(
+			lookups.none { it.kind.constant.chargesReoptimization(it) },
+			"Expected cold lookups not to charge: $instructions")
+	}
+
+	/**
+	 * Expanding a placeholder instruction can split a cold block, continuing
+	 * the rest of its code in a new block.  Coldness is recomputed after the
+	 * expansion, so a polymorphic send there is still in a cold block, and
+	 * its successful lookups do not charge reoptimization.  Here pushing a
+	 * label expands into the code that reifies the caller, and the label is
+	 * passed to a send in code that is cold, since it is followed by a call
+	 * that never returns.
+	 */
+	@Test
+	fun testColdSendAfterLabelDoesNotChargeReoptimization()
+	{
+		val probe = "cold label probe_with_"
+		helper.defineMethod(probe, integers) {
+			argumentTypes(Types.ANY(), integers)
+			pushLiteral(two)
+		}
+		helper.defineMethod(probe, Types.NUMBER()) {
+			argumentTypes(Types.ANY(), Types.NUMBER())
+			L1_doPushLastLocal(2)
+		}
+		val rawFunction = helper.rawFunction(bottom) {
+			argumentTypes(Types.NUMBER())
+			L1Ext_doPushLabel()
+			L1_doPushLocal(1)
+			call(probe, Types.NUMBER())
+			L1_doPop()
+			pushLiteral(stringFrom("never returns"))
+			call("Crash:_", bottom)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		val lookups = instructions.filterIsInstance<L2_LOOKUP_BY_VALUES>()
+		assertTrue(
+			lookups.isNotEmpty()
+				&& lookups.all { it.kind.constant == Expandable },
+			"Expected only unexpanded lookups: $instructions")
+		assertTrue(
+			lookups.all { it.basicBlock().isCold },
+			"Expected the lookups to be in cold blocks: $instructions")
+		assertTrue(
+			lookups.none { it.kind.constant.chargesReoptimization(it) },
+			"Expected cold lookups not to charge: $instructions")
 	}
 
 	/**
@@ -1776,6 +1876,205 @@ class SimpleOptimizerTest
 	}
 
 	/**
+	 * A local variable captured by a closure that is not embedded escapes
+	 * where the closure is made, so a write after the capture must reach the
+	 * variable itself, where the closure reads it, rather than dissolve into
+	 * the variable's postponed creation after the closure has captured it.
+	 * The function assigns `1`, closes a block over the variable, assigns
+	 * `2`, invokes the block through `If_then_else_`, assigns `3`, and
+	 * answers the block's answer and the variable's final value.
+	 */
+	@Test
+	fun testWriteAfterCaptureIsSeenByClosure()
+	{
+		val readBlock = helper.rawFunction(TOP()) {
+			val v = createOuter(variableTypeFor(integers))
+			// :: v
+			L1_doGetOuter(v)
+		}
+		val elseBlock = helper.rawFunction(TOP()) {
+			pushLiteral(zero)
+		}
+		val rawFunction = helper.rawFunction(mostGeneralTupleType) {
+			argumentTypes(booleanType)
+			val v = createLocal(variableTypeFor(integers))
+			// :: v : integer := 1;
+			pushLiteral(one)
+			L1_doSetLocal(v)
+			// :: r ::= If flag then [v] (v := 2 between) else [0];
+			L1_doPushLocal(1)
+			L1_doPushLocal(v)
+			L1_doClose(1, addLiteral(readBlock))
+			pushLiteral(fromInt(2))
+			L1_doSetLocal(v)
+			pushLiteral(createFunction(elseBlock, emptyTuple))
+			call("If_then_else_", TOP())
+			// :: v := 3;
+			pushLiteral(fromInt(3))
+			L1_doSetLocal(v)
+			// :: <r, v>
+			L1_doGetLocal(v)
+			L1_doMakeTuple(2)
+		}
+		helper.testOptimize(rawFunction)
+		assertEquals(
+			tuple(fromInt(2), fromInt(3)),
+			helper.executeRawFunction(rawFunction, listOf(trueObject)))
+		assertEquals(
+			tuple(zero, fromInt(3)),
+			helper.executeRawFunction(rawFunction, listOf(falseObject)))
+	}
+
+	/**
+	 * Masking a number with a nonnegative constant answers a number no larger
+	 * than the mask, whatever the number's own range.  Masking a code point
+	 * in `[2048..65535]` with `63`, as UTF-8 encoding does, answers a value in
+	 * `[0..63]`, so the masked value must not keep the code point's range,
+	 * which is disjoint from the call's expected type and would make the rest
+	 * of the function impossible.
+	 */
+	@Test
+	fun testMaskedAndAnswersWithinTheMask()
+	{
+		val rawFunction = helper.rawFunction(inclusive(0, 63)) {
+			argumentTypes(inclusive(2048, 65535))
+			// :: codePoint bit∧ 63
+			L1_doPushLocal(1)
+			pushLiteral(fromInt(63))
+			call("_bit∧_", inclusive(0, 63))
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertTrue(
+			instructions.none { it is L2_IMPOSSIBLE_CODE },
+			"Expected the masked value to be possible: $instructions")
+		assertEquals(
+			fromInt(0x2345 and 63),
+			helper.executeRawFunction(rawFunction, listOf(fromInt(0x2345))))
+	}
+
+	/**
+	 * Ejecting a local variable that has not been created yet dissolves
+	 * into its postponed creation, which takes `nil` as its initial value, so
+	 * that the variable is unassigned if it is created afterward.  The
+	 * function assigns its argument to a local, ejects it, then answers the
+	 * ejected value and the variable itself, which must then be created, and
+	 * created unassigned.
+	 */
+	@Test
+	fun testEjectOfPostponedLocalLeavesItUnassigned()
+	{
+		val rawFunction = helper.rawFunction(mostGeneralTupleType) {
+			argumentTypes(integers)
+			val x = createLocal(variableTypeFor(integers))
+			// :: x := a;
+			L1_doPushLocal(1)
+			L1_doSetLocal(x)
+			// :: <eject x, ↑x>
+			L1_doPushLocal(x)
+			call("eject_↑", integers)
+			L1_doPushLocal(x)
+			L1_doMakeTuple(2)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertTrue(
+			instructions.isNotEmpty(),
+			"Expected the function to have an optimized chunk")
+		assertTrue(
+			instructions.none { it is L2_GET_VARIABLE_CLEARING },
+			"Expected the eject to dissolve: $instructions")
+		val result = helper.executeRawFunction(rawFunction, listOf(fromInt(5)))
+		assertEquals(fromInt(5), result.tupleAt(1))
+		assertFalse(
+			result.tupleAt(2).hasValue(),
+			"Expected the ejected variable to be unassigned")
+	}
+
+	/**
+	 * A checked write of a value not known to fit a local variable that has
+	 * not been created yet tests the value's type, and dissolves into the
+	 * variable's postponed creation where the test passes, rather than
+	 * creating the variable to write it.  The function assigns `1` to a local
+	 * of `[1..10]`, writes its integer argument into it with `_?=_`, and
+	 * answers the local.
+	 *
+	 * Where the test fails, the primitive's fallback is handed the variable,
+	 * which realizes it, and that path rejoins the passing one after the
+	 * call, so the variable is created there too.  Each creation must
+	 * nevertheless carry the value that reached it: the passing path's holds
+	 * the argument, and no write of the variable remains.
+	 */
+	@Test
+	fun testCheckedWriteOfPostponedLocalDissolvesAfterTypeTest()
+	{
+		val rawFunction = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			val x = createLocal(variableTypeFor(inclusive(1, 10)))
+			// :: x := 1;
+			pushLiteral(one)
+			L1_doSetLocal(x)
+			// :: ↑x ?= a;
+			L1_doPushLocal(x)
+			L1_doPushLocal(1)
+			call("_`?=_", TOP())
+			L1_doPop()
+			// :: x
+			L1_doGetLocal(x)
+		}
+		helper.testOptimize(rawFunction)
+		val instructions = rawFunction.l2Instructions
+		assertTrue(
+			instructions.isNotEmpty(),
+			"Expected the function to have an optimized chunk")
+		assertTrue(
+			instructions.none {
+				it is L2_SET_VARIABLE || it is L2_SET_VARIABLE_NO_CHECK
+			},
+			"Expected the write to dissolve: $instructions")
+		val creations = instructions
+			.filterIsInstance<L2_CREATE_VARIABLE>()
+			.filter { !it.isInFreezeBlock }
+		assertTrue(
+			creations.any { !it.initialValueOrNil.isConstantRead },
+			"Expected a creation holding the argument: $creations")
+		assertEquals(
+			fromInt(5),
+			helper.executeRawFunction(rawFunction, listOf(fromInt(5))))
+	}
+
+	/**
+	 * A closure that captures a local variable, stored into that same
+	 * variable, as a recursive block is, can't dissolve into the variable's
+	 * postponed creation: the creation would take the closure as its initial
+	 * value, while the closure needs the variable that the creation produces.
+	 * The function declares a local `f`, assigns it a closure capturing `f`,
+	 * and answers `f`'s value, which must be that closure, holding `f`.
+	 */
+	@Test
+	fun testClosureCapturingItsOwnVariableIsStoredIntoIt()
+	{
+		val functionType = functionType(emptyTuple, TOP())
+		val variableType = variableTypeFor(functionType)
+		val rawFunction = helper.rawFunction(functionType) {
+			argumentTypes()
+			val f = createLocal(variableType)
+			// :: f := [… f …];
+			L1_doPushLocal(f)
+			close(outers = listOf("f" to variableType), returnType = TOP())
+			L1_doSetLocal(f)
+			// :: f
+			L1_doGetLocal(f)
+		}
+		helper.testOptimize(rawFunction)
+		assertTrue(
+			rawFunction.l2Instructions.isNotEmpty(),
+			"Expected the function to have an optimized chunk")
+		val closure = helper.executeRawFunction(rawFunction, emptyList())
+		assertEquals(closure, closure.outerVarAt(1).getValue())
+	}
+
+	/**
 	 * Checking that a sum in `[-9..11]`, held in an int register, is a
 	 * natural number needs only to compare it with `1`, since the sum is
 	 * already known not to exceed any natural number's upper bound.  The
@@ -2070,7 +2369,9 @@ class SimpleOptimizerTest
 			freezeInstructions.any { it is L2_CREATE_VARIABLE },
 			"Expected the local's creation to be elided across the call")
 		assertTrue(
-			freezeInstructions.none { it is L2_SET_ELIDABLE_LOCAL_VARIABLE },
+			freezeInstructions.none {
+				it is L2_SET_VARIABLE_NO_CHECK || it is L2_SET_VARIABLE
+			},
 			"Expected the assignments to be folded into the creation")
 		for ((a, b) in listOf(3 to 4, -10 to 1000, 0 to 0))
 		{
@@ -4348,6 +4649,148 @@ class SimpleOptimizerTest
 		}
 
 		helper.testOptimize(rawFunction)
+	}
+
+	/**
+	 * An instruction with an edge that code splitting shows to be impossible
+	 * must drop that edge, rather than keep leading it to impossible code.
+	 * Here, `power` is a power of two, and once `power bit∧ (power - 1) = 0`
+	 * is known to hold, `power + 1` can't overflow i64, since overflow needs
+	 * `power` to be 2^63-1.  Code splitting brings the checked addition onto
+	 * the path where the test held, where its overflow edge is impossible.
+	 * The addition must then become the unchecked addition, so that the
+	 * finished graph holds no impossible code, which the sanity checks,
+	 * turned on for this test, verify.
+	 */
+	@Test
+	fun testOverflowFoundImpossibleAfterSplittingIsDropped()
+	{
+		val iType = inclusive(1, 100)
+		// 2^100.
+		val max = one.bitShift(fromInt(100), false).makeImmutable()
+		val maxM1 = max.minusCanDestroy(one, false).makeImmutable()
+		val rawFunction = helper.rawFunction(TOP()) {
+			argumentTypes(iType)
+			val i = declareName("i")
+			val power = createConstant(inclusive(two, max))
+			declareName("power")
+			val actual1 = createConstant(inclusive(zero, maxM1))
+			declareName("actual1")
+			val actual2 = createConstant(inclusive(zero, max))
+			declareName("actual2")
+
+			// :: power ::= 1 << i;
+			pushLiteral(one)
+			L1_doPushLastLocal(i)
+			call("_<<_", inclusive(two, max))
+			L1Ext_doSetLocalSlot(power)
+
+			// :: Require: power bit∧ (power - 1) = 0;
+			L1_doPushLocal(power)
+			L1_doPushLocal(power)
+			pushLiteral(one)
+			call("_-_", inclusive(one, maxM1))
+			call("_bit∧_", inclusive(zero, maxM1))
+			L1Ext_doSetLocalSlot(actual1)
+			L1_doPushLocal(actual1)
+			pushLiteral(zero)
+			call("_=_", booleanType)
+			L1_doPushLastLocal(actual1)
+			close(
+				outers = listOf("actual1" to inclusive(zero, maxM1)),
+				returnType = bottom)
+			call("Unless_then_", TOP())
+			L1_doPop()
+
+			// :: Require: power bit∧ (power + 1) = power;
+			L1_doPushLocal(power)
+			L1_doPushLocal(power)
+			pushLiteral(one)
+			call("_+_", inclusive(fromInt(3), max.plusCanDestroy(one, false)))
+			call("_bit∧_", inclusive(zero, max))
+			L1Ext_doSetLocalSlot(actual2)
+			L1_doPushLocal(actual2)
+			L1_doPushLastLocal(power)
+			call("_=_", booleanType)
+			L1_doPushLastLocal(actual2)
+			close(
+				outers = listOf("actual2" to inclusive(zero, max)),
+				returnType = bottom)
+			call("Unless_then_", TOP())
+		}
+		val wasSanityChecking = shouldSanityCheck
+		shouldSanityCheck = true
+		try
+		{
+			helper.testOptimize(rawFunction)
+		}
+		finally
+		{
+			shouldSanityCheck = wasSanityChecking
+		}
+	}
+
+	/**
+	 * Extracting a subtuple from a freshly built tuple must not destroy an
+	 * element that the subtuple keeps.  This mimics building a file path from
+	 * a directory and a fresh file name, as `test directory/name` does after
+	 * inlining: the name is a new mutable string from a concatenation, the
+	 * pair of directory and name is a new tuple, and the path is the pair's
+	 * first element, as a one-element tuple, concatenated with the pair's
+	 * subtuple `[2..2]`.  The optimizer knows the pair's first element without
+	 * reading the pair, so the extraction is the pair's only use.  The path is
+	 * the function's result, which must hold intact strings.
+	 */
+	@Test
+	fun testSubtupleOfFreshPairKeepsItsElements()
+	{
+		helper.definePrimitives("concatenate_" to P_ConcatenateTuples)
+		val strings = zeroOrMoreOf(stringType)
+		val rawFunction = helper.rawFunction(strings) {
+			argumentTypes(stringType, stringType)
+			val directory = declareName("directory")
+			val unique = declareName("unique")
+			val name = createConstant(stringType)
+			declareName("name")
+			val pair = createConstant(strings)
+			declareName("pair")
+
+			// :: name ::= unique ++ ".txt";
+			L1_doPushLocal(unique)
+			pushLiteral(stringFrom(".txt"))
+			L1_doMakeTuple(2)
+			call("concatenate_", stringType)
+			L1Ext_doSetLocalSlot(name)
+
+			// :: pair ::= <directory, name>;
+			L1_doPushLocal(directory)
+			L1_doPushLastLocal(name)
+			L1_doMakeTuple(2)
+			L1Ext_doSetLocalSlot(pair)
+
+			// :: concatenate <<pair[1]>, pair[2..2]>
+			L1_doPushLocal(pair)
+			pushLiteral(one)
+			call("_[_]", stringType)
+			L1_doMakeTuple(1)
+			L1_doPushLastLocal(pair)
+			pushLiteral(two)
+			pushLiteral(two)
+			call("_[_.._]", strings)
+			L1_doMakeTuple(2)
+			call("concatenate_", strings)
+		}
+		helper.testOptimize(rawFunction)
+		assertTrue(
+			rawFunction.l2Instructions.isNotEmpty(),
+			"Expected the function to have an optimized chunk")
+		val result = helper.executeRawFunction(
+			rawFunction,
+			listOf(stringFrom("/tmp/test"), stringFrom("0123-4567")))
+		result.makeImmutable()
+		assertEquals(
+			tuple(stringFrom("/tmp/test"), stringFrom("0123-4567.txt")),
+			result)
 	}
 
 	/**

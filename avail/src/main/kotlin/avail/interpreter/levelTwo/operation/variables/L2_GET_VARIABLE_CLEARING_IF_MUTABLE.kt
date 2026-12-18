@@ -41,6 +41,7 @@ import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operation.L2ControlFlowInstruction
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 
 /**
@@ -62,6 +63,23 @@ class L2_GET_VARIABLE_CLEARING_IF_MUTABLE(
 	// Also it clears the variable.
 	override val hasSideEffect get() = true
 
+	/**
+	 * If the read must fail, jump to [ifReadFailed], whose code performs the
+	 * read in full, since the instruction neither reads nor clears the
+	 * variable before failing.  Nothing else reads the variable, so a read
+	 * that can't fail keeps its failure edge, leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>)
+	{
+		if (ifReadSucceeded in impossible)
+		{
+			jumpTo(ifReadFailed.targetBlock())
+			return
+		}
+		emitWithUnreachableEdges(impossible)
+	}
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,
@@ -74,6 +92,21 @@ class L2_GET_VARIABLE_CLEARING_IF_MUTABLE(
 		append(variable.registerString())
 		renderOperandsExcludingFields(
 			desiredOperandTypes, ::variable, ::extractedValue)
+	}
+
+	/**
+	 * Dissolve the read if the variable has not been created yet (see
+	 * [dissolveVariableRead]), and otherwise emit it.  Not clearing a
+	 * variable is always safe, since clearing only spares the value from
+	 * being made immutable.
+	 */
+	override fun L2GeneratorInterface.emitTransformedInstruction()
+	{
+		if (!dissolveVariableRead(
+				variable, extractedValue, ifReadSucceeded, ifReadFailed))
+		{
+			analyzeAndOptionallyRewrite()?.let { +it }
+		}
 	}
 
 	override fun JVMTranslator.translateToJVM()

@@ -50,6 +50,7 @@ import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.reoptimizer.L2Inliner
 import org.objectweb.asm.Label
@@ -114,6 +115,15 @@ class L2_INLINED_FALL_BACK_TO_L1(
 
 	// Never remove this.
 	override val hasSideEffect get() = true
+
+	/**
+	 * Only [onReturn] can be impossible here, since otherwise the fallback
+	 * can't run at all.  Nothing else runs the embedded frame's code, and it
+	 * has no form that can't return, so it keeps [onReturn], leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = emitWithUnreachableEdges(impossible)
 
 	/**
 	 * Only the reification path decides whether the fallback can run, since

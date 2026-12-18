@@ -1221,6 +1221,11 @@ class TypeRestriction private constructor(
 		{
 			return false
 		}
+		// A constant's only value decides it.  Its type alone would not: the
+		// type of a constant type is a metatype, which also admits that type's
+		// subtypes, so it can overlap types that the argument excludes but
+		// the constant is not among.
+		constantOrNull?.let { return other.containsValue(it) }
 		if (!type.isSubtypeOf(other.type))
 		{
 			return false

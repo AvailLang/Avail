@@ -42,6 +42,7 @@ import avail.interpreter.levelTwo.WritesHiddenVariable
 import avail.interpreter.levelTwo.operand.L2ConstantOperand
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.primitive.controlflow.P_RestartContinuationWithArguments
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import avail.performance.Statistic
 import avail.performance.StatisticReport.REIFICATIONS
@@ -71,6 +72,14 @@ class L2_REIFY(
 	 * reified continuation is no longer the right one.
 	 */
 	override val hasSideEffect get() = true
+
+	/**
+	 * Nothing else reifies the stack, so the instruction keeps its impossible
+	 * edge, leading nowhere.
+	 */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = emitWithUnreachableEdges(impossible)
 
 	/**
 	 * An enumeration of reasons for reification, for the purpose of

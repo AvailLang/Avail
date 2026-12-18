@@ -104,10 +104,12 @@ import avail.interpreter.levelTwo.operand.L2WriteOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.i64Restriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
+import avail.interpreter.levelTwo.operation.L2ConditionalJump
+import avail.interpreter.levelTwo.operation.L2ControlFlowInstruction
 import avail.interpreter.levelTwo.operation.L2_CODEPOINT_TO_CHARACTER
+import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_FUNCTION_PARAMETER_TYPE
 import avail.interpreter.levelTwo.operation.L2_GET_TYPE
-import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_EQUALS_CONSTANT
@@ -119,6 +121,7 @@ import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
 import avail.interpreter.levelTwo.operation.L2_NOP
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
+import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
 import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.interpreter.levelTwo.operation.NumericComparator
 import avail.interpreter.levelTwo.operation.numbers.L2_BOX_FLOAT
@@ -156,6 +159,7 @@ import avail.performance.Statistic
 import avail.performance.StatisticReport.L2_OPTIMIZATION_TIME
 import avail.utility.cast
 import avail.utility.isNullOr
+import avail.utility.mapToSet
 import avail.utility.notNullAnd
 import avail.utility.structures.EnumMap.Companion.enumMap
 
@@ -1133,11 +1137,13 @@ constructor(
 	 * values would have to be produced along it.  So when generating by
 	 * [semantic&#32;value][BySemanticValue], if every edge that decides the
 	 * instruction's reachability is impossible, the instruction is replaced
-	 * by impossible code.  Otherwise, if the instruction has a form without
-	 * its impossible edges (see [L2Instruction.withoutImpossibleEdges]), it is
-	 * replaced by that form, and if not, each impossible edge is redirected
-	 * to a block holding only impossible code (see
-	 * [redirectToImpossibleBlock]).
+	 * by impossible code.  Otherwise the instruction is retracted, and emits
+	 * in its place a form without its impossible edges (see
+	 * [L2ControlFlowInstruction.emitWithoutImpossibleEdges]).
+	 *
+	 * An edge is also impossible if it leads to one of the
+	 * [knownImpossibleBlocks], which an [L2Regenerator] found impossible in
+	 * the graph it regenerates.
 	 *
 	 * @param instruction
 	 *   The [L2Instruction] to add.
@@ -1162,66 +1168,80 @@ constructor(
 		}
 		block.addInstruction(clone, currentManifest)
 		manifestBefore ?: return
-		val impossible = clone.targetEdges.filter { edge ->
-			edge.manifest().hasImpossibleRestriction
-		}
+		val edges = clone.targetEdges
+		val impossible = edges.filter { edge -> isImpossibleEdge(clone, edge) }
 		if (impossible.isEmpty()) return
-		val deciding = clone.reachabilityDecidingEdges
-		val replacement = when
-		{
-			deciding.isNotEmpty()
-				&& deciding.all { edge -> impossible.any { it === edge } } ->
-				impossibleCodeInstruction()
-			else -> clone.withoutImpossibleEdges(impossible)
-				.takeIf { it !== clone }
-		}
-		if (replacement === null)
-		{
-			impossible.forEach(::redirectToImpossibleBlock)
-			return
-		}
-		// Retract the instruction, and add the replacement in its place.
+		// Retract the instruction, and add something else in its place.
 		block.instructions().removeLast()
 		clone.justRemoved()
 		currentManifest = manifestBefore
-		if (replacement is L2_JUMP && clone.writeOperands.isEmpty())
+		val deciding = clone.reachabilityDecidingEdges
+		if (deciding.isNotEmpty() && deciding.all { it in impossible })
 		{
-			// The other edges can never be taken, so what the remaining edge
-			// knows holds before the instruction too.
-			currentManifest = L2ValueManifest(replacement.target.manifest())
+			addInstruction(impossibleCodeInstruction())
+			return
 		}
-		addInstruction(replacement)
+		val possible = edges.filter { it !in impossible }
+		if (clone is L2ConditionalJump && possible.size == 1)
+		{
+			// The other edges can never be taken, and the test writes nothing,
+			// so what the remaining edge knows holds before the test too.
+			assert(clone.writeOperands.isEmpty())
+			currentManifest = L2ValueManifest(possible.single().manifest())
+		}
+		(clone as L2ControlFlowInstruction).run {
+			emitWithoutImpossibleEdges(impossible)
+		}
+		// The replacement must end the block, and must not lead where only
+		// an impossible edge led.
+		assert(currentBlock.isNullOr { hasControlFlowAtEnd })
+		currentBlock?.let { lastBlock ->
+			val excludedTargets = impossible.mapToSet { it.targetBlock() } -
+				possible.mapToSet { it.targetBlock() }
+			assert(lastBlock.instructions().last().targetEdges.none {
+				it.targetBlock() in excludedTargets
+			})
+		}
 	}
 
 	/**
-	 * Point the given edge, which can never be taken, at a new block holding
-	 * only impossible code, so that the edge never reaches a merge.  A later
-	 * pass removes the edge, along with any code that leads only to it.  An
-	 * edge whose target has already started code generation is left alone.
-	 *
-	 * @param edge
-	 *   The [L2PcOperand] whose manifest is impossible.
+	 * The blocks of the graph being generated that can't be reached, because
+	 * the blocks of the graph being regenerated that they stand for can't be.
+	 * An [L2Regenerator] records them before generating code, so that an edge
+	 * leading to one is treated as impossible when its instruction is added
+	 * (see [addToCurrentBlock]).
 	 */
-	private fun redirectToImpossibleBlock(edge: L2PcOperand)
-	{
-		val target = edge.targetBlock()
-		if (target.hasStartedCodeGeneration) return
-		val impossibleBlock = L2BasicBlock(
-			"impossible edge to ${target.name()}",
-			target.zone,
-			isCold = true)
-		edge.changeUngeneratedTarget(impossibleBlock)
-		controlFlowGraph.startBlock(impossibleBlock)
-		val cap = when
-		{
-			impossibleBlock.isBehindReachabilityBarrier ->
-				L2_UNREACHABLE_CODE()
-			else -> L2_IMPOSSIBLE_CODE()
-		}
-		impossibleBlock.addInstruction(
-			cap.cloneFor(this, impossibleBlock),
-			L2ValueManifest(edge.manifest()))
-	}
+	val knownImpossibleBlocks = mutableSetOf<L2BasicBlock>()
+
+	/**
+	 * Answer whether the given [edge] of the given newly added [instruction]
+	 * can never be taken, either because its manifest is contradictory, or
+	 * because it leads to one of the [knownImpossibleBlocks].  An edge that
+	 * leads to an [unreachable&#32;target][L2BasicBlock.isUnreachableTarget]
+	 * is already known never to be taken, and kept anyway, so it is not
+	 * considered.
+	 *
+	 * A known impossible block does not make an edge of an
+	 * [L2_SAVE_ALL_AND_PC_TO_INT] or an [L2_CREATE_CONTINUATION] impossible.
+	 * Their edges lead to code that runs only once a continuation has been
+	 * built or resumed, so a contradiction found there says nothing about the
+	 * instruction itself.
+	 *
+	 * @param instruction
+	 *   The instruction that was just added.
+	 * @param edge
+	 *   One of its [targetEdges][L2Instruction.targetEdges].
+	 * @return
+	 *   Whether the edge can never be taken.
+	 */
+	private fun isImpossibleEdge(
+		instruction: L2Instruction,
+		edge: L2PcOperand
+	): Boolean = !edge.targetBlock().isUnreachableTarget
+		&& (edge.manifest().hasImpossibleRestriction
+			|| (edge.targetBlock() in knownImpossibleBlocks
+				&& instruction !is L2_SAVE_ALL_AND_PC_TO_INT
+				&& instruction !is L2_CREATE_CONTINUATION))
 
 	override fun <K : RegisterKind<K>> populateForRead(read: L2ReadOperand<K>)
 	{

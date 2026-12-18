@@ -33,6 +33,8 @@ package avail.interpreter.levelTwo.operation
 
 import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.L2OperandType
+import avail.interpreter.levelTwo.operand.L2PcOperand
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import org.objectweb.asm.Opcodes
 
@@ -54,6 +56,11 @@ class L2_EXIT_FREEZE : L2ControlFlowInstruction()
 	override val isCold get() = true
 
 	override val hasSideEffect get() = true
+
+	/** This has no edges, so none of them can be impossible. */
+	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
+		impossible: List<L2PcOperand>
+	): Unit = error("an instruction without edges has none to do without")
 
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
