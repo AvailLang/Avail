@@ -45,6 +45,7 @@ import avail.optimizer.jvm.CheckedMethod
 import avail.optimizer.jvm.CheckedMethod.Companion.staticMethod
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.jvm.ReferencedInGeneratedCode
+import avail.optimizer.reoptimizer.L2Inliner
 import java.util.concurrent.atomic.AtomicLong
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
@@ -69,6 +70,9 @@ constructor(
 	override val hasSideEffect: Boolean get() = true
 
 	override val isEntryPoint get() = isEntryPointFlag.intValue != 0
+
+	/** An embedded callee is not being invoked, so it counts nothing. */
+	override fun embedIn(inliner: L2Inliner) = Unit
 
 	override fun JVMTranslator.translateToJVM()
 	{

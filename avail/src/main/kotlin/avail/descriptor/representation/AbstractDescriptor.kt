@@ -2670,8 +2670,7 @@ abstract class AbstractDescriptor protected constructor (
 	 */
 	open fun o_MakeImmutableInternal(
 		self: AvailObject,
-		stackToProcess: MutableList<AvailObject>
-)
+		stackToProcess: MutableList<AvailObject>)
 	{
 		assert(mutability == Mutability.IMMUTABLE) {
 			"The descriptor should have been switched to immutable already"

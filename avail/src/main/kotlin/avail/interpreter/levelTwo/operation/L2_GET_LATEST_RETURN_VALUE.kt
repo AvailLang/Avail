@@ -61,6 +61,9 @@ class L2_GET_LATEST_RETURN_VALUE(
 	 */
 	override val hasSideEffect: Boolean get() = true
 
+	/** It receives the result of an embedded call, so it embeds as it is. */
+	override val isEmbeddable get() = true
+
 	/**
 	 * Where every path here leaves an invocation that cannot return (see
 	 * [L2ValueManifest.isDoomed]), no value can have been returned into the

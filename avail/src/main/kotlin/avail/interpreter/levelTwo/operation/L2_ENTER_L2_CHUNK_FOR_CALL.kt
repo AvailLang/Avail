@@ -92,6 +92,24 @@ class L2_ENTER_L2_CHUNK_FOR_CALL(
 
 	override val isEntryPoint get() = true
 
+	/** An embedded callee is entered through its call site instead. */
+	override val isEmbeddable get() = true
+
+	/**
+	 * Bind the arguments of the call site to the callee's argument slots, and
+	 * the function being invoked to the callee's function, if it captures
+	 * it.
+	 */
+	override fun embedIn(inliner: L2Inliner)
+	{
+		writeArguments.elements.zip(inliner.arguments) { write, argument ->
+			inliner.bind(argument, write)
+		}
+		writeFunction.elements.forEach { write ->
+			inliner.bind(inliner.function, write)
+		}
+	}
+
 	override val hasSideEffect get() = true
 
 	/** Stop capturing the function if it's never really used. */

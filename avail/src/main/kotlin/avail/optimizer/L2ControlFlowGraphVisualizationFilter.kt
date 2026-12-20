@@ -251,8 +251,7 @@ class FocusFilter constructor(
 			// Start from all exit blocks (blocks with no forward successors)
 			// Note: This includes both blocks with NO successors (returns,
 			// unreachable) and blocks whose only successors are backward edges
-			// (loop back-edges). The latter have strip-manifest instructions
-			// before them, and we show complete synonyms for backward jumps.
+			// (loop back-edges), for which we show complete synonyms.
 			controlFlowGraph.basicBlockOrder
 				.filter { block ->
 					block.successorEdges().all(L2PcOperand::isBackward)

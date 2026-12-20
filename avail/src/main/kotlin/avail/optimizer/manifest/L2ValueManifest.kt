@@ -56,6 +56,7 @@ import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_GET_LATEST_RETURN_VALUE
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_INVOKE
+import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_MOVE
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
 import avail.interpreter.levelTwo.operation.L2_NOP
@@ -770,7 +771,7 @@ class L2ValueManifest
 	 *   The manifest to copy.  It is left unchanged: the maps are cloned, and
 	 *   the [ValueState]s within them are immutable and safely shared.
 	 */
-	private fun adoptEverythingFrom(original: L2ValueManifest)
+	fun adoptEverythingFrom(original: L2ValueManifest)
 	{
 		classOf.putAll(original.classOf)
 		forward.putAll(original.forward)
@@ -3008,15 +3009,17 @@ class L2ValueManifest
 	}
 
 	/**
-	 * Answer a [Set] of all [L2SemanticValue]s in this manifest.  This is only
-	 * exposed to make sanity checking easier.
+	 * Answer a [Set] of all [L2SemanticValue]s in this manifest.  Besides
+	 * sanity checking, an [L2_JUMP_BACK] uses it to say what passes along its
+	 * edge.
 	 */
 	val allSemanticValuesForChecking: Set<L2SemanticValue> get() =
 		synonymsArray().flatMapTo(mutableSetOf()) { it.semanticValues() }
 
 	/**
-	 * Anwser a [Set] of all [L2Register]s present in this manifets.  This is
-	 * only exposed to make sanity checking easier.
+	 * Answer a [Set] of all [L2Register]s present in this manifest.  Besides
+	 * sanity checking, an [L2_JUMP_BACK] uses it to say what passes along its
+	 * edge.
 	 */
 	val allRegistersForChecking: Set<L2Register<*>> get() =
 		// Aggregate: every register in the manifest, of every kind.
@@ -3285,16 +3288,8 @@ class L2ValueManifest
 	 *   functions.  This can be an [L2Regenerator] if there are any postponed
 	 *   instructions.  If every incoming edge is removed, the generator is
 	 *   left with no current block.
-	 * @param forcePhis
-	 *   Whether to force creation of every possible phi instruction at this
-	 *   point, even if the values always come from the same source. This is
-	 *   needed for loop heads, where the back-edges only show up after that
-	 *   basic block has already produced instructions.  Must only be true if
-	 *   the [generator]'s [L2GeneratorInterface.mode] is [BySemanticValue].
 	 */
-	fun populateForMerge(
-		generator: L2GeneratorInterface,
-		forcePhis: Boolean)
+	fun populateForMerge(generator: L2GeneratorInterface)
 	{
 		assert(classOf.isEmpty())
 		assert(states.isEmpty())
@@ -3308,8 +3303,8 @@ class L2ValueManifest
 		}
 		if (generator.mode == BySemanticValue)
 		{
-			val slices = forceUntilEdgesAgree(generator, forcePhis) ?: return
-			populateSlices(slices, generator, forcePhis)
+			val slices = forceUntilEdgesAgree(generator) ?: return
+			populateSlices(slices, generator)
 		}
 		else
 		{
@@ -3319,7 +3314,7 @@ class L2ValueManifest
 				// Unreachable, or an entry point where no registers are set
 				// yet.
 				0 -> return
-				1 if !forcePhis ->
+				1 ->
 				{
 					adoptEverythingFrom(manifests.single())
 					return
@@ -3504,8 +3499,7 @@ class L2ValueManifest
 		 * The slice is one constant on every edge, because it holds an
 		 * [L2SemanticConstant], or because the union of its restrictions is a
 		 * single value.  The merged synonym needs no register: a constant move
-		 * produces it wherever it is read.  At a loop head, only the first
-		 * reason applies, since a back-edge may bring another value.
+		 * produces it wherever it is read.
 		 */
 		data object Constant : MergeSource
 
@@ -3520,7 +3514,7 @@ class L2ValueManifest
 		 * needs neither a register nor a postponed instruction, and is
 		 * produced once, after the merge, wherever it is first read
 		 * (doc/Optimization/Level_Two/Value_manifest.md §Control flow
-		 * merges.Implicit values).  Never used at a loop head.
+		 * merges.Implicit values).
 		 */
 		data object Implicit : MergeSource
 
@@ -3569,20 +3563,17 @@ class L2ValueManifest
 	 *
 	 * If no edge remains, the generator is left with no current block, and
 	 * the block, now unreachable, is later removed as dead code.  If one
-	 * remains, and phis are not forced, the receiver adopts its manifest.
-	 * Either way, the merge is then complete.
+	 * remains, the receiver adopts its manifest.  Either way, the merge is
+	 * then complete.
 	 *
 	 * @param generator
 	 *   The [L2GeneratorInterface] whose current block is being merged into.
-	 * @param forcePhis
-	 *   Whether phis are forced, as at a loop head.
 	 * @return
 	 *   The slices, on which every edge now agrees, or `null` if the merge is
 	 *   already complete.
 	 */
 	private fun forceUntilEdgesAgree(
-		generator: L2GeneratorInterface,
-		forcePhis: Boolean
+		generator: L2GeneratorInterface
 	): List<MergeSlice>?
 	{
 		val block = generator.currentBlock()
@@ -3597,13 +3588,13 @@ class L2ValueManifest
 					generator.abandonCurrentBlock()
 					return null
 				}
-				1 if !forcePhis ->
+				1 ->
 				{
 					adoptEverythingFrom(edges.single().manifest())
 					return null
 				}
 			}
-			slices = sliceSynonyms(edges.map(L2PcOperand::manifest), forcePhis)
+			slices = sliceSynonyms(edges.map(L2PcOperand::manifest))
 			var changed = false
 			for (slice in slices)
 			{
@@ -3645,14 +3636,11 @@ class L2ValueManifest
 	 *
 	 * @param manifests
 	 *   The [L2ValueManifest]s of the incoming edges.
-	 * @param forcePhis
-	 *   Whether phis are forced, as at a loop head.
 	 * @return
 	 *   The [MergeSlice]s.
 	 */
 	private fun sliceSynonyms(
-		manifests: List<L2ValueManifest>,
-		forcePhis: Boolean
+		manifests: List<L2ValueManifest>
 	): List<MergeSlice>
 	{
 		val survivors = manifests
@@ -3679,7 +3667,7 @@ class L2ValueManifest
 				.reduce(TypeRestriction::union)
 			val registers = {
 				MergeSource.Registers(
-					chooseMergeKind(pick, manifests, restriction, forcePhis))
+					chooseMergeKind(pick, manifests, restriction))
 			}
 			when
 			{
@@ -3689,7 +3677,7 @@ class L2ValueManifest
 						.map { it.defaultRestriction }
 						.reduce(TypeRestriction::intersection),
 					MergeSource.Constant)
-				!forcePhis && restriction.isConstant ->
+				restriction.isConstant ->
 					MergeSlice(values, restriction, MergeSource.Constant)
 				manifests.any { it.hasLiveSemanticValueInAnyKind(pick) } ->
 					MergeSlice(values, restriction, registers())
@@ -3701,8 +3689,7 @@ class L2ValueManifest
 					{
 						postponed.isNotEmpty() ->
 							MergeSource.Postponed(postponed)
-						!forcePhis
-							&& leavesOnlyRunsBehind(pick, manifests)
+						leavesOnlyRunsBehind(pick, manifests)
 							&& values.any { value ->
 								isIsolatedInvocation(value)
 									&& (value as L2SemanticPrimitiveInvocation)
@@ -3714,7 +3701,7 @@ class L2ValueManifest
 				}
 			}
 		}
-		return groundSlices(slices, manifests, forcePhis)
+		return groundSlices(slices, manifests)
 	}
 
 	/**
@@ -3743,15 +3730,12 @@ class L2ValueManifest
 	 *   The [MergeSlice]s, as decided edge by edge.
 	 * @param manifests
 	 *   The [L2ValueManifest]s of the incoming edges.
-	 * @param forcePhis
-	 *   Whether phis are forced, as at a loop head.
 	 * @return
 	 *   The [MergeSlice]s, with each circular one arriving in registers.
 	 */
 	private fun groundSlices(
 		slices: List<MergeSlice>,
-		manifests: List<L2ValueManifest>,
-		forcePhis: Boolean
+		manifests: List<L2ValueManifest>
 	): List<MergeSlice>
 	{
 		val sliceIndex = mutableMapOf<L2SemanticValue, Int>()
@@ -3824,8 +3808,7 @@ class L2ValueManifest
 				slice.values,
 				slice.restriction,
 				MergeSource.Registers(
-					chooseMergeKind(
-						slice.pick, manifests, slice.restriction, forcePhis)))
+					chooseMergeKind(slice.pick, manifests, slice.restriction)))
 			alternatives[demoted] = listOf(emptySet<Int>())
 		}
 	}
@@ -3883,13 +3866,10 @@ class L2ValueManifest
 	 *   The [MergeSlice]s from [forceUntilEdgesAgree].
 	 * @param generator
 	 *   The [L2GeneratorInterface] on which to write the phis.
-	 * @param forcePhis
-	 *   Whether phis are forced, as at a loop head.
 	 */
 	private fun populateSlices(
 		slices: List<MergeSlice>,
-		generator: L2GeneratorInterface,
-		forcePhis: Boolean)
+		generator: L2GeneratorInterface)
 	{
 		val manifests = generator.currentBlock()
 			.predecessorEdges()
@@ -3900,7 +3880,7 @@ class L2ValueManifest
 			{
 				MergeSource.Constant, MergeSource.Implicit -> Unit
 				is MergeSource.Registers -> populateRegisters(
-					slice, source.kind.cast(), manifests, generator, forcePhis)
+					slice, source.kind.cast(), manifests, generator)
 				is MergeSource.Postponed ->
 					source.instructionsByKind.values.forEach {
 						recordPostponedInstruction(
@@ -3967,10 +3947,9 @@ class L2ValueManifest
 
 	/**
 	 * Answer the [RegisterKind] in which every incoming edge must hold a
-	 * [MergeSlice] that arrives in [registers][MergeSource.Registers].  At a
-	 * loop head, where phis are forced, it is boxed.  Otherwise prefer a kind
-	 * that every edge already holds it in, to avoid producing it anew; then
-	 * `int`, where some edge already holds it unboxed and every edge's
+	 * [MergeSlice] that arrives in [registers][MergeSource.Registers].  Prefer
+	 * a kind that every edge already holds it in, to avoid producing it anew;
+	 * then `int`, where some edge already holds it unboxed and every edge's
 	 * restriction fits, to avoid reboxing; and finally a kind chosen from the
 	 * merged restriction.
 	 *
@@ -3980,8 +3959,6 @@ class L2ValueManifest
 	 *   The [L2ValueManifest]s of the incoming edges.
 	 * @param restriction
 	 *   The union of the slice's restrictions on the incoming edges.
-	 * @param forcePhis
-	 *   Whether phis are forced, as at a loop head.
 	 * @return
 	 *   The chosen [RegisterKind].
 	 */
@@ -3989,14 +3966,12 @@ class L2ValueManifest
 		chooseMergeKind(
 		pick: L2SemanticValue,
 		manifests: List<L2ValueManifest>,
-		restriction: TypeRestriction,
-		forcePhis: Boolean
+		restriction: TypeRestriction
 	): RegisterKind<*>
 	{
 		val unionType = restriction.type
 		return when
 		{
-			forcePhis -> BOXED_KIND
 			// It's in int registers in all edges.
 			manifests.all {
 				it.hasLiveSemanticValue(pick, INTEGER_KIND)
@@ -4025,9 +4000,8 @@ class L2ValueManifest
 	/**
 	 * Populate the merged synonym of a [MergeSlice] that every incoming edge
 	 * holds in a register of [kind].  Keep the registers that every edge
-	 * shares, of any kind, unless phis are forced.  Unless that leaves a
-	 * register of [kind], create an [L2_PHI] of [kind] from the edges'
-	 * registers.
+	 * shares, of any kind.  Unless that leaves a register of [kind], create
+	 * an [L2_PHI] of [kind] from the edges' registers.
 	 *
 	 * @param slice
 	 *   The [MergeSlice], whose synonym is already in the receiver.
@@ -4037,25 +4011,18 @@ class L2ValueManifest
 	 *   The [L2ValueManifest]s of the incoming edges.
 	 * @param generator
 	 *   The [L2GeneratorInterface] on which to write the phi.
-	 * @param forcePhis
-	 *   Whether phis are forced, as at a loop head, where the back-edges are
-	 *   not yet attached.
 	 */
 	private fun <K: RegisterKind<K>> populateRegisters(
 		slice: MergeSlice,
 		kind: K,
 		manifests: List<L2ValueManifest>,
-		generator: L2GeneratorInterface,
-		forcePhis: Boolean)
+		generator: L2GeneratorInterface)
 	{
 		val pick = slice.pick
-		if (!forcePhis)
-		{
-			keepCommonRegisters(pick, BOXED_KIND, manifests)
-			keepCommonRegisters(pick, INTEGER_KIND, manifests)
-			keepCommonRegisters(pick, FLOAT_KIND, manifests)
-			if (hasLiveSemanticValue(pick, kind)) return
-		}
+		keepCommonRegisters(pick, BOXED_KIND, manifests)
+		keepCommonRegisters(pick, INTEGER_KIND, manifests)
+		keepCommonRegisters(pick, FLOAT_KIND, manifests)
+		if (hasLiveSemanticValue(pick, kind)) return
 		val sources = manifests.map { m ->
 			kind.readOperand(pick, m.getDefinition(pick, kind))
 		}

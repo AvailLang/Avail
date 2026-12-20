@@ -1008,8 +1008,10 @@ constructor(
 		return readBoxed(parameterTypeWrite)
 	}
 
-	override fun createLoopHeadBlock(name: String): L2BasicBlock =
-		L2BasicBlock(name, null, isLoopHead = true)
+	override fun createLoopHeadBlock(
+		name: String,
+		loopingFrame: Frame
+	): L2BasicBlock = L2BasicBlock(name, null, loopingFrame = loopingFrame)
 
 	override fun createBasicBlock(
 		name: String,
@@ -2126,30 +2128,18 @@ constructor(
 
 		/**
 		 * Create an [L2PcOperand] leading to the given [L2BasicBlock], which
-		 * must be [L2BasicBlock.isLoopHead].
+		 * must be [L2BasicBlock.isLoopHead].  The [L2_JUMP_BACK] that uses it
+		 * decides what information propagates across it.
 		 *
 		 * @param targetBlock
 		 *   The target [L2BasicBlock].
-		 * @param forcedClampedRegisters
-		 *   A [Set] of [L2Register]s that limit the information that can
-		 *   propagate across the new back-edge.
-		 * @param forcedClampedSemanticValues
-		 *   A [Set] of [L2SemanticValue]s that limit the information that can
-		 *   propagate across the new back-edge.
 		 * @return
 		 *   The new [L2PcOperand].
 		 */
-		fun backEdgeTo(
-			targetBlock: L2BasicBlock,
-			forcedClampedRegisters: Set<L2Register<*>>,
-			forcedClampedSemanticValues: Set<L2SemanticValue>
-		): L2PcOperand
+		fun backEdgeTo(targetBlock: L2BasicBlock): L2PcOperand
 		{
 			assert(targetBlock.isLoopHead)
-			val backEdge = L2PcOperand(targetBlock, true)
-			backEdge.forcedClampedRegisters = forcedClampedRegisters
-			backEdge.forcedClampedSemanticValues = forcedClampedSemanticValues
-			return backEdge
+			return L2PcOperand(targetBlock, true)
 		}
 
 		/**

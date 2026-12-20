@@ -235,20 +235,30 @@ class L2RegisterColorer constructor(controlFlowGraph: L2ControlFlowGraph)
 
 	/**
 	 * Now that the interference graph has been constructed, merge together any
-	 * non-interfering nodes that are connected by a move.
+	 * non-interfering nodes that are connected by a move.  Merging two nodes
+	 * gives the merged node the interferences of both, which can rule out a
+	 * later merge, so the moves are considered in descending order of their
+	 * instructions' [L2Instruction.moveCoalescingPriority].  Moves of equal
+	 * priority keep the order of the registers they write.
 	 */
 	fun coalesceNoninterferingMoves()
 	{
-		for (destinationReg in allRegisters)
-		{
-			for (write in destinationReg.definitions())
-			{
-				write.instruction.sourceOfMoveToRegister(write.register())
-					?.let { sourceReg ->
-						coalesceNoninterferingMove(sourceReg, destinationReg)
+		allRegisters
+			.flatMap { destinationRegister ->
+				destinationRegister.definitions().mapNotNull { write ->
+					val instruction = write.instruction
+					instruction.sourceOfMoveToRegister(write.register())?.let {
+						Triple(
+							instruction.moveCoalescingPriority,
+							it,
+							destinationRegister)
 					}
+				}
 			}
-		}
+			.sortedByDescending { it.first }
+			.forEach { (_, sourceRegister, destinationRegister) ->
+				coalesceNoninterferingMove(sourceRegister, destinationRegister)
+			}
 	}
 
 	/**

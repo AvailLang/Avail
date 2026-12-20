@@ -65,6 +65,9 @@ class L2_GET_RETURNING_FUNCTION(
 	 */
 	override val hasSideEffect: Boolean get() = true
 
+	/** It follows an embedded call's return, so it embeds as it is. */
+	override val isEmbeddable get() = true
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,

@@ -54,6 +54,12 @@ class L2_GET_CURRENT_CONTINUATION(
 	var currentContinuation: L2WriteBoxedOperand
 ): L2Instruction()
 {
+	/**
+	 * It reads the continuation that a reification of the chunk built, so it
+	 * embeds as it is, along with that reification.
+	 */
+	override val isEmbeddable get() = true
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,

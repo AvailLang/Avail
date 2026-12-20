@@ -182,6 +182,14 @@ class L2_INVOKE(
 	override val hasSideEffect get() = true
 
 	/**
+	 * A call embeds as it is, along with the reification of the callee's
+	 * frame when the call reifies, which builds the chunk's one
+	 * continuation, and the frames around it only when that continuation
+	 * freezes.
+	 */
+	override val isEmbeddable get() = true
+
+	/**
 	 * Only [ifReturn] can be impossible here, since otherwise the call can't
 	 * be made at all.  The call then can't return, so it becomes a call that
 	 * can't, writing nothing, and keeping whether it [canExpand].

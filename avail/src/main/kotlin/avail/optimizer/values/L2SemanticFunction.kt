@@ -56,6 +56,10 @@ internal class L2SemanticFunction constructor(frame: Frame)
 	override fun equalsSemanticValue(other: L2SemanticValue) =
 		other is L2SemanticFunction && super.equalsSemanticValue(other)
 
+	/** A restart keeps the looping frame's function. */
+	override fun isInvariantWhileLooping(loopingFrame: Frame): Boolean =
+		frame == loopingFrame || super.isInvariantWhileLooping(loopingFrame)
+
 	override val defaultRestriction: TypeRestriction
 		get() = constantRestrictionOrNull ?:
 			restrictionForType(frame.code.functionType())

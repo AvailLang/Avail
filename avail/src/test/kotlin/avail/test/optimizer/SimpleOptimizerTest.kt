@@ -59,6 +59,7 @@ import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.methodName
 import avail.descriptor.representation.A_RawFunction.Companion.numArgs
 import avail.descriptor.representation.A_RawFunction.Companion.numOuters
+import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
 import avail.descriptor.representation.A_Sendable.Companion.bodyBlock
 import avail.descriptor.representation.A_Sendable.Companion.bodySignature
 import avail.descriptor.representation.A_Tuple.Companion.tupleAt
@@ -156,6 +157,7 @@ import avail.interpreter.levelOne.L1Operation.L1_doPushOuter
 import avail.interpreter.levelOne.L1Operation.L1_doSetLocal
 import avail.interpreter.levelOne.L1Operation.L1_doSetOuter
 import avail.interpreter.levelTwo.L2Instruction
+import avail.interpreter.levelTwo.L2JVMChunk
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
@@ -175,6 +177,9 @@ import avail.interpreter.levelTwo.operation.L2_JUMP_IF_KIND_OF_OBJECT
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES.LookupKind.DispatchFallback
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES.LookupKind.Expandable
+import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
+import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
+import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_RETURN
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
@@ -285,6 +290,7 @@ import avail.optimizer.values.Frame
 import avail.optimizer.values.L2SemanticDummy
 import avail.optimizer.values.L2SemanticTemp
 import avail.optimizer.values.L2SemanticValue
+import avail.test.optimizer.OptimizerTestHelper.SimpleWriter
 import avail.utility.notNullAnd
 import java.math.BigInteger
 import org.junit.jupiter.api.AfterEach
@@ -2325,6 +2331,130 @@ class SimpleOptimizerTest
 			"Expected no slow lookup: $instructions")
 		assertEquals(
 			zero, helper.executeRawFunction(rawFunction, listOf(fromInt(3))))
+	}
+
+	/**
+	 * Answer a function of three integers `a`, `b`, and `n`, which pushes a
+	 * label, exits it with `a` if `n = 0`, and otherwise restarts it with the
+	 * arguments that [restartArguments] pushes, followed by `n - 1`.
+	 *
+	 * @param restartArguments
+	 *   How to push the restart's new `a` and `b`.
+	 * @return
+	 *   The [A_RawFunction].
+	 */
+	private fun loopOfThree(
+		restartArguments: SimpleWriter.()->Unit
+	): A_RawFunction = helper.rawFunction(integers) {
+		argumentTypes(integers, integers, integers)
+		// :: $loop;
+		// :: Exit loop with a if n = 0;
+		L1Ext_doPushLabel()
+		L1_doPushLocal(1)
+		L1_doPushLocal(3)
+		pushLiteral(zero)
+		call("_=_", booleanType)
+		call("Exit_with_if_", TOP())
+		L1_doPop()
+		// :: Restart loop with <…, n - 1>
+		L1Ext_doPushLabel()
+		restartArguments()
+		L1_doPushLocal(3)
+		pushLiteral(one)
+		call("_-_", integers)
+		L1_doMakeTuple(3)
+		call("Restart_with_", bottom)
+	}
+
+	/**
+	 * Check the shape of a loop made by restarting a label: each
+	 * [L2_JUMP_BACK] of the final code transfers every argument into the
+	 * head's register for it itself, and in the inlinable graph, which is
+	 * still in SSA form, the loop's head block begins with an [L2_LOOP_HEAD]
+	 * and has no [L2_PHI]s, since the head writes the arguments supplied by
+	 * the [L2_LOOP_ENTER] and each [L2_JUMP_BACK].
+	 *
+	 * @param rawFunction
+	 *   The optimized [A_RawFunction] whose chunk loops.
+	 */
+	private fun assertLoopProtocol(rawFunction: A_RawFunction)
+	{
+		val instructions = rawFunction.l2Instructions
+		val jumps = instructions.filterIsInstance<L2_JUMP_BACK>()
+		assertTrue(
+			jumps.isNotEmpty(),
+			"Expected the restart to become a loop: $instructions")
+		assertTrue(
+			jumps.all {
+				val size = it.arguments.elements.size
+				size > 0 && it.headArguments.elements.size == size
+			},
+			"Expected each jump back to transfer its arguments: $jumps")
+		val graph = (rawFunction.startingChunk as L2JVMChunk).inlinableGraph
+		assertNotNull(graph, "Expected an inlinable graph")
+		val heads = graph.basicBlockOrder.filter { block ->
+			block.instructions().any { it is L2_LOOP_HEAD }
+		}
+		assertEquals(1, heads.size, "Expected one loop head: $heads")
+		val head = heads.single()
+		assertTrue(
+			head.isLoopHead
+				&& head.instructions().first() is L2_LOOP_HEAD
+				&& head.instructions().none { it is L2_PHI<*> },
+			"Expected a phi-free head: ${head.instructions()}")
+	}
+
+	/**
+	 * A loop that restarts with its first two arguments swapped passes each
+	 * head register's value to the other, a cycle that no sequence of
+	 * register moves can perform without a temporary, but which the jump
+	 * back transfers all at once.  Check the loop's shape (see
+	 * [assertLoopProtocol]), and that an odd number of iterations answers the
+	 * original second argument.
+	 */
+	@Test
+	fun testLoopRestartWithSwappedArgumentsTradesTheirRegisters()
+	{
+		val rawFunction = loopOfThree {
+			// :: <b, a, …>
+			L1_doPushLocal(2)
+			L1_doPushLocal(1)
+		}
+		helper.testOptimize(rawFunction)
+		assertLoopProtocol(rawFunction)
+		assertEquals(
+			fromInt(20),
+			helper.executeRawFunction(
+				rawFunction, listOf(fromInt(10), fromInt(20), fromInt(3))))
+		assertEquals(
+			fromInt(10),
+			helper.executeRawFunction(
+				rawFunction, listOf(fromInt(10), fromInt(20), fromInt(4))))
+	}
+
+	/**
+	 * A Fibonacci loop restarts with `<b, a + b, n - 1>`, so the old `b` in
+	 * the head's second register must reach the head's first register, even
+	 * though the head's second register receives the sum in the same
+	 * restart.  Check the loop's shape (see [assertLoopProtocol]) and its
+	 * answer.
+	 */
+	@Test
+	fun testFibonacciLoopRestartTransfersTheOldValues()
+	{
+		val rawFunction = loopOfThree {
+			// :: <b, a + b, …>
+			L1_doPushLocal(2)
+			L1_doPushLocal(1)
+			L1_doPushLocal(2)
+			call("_+_", integers)
+		}
+		helper.testOptimize(rawFunction)
+		assertLoopProtocol(rawFunction)
+		assertEquals(
+			fromInt(55),
+			helper.executeRawFunction(
+				rawFunction, listOf(zero, one, fromInt(10))))
 	}
 
 	/**

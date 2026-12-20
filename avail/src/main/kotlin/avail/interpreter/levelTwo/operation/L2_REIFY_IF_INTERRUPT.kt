@@ -38,6 +38,7 @@ import avail.interpreter.levelTwo.On
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
+import avail.optimizer.reoptimizer.L2Inliner
 import avail.performance.Statistic
 import org.objectweb.asm.Opcodes
 
@@ -64,6 +65,22 @@ class L2_REIFY_IF_INTERRUPT(
 {
 	// It jumps, which counts as a side effect.
 	override val hasSideEffect: Boolean get() = true
+
+	/**
+	 * An embedded copy only continues to [ifNotInterrupt], so its
+	 * reification path is never embedded (see [embedIn]).
+	 */
+	override val embeddedEdges get() = listOf(ifNotInterrupt)
+
+	/**
+	 * Continue along [ifNotInterrupt], dropping the reification path.  A
+	 * callee without a loop runs for a bounded time, and the caller checks
+	 * for interrupts at its own entry and loops.
+	 */
+	override fun embedIn(inliner: L2Inliner)
+	{
+		inliner.jumpTo(inliner.mapBlock(ifNotInterrupt.targetBlock()))
+	}
 
 	/**
 	 * Nothing else checks whether an interrupt has been requested, so the

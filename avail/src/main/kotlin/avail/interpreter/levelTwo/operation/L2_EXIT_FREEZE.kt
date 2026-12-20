@@ -36,6 +36,7 @@ import avail.interpreter.levelTwo.L2OperandType
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
+import avail.optimizer.reoptimizer.L2Inliner
 import org.objectweb.asm.Opcodes
 
 /**
@@ -56,6 +57,15 @@ class L2_EXIT_FREEZE : L2ControlFlowInstruction()
 	override val isCold get() = true
 
 	override val hasSideEffect get() = true
+
+	/**
+	 * Jump to the call site's freeze block, which builds the caller's frame
+	 * ([L2Inliner.exitFreeze]).
+	 */
+	override fun embedIn(inliner: L2Inliner)
+	{
+		inliner.exitFreeze()
+	}
 
 	/** This has no edges, so none of them can be impossible. */
 	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(

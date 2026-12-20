@@ -101,6 +101,9 @@ constructor(
 {
 	override val isPlaceholder get() = true
 
+	/** A label of the callee's own frame disqualifies the callee. */
+	override val isEmbeddable get() = false
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,

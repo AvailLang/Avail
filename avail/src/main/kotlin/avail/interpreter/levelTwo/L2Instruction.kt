@@ -58,7 +58,6 @@ import avail.interpreter.levelTwo.operation.L2_MOVE
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
-import avail.interpreter.levelTwo.operation.L2_STRIP_MANIFEST
 import avail.interpreter.levelTwo.operation.numbers.L2_BIT_LOGIC_OP.BitOperation
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_AT_CONSTANT
 import avail.interpreter.levelTwo.operation.variables.L2_CREATE_VARIABLE
@@ -73,6 +72,7 @@ import avail.optimizer.L2Generator
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2Optimizer.GenerationMode.BySemanticValue
 import avail.optimizer.L2Optimizer.GenerationMode.WithFixedRegisterMap
+import avail.optimizer.L2RegisterColorer
 import avail.optimizer.L2SplitCondition
 import avail.optimizer.L2SplitCondition.KnownExactly
 import avail.optimizer.L2SplitCondition.KnownExactlyTracer
@@ -82,6 +82,7 @@ import avail.optimizer.PostPhiData
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.reoptimizer.L2Inliner
+import avail.optimizer.reoptimizer.L2Inliner.Companion.frameHiddenVariablesMask
 import avail.optimizer.reoptimizer.L2Regenerator
 import avail.optimizer.values.L2SemanticValue
 import avail.utility.PublicCloneable
@@ -237,8 +238,8 @@ constructor() :
 	 * Answer this instruction, or a copy standing in for it as a source
 	 * instruction (see [adoptAsSource]), with every operand for the given
 	 * registers removed, or `null` if nothing of the instruction remains.
-	 * Those registers' values only pass through phis, moves, and
-	 * [L2_STRIP_MANIFEST]s without ever being used (see
+	 * Those registers' values only pass through phis, moves, and a loop's
+	 * argument vectors without ever being used (see
 	 * [DeadCodeAnalyzer.shuffledOnlyRegisters]), so the regeneration that
 	 * removes dead code drops them.  Only instructions that shuffle values,
 	 * or capture one that might be shuffled, have such operands.
@@ -675,6 +676,45 @@ constructor() :
 		originalInstruction: L2Instruction
 	) = cloneFor(this).run {
 		emitTransformedInstruction()
+	}
+
+	/**
+	 * Whether this instruction, in a callee's graph, can be embedded in a
+	 * caller by an [L2Inliner] (see [L2Inliner.inlinableChunkFor]).  By
+	 * default, an instruction can be embedded unless it touches one of the
+	 * [HiddenVariable]s that describe the running frame, which ties it to the
+	 * callee's own invocation (see [L2Inliner.frameHiddenVariablesMask]).
+	 * An instruction that touches them anyway, but which the inliner replaces
+	 * or can embed as it is, says so, as does one that reifies or refers to
+	 * the running frame some other way, such as a label's creation, a
+	 * restart, or the callee's own primitive, which disqualifies the callee.
+	 */
+	open val isEmbeddable: Boolean
+		get() = ((readsHiddenVariablesMask or writesHiddenVariablesMask)
+			and frameHiddenVariablesMask) == 0
+
+	/**
+	 * The edges along which an embedded copy of this instruction may lead,
+	 * which [L2Inliner.inlinableChunkFor] follows to find every instruction
+	 * that would be embedded.  By default, these are all of its
+	 * [targetEdges].
+	 */
+	open val embeddedEdges: List<L2PcOperand> get() = targetEdges
+
+	/**
+	 * Embed this instruction of a callee's graph at the current position of
+	 * the given [L2Inliner].  By default, it is regenerated as it is, once
+	 * its semantic values and edge manifests are translated into the
+	 * inliner's frame ([L2Inliner.embedTranslated]).  An instruction that
+	 * describes the callee's own invocation is replaced instead.  This is
+	 * only called for an instruction that [isEmbeddable].
+	 *
+	 * @param inliner
+	 *   The [L2Inliner] embedding the callee's graph.
+	 */
+	open fun embedIn(inliner: L2Inliner)
+	{
+		inliner.embedTranslated(this)
 	}
 
 	/**
@@ -1134,6 +1174,16 @@ constructor() :
 	open fun sourceOfMoveToRegister(
 		destinationRegister: L2Register<*>
 	): L2Register<*>? = null
+
+	/**
+	 * The priority with which [L2RegisterColorer] considers coalescing each
+	 * register this instruction moves (see [sourceOfMoveToRegister]).
+	 * Coalescing one pair of registers can rule out coalescing another, so
+	 * the moves whose elision saves the most are considered first, those of
+	 * higher priority before those of lower, such as a move that happens on
+	 * every iteration of a loop before one that happens only once.
+	 */
+	open val moveCoalescingPriority: Int get() = 0
 
 	/**
 	 * Create an equivalent of this instruction, transforming each [L2Operand]

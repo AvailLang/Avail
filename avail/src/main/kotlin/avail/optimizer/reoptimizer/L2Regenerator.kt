@@ -55,6 +55,8 @@ import avail.interpreter.levelTwo.operand.L2WriteFloatOperand
 import avail.interpreter.levelTwo.operand.L2WriteIntOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
+import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
+import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
 import avail.interpreter.levelTwo.register.BOXED_KIND
@@ -82,6 +84,7 @@ import avail.optimizer.L2SplitCondition.Companion.reducedConditions
 import avail.optimizer.L2Synonym
 import avail.optimizer.PostPhiData
 import avail.optimizer.manifest.L2ValueManifest
+import avail.optimizer.values.Frame
 import avail.optimizer.values.L2SemanticPrimitiveInvocation
 import avail.optimizer.values.L2SemanticValue
 import avail.optimizer.values.L2SemanticValue.Companion.constant
@@ -608,8 +611,9 @@ constructor(
 			val newBlock = L2BasicBlock(
 				name = originalBlock.name(),
 				zone = originalBlock.zone,
-				isLoopHead = isLoopHead(originalBlock),
+				loopingFrame = loopingFrameOf(originalBlock),
 				isCold = originalBlock.isCold)
+			newBlock.isIrremovable = isIrremovable(originalBlock)
 			newBlock.isUnreachableTarget = originalBlock.isUnreachableTarget
 			newBlock.debugNote.append(originalBlock.debugNote)
 			blockMap[originalBlock] = mutableMapOf(
@@ -693,9 +697,9 @@ constructor(
 						val newBlock = L2BasicBlock(
 							name = originalBlock.name() + suffix,
 							zone = originalBlock.zone,
-							isLoopHead = isLoopHead(originalBlock),
+							loopingFrame = loopingFrameOf(originalBlock),
 							isCold = originalBlock.isCold)
-						newBlock.isIrremovable = originalBlock.isIrremovable
+						newBlock.isIrremovable = isIrremovable(originalBlock)
 						newBlock.isUnreachableTarget =
 							originalBlock.isUnreachableTarget
 						newBlock.debugNote.append(originalBlock.debugNote)
@@ -980,19 +984,36 @@ constructor(
 		sourceBlock.postPhiData
 
 	/**
-	 * Answer whether the blocks regenerated from the given block of the
-	 * source graph are loop heads.  By default they are exactly when the
-	 * source block is.  A loop head merges what reaches it as though a back
-	 * edge could bring anything, so a regenerator whose source graph is known
-	 * to have no back edges, like [L2Inliner], answers `false`.
+	 * Answer the [L2BasicBlock.loopingFrame] of the blocks regenerated from
+	 * the given block of the source graph, or `null` if they are not loop
+	 * heads.  By default they are loop heads exactly when the source block
+	 * is.  A regenerator whose source graph is known to have no back edges,
+	 * like [L2Inliner], answers `null`, and replaces the loop's
+	 * [L2_LOOP_ENTER] and [L2_LOOP_HEAD] itself.
 	 *
 	 * @param sourceBlock
 	 *   The [L2BasicBlock] of the source graph.
 	 * @return
-	 *   Whether to regenerate it as a loop head.
+	 *   The [Frame] whose restarts form the loop, or `null`.
 	 */
-	open fun isLoopHead(sourceBlock: L2BasicBlock): Boolean =
-		sourceBlock.isLoopHead
+	open fun loopingFrameOf(sourceBlock: L2BasicBlock): Frame? =
+		sourceBlock.loopingFrame
+
+	/**
+	 * Answer whether the blocks regenerated from the given block of the
+	 * source graph are [irremovable][L2BasicBlock.isIrremovable].  By default
+	 * they are exactly when the source block is, so that an entry point stays
+	 * one, and its block survives until final code generation.  A regenerator
+	 * that embeds the source graph within another, like [L2Inliner], answers
+	 * `false`.
+	 *
+	 * @param sourceBlock
+	 *   The [L2BasicBlock] of the source graph.
+	 * @return
+	 *   Whether to regenerate it as an irremovable block.
+	 */
+	open fun isIrremovable(sourceBlock: L2BasicBlock): Boolean =
+		sourceBlock.isIrremovable
 
 	/**
 	 * Process the single instruction from the source graph, transforming it as

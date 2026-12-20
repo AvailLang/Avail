@@ -136,9 +136,10 @@ always allowed.
 
 Replaying a block's own facts is sound as long as no path reaches the block
 that did not reach it before.  Losing a predecessor is safe.  Gaining one
-happens only at a loop head, through a back edge ([L2_JUMP_BACK]), and the
-back edge is preceded by [L2_STRIP_MANIFEST] instructions that reduce the
-manifest to the values that cross it.
+happens only at a loop head, through a back edge ([L2_JUMP_BACK]), whose
+manifest is a copy of the one the head started with: the values that stay
+the same while the frame loops, in the same registers (see
+[Value_manifest.md](Value_manifest.md#loop-heads)).
 
 The number of predecessors can still change between a graph and its
 regeneration, through code splitting, without any new path reaching the
@@ -207,7 +208,6 @@ of the block's table, one line per synonym with its restriction.
 [L2ControlFlowInstruction.justAdded]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/L2ControlFlowInstruction.kt
 [L2_JUMP_BACK]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/L2_JUMP_BACK.kt
 [L2Regenerator.processSourceGraph]: ../../../src/main/kotlin/avail/optimizer/reoptimizer/L2Regenerator.kt
-[L2_STRIP_MANIFEST]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/L2_STRIP_MANIFEST.kt
 [L2_MAKE_IMMUTABLE]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/L2_MAKE_IMMUTABLE.kt
 [L2_RECYCLE_IF_MUTABLE]: ../../../src/main/kotlin/avail/interpreter/levelTwo/operation/numbers/L2_RECYCLE_IF_MUTABLE.kt
 [L2Optimizer]: ../../../src/main/kotlin/avail/optimizer/L2Optimizer.kt

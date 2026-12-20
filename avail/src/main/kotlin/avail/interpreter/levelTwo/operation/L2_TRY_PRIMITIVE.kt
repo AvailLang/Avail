@@ -64,6 +64,9 @@ class L2_TRY_PRIMITIVE(
 {
 	override val isEntryPoint get() = true
 
+	/** The callee's own primitive disqualifies it. */
+	override val isEmbeddable get() = false
+
 	// It could fail and jump.
 	override val hasSideEffect get() = true
 

@@ -31,34 +31,53 @@
  */
 package avail.interpreter.levelTwo.operation
 
-import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operand.L2PcOperand
-import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
-import avail.interpreter.levelTwo.operand.L2ReadVectorOperand
-import avail.interpreter.levelTwo.register.L2Register
+import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2GeneratorInterface
-import avail.optimizer.jvm.JVMTranslator
+import avail.optimizer.L2RegisterColorer
 import avail.optimizer.manifest.L2ValueManifest
-import avail.optimizer.values.L2SemanticValue
-import avail.utility.cast
 import avail.utility.mapToSet
 
 /**
- * Unconditionally jump to the level two offset in my [L2PcOperand], while also
- * limiting that edge's [L2ValueManifest] to the [L2ReadVectorOperand]'s reads.
+ * Restart a looping frame, jumping back to its loop's head with new
+ * arguments.  The loop was entered by an [L2_LOOP_ENTER], and its head begins
+ * with an [L2_LOOP_HEAD], whose argument vector corresponds positionally with
+ * this instruction's [arguments] (see [L2LoopJump]).
  *
+ * The edge's [L2ValueManifest] is the one the head started with, which holds
+ * just the values that stay the same while the frame loops, in the registers
+ * that held them when the loop was entered.  Those registers dominate the
+ * loop, so this edge supplies them unchanged, and the head needs no phis.
+ * The edge's clamped registers and semantic values are that manifest's, so
+ * that liveness need not iterate around the loop.
+ *
+ * @constructor
+ *   Create a new [L2_JUMP_BACK].
+ * @param target
+ *   The backward [L2PcOperand] leading to the loop's head.
+ * @param arguments
+ *   The [L2ReadBoxedVectorOperand] of the arguments with which to restart the
+ *   frame.
+ * @param headArguments
+ *   The [L2WriteBoxedVectorOperand] of the head's registers that receive the
+ *   [arguments], once phi moves have been inserted, otherwise empty.
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */
 class L2_JUMP_BACK(
-	var target: L2PcOperand,
-	var registersToKeep: L2ReadBoxedVectorOperand
-): L2ControlFlowInstruction()
+	target: L2PcOperand,
+	arguments: L2ReadBoxedVectorOperand,
+	headArguments: L2WriteBoxedVectorOperand =
+		L2WriteBoxedVectorOperand(emptyList())
+): L2LoopJump(target, arguments, headArguments)
 {
-	// It jumps, which counts as a side effect.
-	override val hasSideEffect get() = true
+	override fun copyWith(
+		target: L2PcOperand,
+		arguments: L2ReadBoxedVectorOperand,
+		headArguments: L2WriteBoxedVectorOperand
+	) = L2_JUMP_BACK(target, arguments, headArguments)
 
 	/**
 	 * A backward edge is never checked for impossibility as it is added,
@@ -71,31 +90,27 @@ class L2_JUMP_BACK(
 	/** A loop's jump back to its head is warm, since the loop runs again. */
 	override val isWarm get() = true
 
+	/**
+	 * Coalescing a register of the head with the argument it receives here
+	 * saves a transfer on every iteration of the loop, while coalescing it
+	 * with the argument the [L2_LOOP_ENTER] supplies saves one only on entry,
+	 * so [L2RegisterColorer] considers these pairings first.
+	 */
+	override val moveCoalescingPriority get() = 1
+
 	override fun instructionWasAdded(
 		manifest: L2ValueManifest)
 	{
-		// Play the reads against the old manifest, which is then filtered.
-		registersToKeep.instructionWasAdded(manifest)
-		val semanticValuesToKeep = mutableSetOf<L2SemanticValue>()
-		val registersToKeep = mutableSetOf<L2Register<*>>()
-		this.registersToKeep.elements.forEach { read: L2ReadBoxedOperand ->
-			semanticValuesToKeep.add(read.semanticValue())
-			manifest.constantOrNullFor(read.semanticValue())?.let { constant ->
-				// Also include any associated semantic constant, to ensure the
-				// invariant of the manifest is maintained – i.e., that any
-				// synonym of boxed values constrained to a constant must
-				// include a semantic constant.
-				semanticValuesToKeep.add(L2SemanticValue.constant(constant))
-			}
-			registersToKeep.add(read.register())
+		arguments.instructionWasAdded(manifest)
+		headArguments.instructionWasAdded(manifest)
+		val entry = target.targetBlock().predecessorEdges().single {
+			!it.isBackward
 		}
-		val edgeManifest = L2ValueManifest(manifest)
-		edgeManifest.clearPostponedInstructions()
-		edgeManifest.retainSemanticValues(semanticValuesToKeep)
-		edgeManifest.retainRegisters(registersToKeep)
+		val edgeManifest = L2ValueManifest(entry.manifest())
 		target.instructionWasAdded(edgeManifest)
-		target.forcedClampedRegisters = registersToKeep
-		target.forcedClampedSemanticValues = semanticValuesToKeep
+		target.forcedClampedRegisters = edgeManifest.allRegistersForChecking
+		target.forcedClampedSemanticValues =
+			edgeManifest.allSemanticValuesForChecking
 	}
 
 	/**
@@ -119,42 +134,5 @@ class L2_JUMP_BACK(
 		basicBlock().postPhiData = manifest.extractPostPhiData()
 		instructionWasAdded(manifest)
 		// Don't do any other post-adjustment of the manifest.
-	}
-
-	override fun replaceConstantReads(
-		generator: L2GeneratorInterface,
-		registerToValueMap: MutableMap<L2Register<*>, L2SemanticValue>)
-	{
-		// Don't replace my registersToKeep with constants, since that makes it
-		// too confusing to process backward jumps and doesn't add any value.
-	}
-
-	/**
-	 * Don't count the [registersToKeep] as being consumed by this instruction,
-	 * as they'll already be counted as consumed by the backward edge, and we
-	 * don't want to unnecessarily force them to be immutable due to the two
-	 * uses.
-	 */
-	override val readsThatMightDestroy get() = emptyList<L2ReadBoxedOperand>()
-
-	/** Keep only what the loop head really uses. */
-	override fun withoutShuffledOnlyValues(
-		shuffledOnly: Set<L2Register<*>>
-	): L2Instruction?
-	{
-		val kept = registersToKeep.elements.filter {
-			it.register() !in shuffledOnly
-		}
-		if (kept.size == registersToKeep.elements.size) return this
-		return adoptAsSource(
-			L2_JUMP_BACK(
-				target.clone().cast(),
-				L2ReadBoxedVectorOperand(kept.map { it.clone().cast() })))
-	}
-
-	override fun JVMTranslator.translateToJVM()
-	{
-		// :: goto offset;
-		jumpOrFallThrough(target)
 	}
 }

@@ -32,10 +32,12 @@
 package avail.optimizer
 
 import avail.interpreter.levelTwo.L2Instruction
+import avail.interpreter.levelTwo.operation.L2LoopJump
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
+import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
+import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_MOVE
 import avail.interpreter.levelTwo.operation.L2_PHI
-import avail.interpreter.levelTwo.operation.L2_STRIP_MANIFEST
 import avail.interpreter.levelTwo.register.L2Register
 import avail.optimizer.manifest.L2Liveness
 import avail.optimizer.values.L2SemanticValue
@@ -158,16 +160,16 @@ internal class DeadCodeAnalyzer constructor(
 
 	/**
 	 * Answer the registers whose values only ever pass through [L2_PHI]s,
-	 * [L2_MOVE]s, and [L2_STRIP_MANIFEST]s, without being used by anything
-	 * else.  Liveness alone keeps such a value, since a strip has a side
-	 * effect and reads all of its inputs, and the [L2_JUMP_BACK] of a loop
-	 * keeps what its loop head's phis need; the function and the arguments of
-	 * a frame circulate around its loops this way even when nothing reads
-	 * them.  The registers are found by following uses backward from every
-	 * read of a [live][liveInstructions] instruction that is not one of these
-	 * shuffles, through the shuffles, around loops as well.  The reads of an
-	 * [L2_JUMP_BACK] are not uses, since what they keep is consumed by the
-	 * loop head's phis.
+	 * [L2_MOVE]s, and a loop's argument vectors, without being used by
+	 * anything else.  Liveness alone keeps such a value, since an
+	 * [L2_LOOP_ENTER] and an [L2_JUMP_BACK] each have a side effect and read
+	 * all of their arguments; the arguments of a looping frame circulate
+	 * around its loop this way even when nothing reads them.  The registers
+	 * are found by following uses backward from every read of a
+	 * [live][liveInstructions] instruction that is not one of these shuffles,
+	 * through the shuffles, around loops as well.  The arguments supplied to
+	 * a loop's head are shuffled into the head's registers (see
+	 * [loopArguments]).
 	 *
 	 * This must follow [analyzeReads], and only makes sense when registers
 	 * are considered.
@@ -209,13 +211,7 @@ internal class DeadCodeAnalyzer constructor(
 					is L2_MOVE<*> -> shuffle(
 						instruction.source.register(),
 						instruction.destination.register())
-					is L2_STRIP_MANIFEST ->
-						instruction.inputs.elements
-							.zip(instruction.outputs.elements)
-							.forEach { (input, output) ->
-								shuffle(input.register(), output.register())
-							}
-					is L2_JUMP_BACK -> Unit
+					is L2LoopJump -> loopArguments(instruction, ::shuffle)
 					else -> if (instruction in liveInstructions)
 					{
 						instruction.readOperands.forEach { use(it.register()) }
@@ -228,5 +224,35 @@ internal class DeadCodeAnalyzer constructor(
 			sourcesByDestination[toVisit.removeLast()]?.forEach(::use)
 		}
 		return written - used
+	}
+
+	/**
+	 * Treat each argument that an [L2_LOOP_ENTER] or [L2_JUMP_BACK] supplies
+	 * to its loop's head as shuffled into the head's register in the same
+	 * position.  While the graph is in SSA form, the head's [L2_LOOP_HEAD]
+	 * writes that register.  Once phi moves have been inserted, the jump
+	 * writes it instead, as one of its
+	 * [headArguments][L2LoopJump.headArguments], and the [L2_LOOP_HEAD]
+	 * reads it.
+	 *
+	 * @param jump
+	 *   The [L2LoopJump] supplying the arguments.
+	 * @param shuffle
+	 *   What to do with each source register and the head's corresponding
+	 *   destination register.
+	 */
+	private fun loopArguments(
+		jump: L2LoopJump,
+		shuffle: (L2Register<*>, L2Register<*>)->Unit)
+	{
+		val destinations = when
+		{
+			jump.headArguments.elements.isEmpty() ->
+				L2_LOOP_HEAD.of(jump.target).arguments.elements
+			else -> jump.headArguments.elements
+		}
+		destinations.zip(jump.arguments.elements) { write, read ->
+			shuffle(read.register(), write.register())
+		}
 	}
 }

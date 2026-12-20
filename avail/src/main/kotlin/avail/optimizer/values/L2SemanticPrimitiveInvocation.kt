@@ -83,6 +83,12 @@ private constructor(
 
 	override fun toString(): String = primitive.printSemanticInvocation(this)
 
+	/** An invocation is invariant if all of its arguments are. */
+	override fun isInvariantWhileLooping(loopingFrame: Frame): Boolean =
+		argumentSemanticValues.all {
+			it.isInvariantWhileLooping(loopingFrame)
+		}
+
 	override fun transform(
 		semanticValueTransformer:
 			(L2SemanticValue) -> L2SemanticValue,

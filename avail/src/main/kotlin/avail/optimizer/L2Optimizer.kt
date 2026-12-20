@@ -51,25 +51,26 @@ import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2ReadOperand
 import avail.interpreter.levelTwo.operand.L2ReadVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
+import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteOperand
 import avail.interpreter.levelTwo.operation.L2ConditionalJump
+import avail.interpreter.levelTwo.operation.L2LoopJump
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
+import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
+import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_MAKE_IMMUTABLE
 import avail.interpreter.levelTwo.operation.L2_MOVE
-import avail.interpreter.levelTwo.operation.L2_MOVE_BOXED
 import avail.interpreter.levelTwo.operation.L2_NOP
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
-import avail.interpreter.levelTwo.operation.L2_STRIP_MANIFEST
 import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
 import avail.interpreter.levelTwo.operation.numbers.L2_RECYCLE_IF_MUTABLE
 import avail.interpreter.levelTwo.operation.tuples.L2_APPEND_TO_TUPLE
-import avail.interpreter.levelTwo.register.BOXED_KIND
 import avail.interpreter.levelTwo.register.L2BoxedRegister
 import avail.interpreter.levelTwo.register.L2Register
 import avail.interpreter.levelTwo.register.RegisterKind
@@ -210,21 +211,9 @@ class L2Optimizer internal constructor(
 			block.instructions().forEach(L2Instruction::justRemoved)
 			block.instructions().clear()
 		}
-		val changed = blocks.removeAll(unreachable)
-		// See if any blocks no longer need to be a loop head.
-		if (changed)
-		{
-			for (block in blocks)
-			{
-				if (block.isLoopHead
-					&& block.predecessorEdges().none(L2PcOperand::isBackward))
-				{
-					// It's a loop head that has no back-edges pointing to it.
-					block.isLoopHead = false
-				}
-			}
-		}
-		return changed
+		// A loop head stays one even if its back-edges were removed, since it
+		// still begins with an L2_LOOP_HEAD, reached by its L2_LOOP_ENTER.
+		return blocks.removeAll(unreachable)
 	}
 
 	/**
@@ -998,7 +987,11 @@ class L2Optimizer internal constructor(
 	 * transformation does not preserve SSA form, because the formerly phi
 	 * variables will have multiple defining instructions (the new moves).
 	 *
-	 * Also eliminate the phi functions.
+	 * Also eliminate the phi functions.  A loop's head has no phis; instead,
+	 * its [L2_LOOP_ENTER] and each [L2_JUMP_BACK] take over the writes of the
+	 * registers that its [L2_LOOP_HEAD] wrote, transferring their arguments
+	 * into them all at once (see [L2LoopJump]), and the [L2_LOOP_HEAD] then
+	 * reads those registers.
 	 */
 	fun insertPhiMoves()
 	{
@@ -1037,36 +1030,26 @@ class L2Optimizer internal constructor(
 					}
 					addInstruction(basicTransformInstruction(instruction))
 				}
-				instruction is L2_JUMP_BACK ->
+				// The loop's entry and each jump back take over the writes of
+				// the head's arguments, transferring their own arguments into
+				// those registers.
+				instruction is L2LoopJump ->
 				{
-					val moves = inserts[instruction.targetEdges.single()]
-					if (moves == null)
-					{
-						addInstruction(basicTransformInstruction(instruction))
-					}
-					else
-					{
-						+L2_NOP("Inserting ${moves.size} phi moves before " +
-							"backward jump:")
-						moves.forEach { move ->
-							addInstruction(basicTransformInstruction(move))
-						}
-						// We have to update which entities are to be kept along
-						// the back-edge.
-						val reads = moves.map { move ->
-							(move as L2_MOVE_BOXED).destination.run {
-								BOXED_KIND.readOperand(
-									pickSemanticValue(),
-									register())
-							}
-						}
-						addInstruction(
-							basicTransformInstruction(
-								L2_JUMP_BACK(
-									instruction.target,
-									L2ReadBoxedVectorOperand(reads))))
-					}
+					val head = L2_LOOP_HEAD.of(instruction.target)
+					addInstruction(
+						basicTransformInstruction(
+							instruction.copyWith(
+								instruction.target,
+								instruction.arguments,
+								head.arguments.clone())))
 				}
+				instruction is L2_LOOP_HEAD ->
+					addInstruction(
+						basicTransformInstruction(
+							L2_LOOP_HEAD(
+								L2WriteBoxedVectorOperand(emptyList()),
+								L2ReadBoxedVectorOperand(
+									instruction.argumentReads()))))
 				instruction.altersControlFlow ->
 				{
 					val activeBlock = currentBlock()
@@ -1873,8 +1856,7 @@ class L2Optimizer internal constructor(
 					definitions.getOrPut(it.register(), ::mutableSetOf).add(it)
 				}
 				if (generator.mode == BySemanticValue
-					&& instruction !is L2_PHI<*>
-					&& instruction !is L2_STRIP_MANIFEST)
+					&& instruction !is L2_PHI<*>)
 				{
 					// An instruction cannot read and write the same semantic
 					// value in the same register kind.  Converting between
@@ -1985,19 +1967,6 @@ class L2Optimizer internal constructor(
 							assert(edge.manifest().hasSemanticValue(
 								read.semanticValue()))
 						}
-					// Special case: If we forced phi creation at the loop head
-					// so that we could later insert a backward jump to it, we
-					// must treat that 1-way phi as preventing its sole
-					// predeccessor edge's semantic value and register from
-					// being propagated (otherwise the wrong semantic value and
-					// register could be accessed downstream, after a backward
-					// jump is inserted).
-					if (instruction.sources.elements.size == 1)
-					{
-						val soleRead = instruction.sources.elements[0]
-						values.remove(soleRead.semanticValue())
-						registers.remove(soleRead.register())
-					}
 				}
 				else
 				{
@@ -2036,11 +2005,6 @@ class L2Optimizer internal constructor(
 							}
 						}
 					}
-				}
-				if (instruction is L2_STRIP_MANIFEST)
-				{
-					values.clear()
-					registers.clear()
 				}
 				// Record the writes, being careful for the last instruction to
 				// populate only the writes that correspond with the edge to be
@@ -2145,22 +2109,6 @@ class L2Optimizer internal constructor(
 					workingSet.writeRegister(
 						instruction.destination.register(),
 						registerIdFunction)
-					continue
-				}
-				if (instruction is L2_STRIP_MANIFEST)
-				{
-					for (register in instruction.sourceRegisters)
-					{
-						workingSet.readRegister(register, registerIdFunction)
-					}
-					// Clear the working set of visible registers, and add back
-					// each one that was in the write vector of the strip
-					// manifest.
-					workingSet.clearAll()
-					for (register in instruction.destinationRegisters)
-					{
-						workingSet.writeRegister(register, registerIdFunction)
-					}
 					continue
 				}
 				// It's an ordinary instruction (possibly the last).

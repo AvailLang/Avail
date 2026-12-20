@@ -45,7 +45,14 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionF
 import avail.interpreter.levelTwo.register.L2BoxedRegister
 import avail.interpreter.primitive.Isolated
 import avail.interpreter.primitive.Primitive
+import avail.interpreter.primitive.Primitive.Flag
+import avail.interpreter.primitive.Primitive.Flag.AlwaysSwitchesContinuation
 import avail.interpreter.primitive.Primitive.Flag.CanFold
+import avail.interpreter.primitive.Primitive.Flag.CanSuspend
+import avail.interpreter.primitive.Primitive.Flag.CanSwitchContinuations
+import avail.interpreter.primitive.Primitive.Flag.CatchException
+import avail.interpreter.primitive.Primitive.Flag.Invokes
+import avail.interpreter.primitive.Primitive.Flag.Unknown
 import avail.interpreter.primitive.objects.P_PrivateGetSpecificObjectField
 import avail.interpreter.primitive.privatehelpers.P_GetGlobalVariableValue
 import avail.interpreter.primitive.types.P_Satisfactions
@@ -136,6 +143,14 @@ constructor(
 	/** It depends on the primitive. */
 	override val hasSideEffect: Boolean
 		get() = primitive.constant.l2HasSideEffect
+
+	/**
+	 * It can be embedded unless its primitive needs the frame running it
+	 * (see [frameSensitivePrimitiveFlags]).
+	 */
+	override val isEmbeddable: Boolean
+		get() = frameSensitivePrimitiveFlags.none(
+			primitive.constant::hasFlag)
 
 	/** Defer to the primitive. */
 	override fun canBePostponed(manifest: L2ValueManifest): Boolean =
@@ -400,4 +415,19 @@ constructor(
 			true -> super.readsThatMightDestroy
 			else -> emptyList()
 		}
+
+	companion object
+	{
+		/**
+		 * The [Flag]s of a primitive that needs the frame running it, so that
+		 * a run of it cannot be embedded in a caller.
+		 */
+		private val frameSensitivePrimitiveFlags = listOf(
+			CanSuspend,
+			Invokes,
+			CanSwitchContinuations,
+			AlwaysSwitchesContinuation,
+			CatchException,
+			Unknown)
+	}
 }

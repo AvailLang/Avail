@@ -65,6 +65,12 @@ constructor(
 
 	override val hasSideEffect: Boolean get() = true
 
+	/**
+	 * It ends the reification that builds the chunk's one continuation, so
+	 * it embeds as it is, along with that reification.
+	 */
+	override val isEmbeddable get() = true
+
 	/** This has no edges, so none of them can be impossible. */
 	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
 		impossible: List<L2PcOperand>

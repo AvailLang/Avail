@@ -102,6 +102,19 @@ class Frame constructor(
 	 */
 	fun depth(): Int = iterableWith(Frame::outerFrame).count()
 
+	/**
+	 * Answer whether this frame is the given [frame] or runs inside it,
+	 * which is to say whether [frame] is this frame or one of its
+	 * [outerFrame]s.
+	 *
+	 * @param frame
+	 *   The `Frame` that might enclose this one.
+	 * @return
+	 *   Whether this frame is [frame] or is nested within it.
+	 */
+	fun isWithin(frame: Frame): Boolean =
+		iterableWith(Frame::outerFrame).any { it == frame }
+
 	override fun toString(): String = debugName
 
 	/**

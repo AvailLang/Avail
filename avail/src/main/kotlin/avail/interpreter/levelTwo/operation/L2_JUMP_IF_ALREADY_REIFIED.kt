@@ -61,6 +61,12 @@ class L2_JUMP_IF_ALREADY_REIFIED(
 	@On(FAILURE) var ifNotAlreadyReified: L2PcOperand
 ): L2ConditionalJump()
 {
+	/**
+	 * It tests whether the running frame has been reified, for a label's
+	 * creation, which disqualifies the callee.
+	 */
+	override val isEmbeddable get() = false
+
 	override fun JVMTranslator.translateToJVM()
 	{
 		// :: if (interpreter.isInterruptRequested()) goto ifInterrupt;

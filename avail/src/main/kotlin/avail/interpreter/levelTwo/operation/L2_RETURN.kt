@@ -40,6 +40,8 @@ import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition.Companion.knownExactlyConditions
 import avail.optimizer.PostPhiData
 import avail.optimizer.jvm.JVMTranslator
+import avail.optimizer.reoptimizer.L2Inliner
+import avail.optimizer.values.Frame
 import org.objectweb.asm.Opcodes
 
 /**
@@ -61,6 +63,18 @@ class L2_RETURN(
 ): L2ControlFlowInstruction()
 {
 	override val hasSideEffect get() = true
+
+	/**
+	 * Make the result the inlined frame's [result][Frame.result], and
+	 * continue with the code after the call.
+	 */
+	override fun embedIn(inliner: L2Inliner)
+	{
+		inliner.move(
+			inliner.translateRead(returnValue).semanticValue(),
+			listOf(inliner.inlinedFrame.result()))
+		inliner.jumpTo(inliner.returnBlock)
+	}
 
 	/** This has no edges, so none of them can be impossible. */
 	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(

@@ -160,6 +160,24 @@ protected constructor(
 	open val isExtractTag: Boolean get() = false
 
 	/**
+	 * Answer whether this semantic value keeps the same value while
+	 * [loopingFrame] loops, so that the register holding it when the loop is
+	 * entered still holds it at every iteration of the loop's head.  A
+	 * restart of the frame supplies new arguments, so the values of that
+	 * frame's slots, and of any frame running inside it, are not invariant,
+	 * nor is anything computed from them.  A constant is invariant, as are
+	 * the values of frames outside the looping frame, and the looping frame's
+	 * function and caller, which a restart keeps.
+	 *
+	 * @param loopingFrame
+	 *   The [Frame] whose restarts form the loop.
+	 * @return
+	 *   Whether the value is the same at every iteration.
+	 */
+	open fun isInvariantWhileLooping(loopingFrame: Frame): Boolean =
+		isConstant
+
+	/**
 	 * Transform the receiver.  If it's composed of parts, transform them with
 	 * the supplied [Function]s.
 	 *

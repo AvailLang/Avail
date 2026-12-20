@@ -56,6 +56,10 @@ internal class L2SemanticCaller constructor(frame: Frame)
 	override fun equalsSemanticValue(other: L2SemanticValue): Boolean =
 		other is L2SemanticCaller && super.equalsSemanticValue(other)
 
+	/** A restart keeps the looping frame's caller. */
+	override fun isInvariantWhileLooping(loopingFrame: Frame): Boolean =
+		frame == loopingFrame || super.isInvariantWhileLooping(loopingFrame)
+
 	override fun transform(
 		semanticValueTransformer:
 			(L2SemanticValue) -> L2SemanticValue,

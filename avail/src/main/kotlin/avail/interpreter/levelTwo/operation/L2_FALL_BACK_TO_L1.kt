@@ -32,6 +32,8 @@
 package avail.interpreter.levelTwo.operation
 
 import avail.descriptor.representation.A_BasicObject
+import avail.descriptor.representation.A_Type.Companion.returnType
+import avail.descriptor.types.PrimitiveTypeDescriptor.Types.ANY
 import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.fallBackToL1Method
 import avail.interpreter.levelOne.L1Chunk
@@ -42,6 +44,8 @@ import avail.interpreter.levelTwo.operand.L2IntImmediateOperand
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
+import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
+import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.reoptimizer.L2Inliner
@@ -86,6 +90,37 @@ class L2_FALL_BACK_TO_L1(
 
 	// Never remove this.
 	override val hasSideEffect get() = true
+
+	/**
+	 * Once embedded, it continues in L1 through an
+	 * [L2_INLINED_FALL_BACK_TO_L1] instead (see [embedIn]).
+	 */
+	override val isEmbeddable get() = true
+
+	/**
+	 * Become an [L2_INLINED_FALL_BACK_TO_L1], which continues the callee in
+	 * L1, then either continues like a return or, if the L1 code reifies,
+	 * reifies the caller's frame through the call site's reification path.
+	 */
+	override fun embedIn(inliner: L2Inliner)
+	{
+		val fallBack = inliner.translated(this)
+		val inlinedFrame = inliner.inlinedFrame
+		val resultType = inlinedFrame.code.functionType().returnType
+		inliner.run {
+			+L2_INLINED_FALL_BACK_TO_L1(
+				fallBack.function,
+				fallBack.pc,
+				fallBack.stackp,
+				fallBack.frameValues,
+				boxedWrite(
+					inlinedFrame.result(),
+					restrictionForType(
+						if (resultType.isBottom) ANY() else resultType)),
+				edgeTo(returnBlock),
+				edgeTo(reificationTarget))
+		}
+	}
 
 	/** This has no edges, so none of them can be impossible. */
 	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(

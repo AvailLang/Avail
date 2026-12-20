@@ -507,7 +507,7 @@ those of values with no writer at all (see
 
 `populateForMerge` fills an empty manifest for a block with several
 predecessors.  A block with one predecessor simply adopts that edge's
-manifest, unless phis are being forced at a loop head.
+manifest.  A loop head is not a merge (see [Loop heads](#loop-heads)).
 
 In `BySemanticValue` mode, each incoming manifest first simplifies its
 postponed instructions, and the merge then proceeds in two phases.
@@ -524,21 +524,17 @@ lost here is what code splitting exists to recover.  Each slice is supplied
 in one of four ways:
 
 - **Constant.**  The slice holds a semantic constant, or the union of its
-  restrictions is a single value.  It needs no register.  At a loop head,
-  only a semantic constant counts, since a back-edge may bring another
-  value.
+  restrictions is a single value.  It needs no register.
 - **Registers.**  Some edge holds the slice in a register of some kind.
   Every edge must then hold it in a register of one kind, chosen to avoid
-  producing it anew and to avoid reboxing where possible, and always boxed
-  at a loop head.
+  producing it anew and to avoid reboxing where possible.
 - **Postponed.**  No edge holds it in a register, and every edge has a
   postponed instruction for it in some kind, all `equivalentTo` one
   another, reading only values that survive the merge.
 - **Implicit.**  No edge holds it in a register, no edge has a postponed
   instruction for it that is better than running its invocation, and it is
   named by an invocation of an `Isolated` primitive whose arguments survive
-  the merge (see [Implicit values](#implicit-values)).  Never at a loop
-  head.
+  the merge (see [Implicit values](#implicit-values)).
 
 A slice that is none of the last three is supplied in registers.  The
 postponed and implicit slices are then [grounded](#implicit-values), which
@@ -560,8 +556,7 @@ never be taken.  The predecessor block is then reduced to a lone
 loop head, which removes the edge from the merge, and the phase starts over
 with the edges that remain.  If none remains, the merge block is left
 unreachable, with no code generated in it, and is removed as dead code.  If
-one remains and phis are not forced, the new manifest simply adopts its
-manifest.
+one remains, the new manifest simply adopts its manifest.
 
 **Phase two: construction.**  The edges now agree on how each slice is
 supplied, so building the new manifest generates nothing but phis.  Each
@@ -569,13 +564,54 @@ slice becomes a class restricted to the union of the edges' restrictions,
 or for a semantic constant, to that constant.  A slice supplied in
 registers keeps every register that holds it on every edge, of any kind,
 and gets a phi of its chosen kind unless one of those registers is of that
-kind.  At a loop head no registers are kept, and the phi is always
-created.  A postponed slice gets an instruction merged from the edges',
-still postponed.  These are recorded after every class exists, so each is
+kind.  A postponed slice gets an instruction merged from the edges', still
+postponed.  These are recorded after every class exists, so each is
 indexed under the classes it reads.
 
 Binding each new class's members rebuilds the index of users, so it never
 needs to be carried across a merge separately.
+
+### Loop heads
+
+A loop is formed by restarts of a frame, and its head is generated before
+any of its back edges exist, so the head cannot merge what they will bring.
+It needs no merge.  The loop is entered by an `L2_LOOP_ENTER` carrying the
+frame's initial arguments, and the head begins with an `L2_LOOP_HEAD`,
+which writes the arguments afresh, restricted to their declared parameter
+types.  Each restart is an `L2_JUMP_BACK` carrying new arguments.  The
+three argument vectors correspond by position, and take the place of phis
+for the arguments.
+
+Every other value at the head is one that stays the same while the frame
+loops: a constant, the frame's function or caller, a value of a frame
+outside the looping one, or an invocation of only such values.  The
+entry's edge keeps exactly those, dropping the values of the looping
+frame's slots, of frames inside it, and anything computed from them, along
+with every postponed instruction and the registers of constants.  The head
+adopts that edge's manifest.  The registers it keeps were written before
+the loop and dominate it, so every back edge supplies them unchanged: an
+`L2_JUMP_BACK`'s edge manifest is a copy of the entry's, and the registers
+and values in it are what its edge clamps, so that liveness need not
+iterate around the loop.
+
+When phi moves are inserted, the entry and each back edge take over the
+writes of the registers that the `L2_LOOP_HEAD` wrote, and the
+`L2_LOOP_HEAD`, which generates no code, reads them instead, keeping them
+and their restrictions visible at the head.  Each jump then transfers all
+of its arguments into the head's registers at once, as a parallel move:
+it pushes every argument onto the JVM operand stack, then pops each into
+its head register, so an argument may come from a head register that the
+same jump replaces, as when two arguments trade places, with no temporary
+and no ordering of moves.
+
+The arguments of one iteration end their lives at the jump, as the head
+registers of the next begin theirs, so register coloring finds no
+interference between an argument and the head register it is transferred
+into, and treats each pair as a move it may coalesce, which elides that
+transfer.  Merging two registers can rule out a later merge, so the
+transfers of the back edges are considered before those of the entry: a
+transfer saved at a back edge is saved on every iteration, one saved at
+the entry only once.
 
 ### Implicit values
 
@@ -612,8 +648,7 @@ instead, each edge producing it in its own way.
 The group can be carried only if the new manifest can produce it, which
 needs every argument of one of its invocations to be producible there.  A
 group with an argument that neither survives nor is a semantic constant is
-supplied in registers like any other.  At a loop head, where phis are
-forced, nothing is carried implicitly.
+supplied in registers like any other.
 
 Surviving is decided edge by edge, though, and is not enough on its own.
 A slice supplied as a constant or in registers is producible in the new

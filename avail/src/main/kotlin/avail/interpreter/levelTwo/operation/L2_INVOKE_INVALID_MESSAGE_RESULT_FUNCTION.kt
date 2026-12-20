@@ -47,6 +47,7 @@ import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2PcVectorOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
+import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.reoptimizer.L2Inliner
@@ -112,6 +113,40 @@ L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION(
 
 	// Never remove this.
 	override val hasSideEffect get() = true
+
+	/**
+	 * It reads its functions explicitly, so it can report for an embedded
+	 * frame (see [embedIn]).
+	 */
+	override val isEmbeddable get() = true
+
+	/**
+	 * Without an [onReification] edge, the report was for the callee's own
+	 * frame, so it gains an edge to the call site's reification path, which
+	 * stacks the caller's frame beneath it.  With one, the report is in a
+	 * callee's own embedded callee, and already reifies the callee's frame,
+	 * from which a freeze builds the rest, so it is embedded as it is.
+	 */
+	override fun embedIn(inliner: L2Inliner)
+	{
+		if (onReification.edges.isNotEmpty())
+		{
+			inliner.embedTranslated(this)
+			return
+		}
+		val report = inliner.translated(this)
+		inliner.run {
+			+L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION(
+				report.function,
+				report.returningFunction,
+				report.returnedValue,
+				report.expectedType,
+				report.pc,
+				report.stackp,
+				report.frameValues,
+				L2PcVectorOperand(listOf(edgeTo(reificationTarget))))
+		}
+	}
 
 	/**
 	 * Nothing else reports the wrong value, and an absent [onReification]

@@ -154,6 +154,8 @@ import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_TYPES
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES.LookupKind.Expandable
 import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES.LookupKind.Megamorphic
+import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
+import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
 import avail.interpreter.levelTwo.operation.L2_NOP
 import avail.interpreter.levelTwo.operation.L2_REIFY_IF_INTERRUPT
@@ -161,7 +163,6 @@ import avail.interpreter.levelTwo.operation.L2_RETURN
 import avail.interpreter.levelTwo.operation.L2_RETURN_FROM_REIFICATION_HANDLER
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
-import avail.interpreter.levelTwo.operation.L2_STRIP_MANIFEST
 import avail.interpreter.levelTwo.operation.L2_TRY_PRIMITIVE
 import avail.interpreter.levelTwo.operation.L2_TYPE_UNION
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
@@ -462,8 +463,8 @@ class L1Translator private constructor(
 
 	/**
 	 * Answer a fresh write of the top frame's function, as captured on entry
-	 * by [L2_ENTER_L2_CHUNK_FOR_CALL] and carried across restarts by each
-	 * [L2_STRIP_MANIFEST].
+	 * by [L2_ENTER_L2_CHUNK_FOR_CALL].  A restart keeps the function, so it
+	 * keeps its register throughout the frame's loop.
 	 *
 	 * @return
 	 *   The [L2WriteBoxedOperand] for the function.
@@ -1346,7 +1347,7 @@ class L1Translator private constructor(
 				return
 			}
 		}
-		val afterPrimitive = createLoopHeadBlock("After optional primitive")
+		val afterPrimitive = createBasicBlock("After optional primitive")
 		afterPrimitive.isIrremovable = true
 		specialBlocks[AFTER_OPTIONAL_PRIMITIVE] = afterPrimitive
 		jumpTo(afterPrimitive)
@@ -1372,20 +1373,6 @@ class L1Translator private constructor(
 						restrictionForType(tupleType.typeAtIndex(i)))
 				}),
 			L2WriteBoxedVectorOperand(listOf(functionWrite())))
-		// Insulate the jump to the loop head, so that the original registers
-		// won't be used.  Note that the same semantic values are being written,
-		// but strip-manifest clears the whole manifest before adding them, so
-		// they won't interfere with the ones populated above.  The function
-		// passes through as well, since it doesn't change across restarts.
-		+L2_STRIP_MANIFEST(
-			L2ReadBoxedVectorOperand(
-				(1..numArgs).map(::readSlot) + readBoxed(topFrame.function())),
-			L2WriteBoxedVectorOperand(
-				(1..numArgs).map { i ->
-					boxedWrite(
-						semanticSlot(i),
-						restrictionForType(tupleType.typeAtIndex(i)))
-				} + functionWrite()))
 
 		// Do any reoptimization before capturing arguments.
 		val optimization = optimizationLevel
@@ -1399,13 +1386,27 @@ class L1Translator private constructor(
 		// afterOptionalInitialPrimitiveBlock in the new chunk.
 
 		// Here's where a local P_RestartContinuationWithArguments is optimized
-		// to jump to. It's expected to place the replacement arguments into
-		// semantic slots n@1.
+		// to jump back to, with an L2_JUMP_BACK supplying the new arguments.
+		// The loop is entered with the initial arguments, and the head writes
+		// them afresh into the argument slots, restricted to the declared
+		// parameter types.  The function, and anything else that stays the
+		// same while the frame loops, keeps its register.
 		val loopHead = createLoopHeadBlock(
-			"Loop head for " + code.methodName.asNativeString())
+			"Loop head for " + code.methodName.asNativeString(),
+			topFrame)
 		specialBlocks[RESTART_LOOP_HEAD] = loopHead
-		jumpTo(loopHead)
+		+L2_LOOP_ENTER(
+			edgeTo(loopHead),
+			L2ReadBoxedVectorOperand((1..numArgs).map(::readSlot)))
 		startBlock(loopHead)
+		+L2_LOOP_HEAD(
+			L2WriteBoxedVectorOperand(
+				(1..numArgs).map { i ->
+					boxedWrite(
+						semanticSlot(i),
+						restrictionForType(tupleType.typeAtIndex(i)))
+				}),
+			L2ReadBoxedVectorOperand(emptyList()))
 
 		// Create the local variables.  The creation of an elidable local is
 		// postponed, so it migrates through the graph during optimization,

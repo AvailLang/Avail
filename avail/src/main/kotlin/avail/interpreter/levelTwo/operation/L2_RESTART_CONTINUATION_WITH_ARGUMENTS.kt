@@ -64,6 +64,9 @@ class L2_RESTART_CONTINUATION_WITH_ARGUMENTS(
 {
 	override val hasSideEffect get() = true
 
+	/** A restart replaces the running frame, disqualifying the callee. */
+	override val isEmbeddable get() = false
+
 	/** This has no edges, so none of them can be impossible. */
 	override fun L2GeneratorInterface.emitWithoutImpossibleEdges(
 		impossible: List<L2PcOperand>

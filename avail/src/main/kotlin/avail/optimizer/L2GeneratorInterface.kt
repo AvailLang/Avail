@@ -37,11 +37,8 @@ import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_ChunkDependable
 import avail.descriptor.representation.A_Function
 import avail.descriptor.representation.A_RawFunction
-import avail.descriptor.representation.A_RawFunction.Companion.declarationNames
 import avail.descriptor.representation.A_RawFunction.Companion.numArgs
 import avail.descriptor.representation.A_RawFunction.Companion.outerTypeAt
-import avail.descriptor.representation.A_String.Companion.asNativeString
-import avail.descriptor.representation.A_Tuple.Companion.tupleAt
 import avail.descriptor.representation.A_Type
 import avail.descriptor.representation.A_Type.Companion.argsTupleType
 import avail.descriptor.representation.A_Type.Companion.typeAtIndex
@@ -58,7 +55,6 @@ import avail.interpreter.levelTwo.operand.L2ReadFloatOperand
 import avail.interpreter.levelTwo.operand.L2ReadIntOperand
 import avail.interpreter.levelTwo.operand.L2ReadOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
-import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteIntOperand
 import avail.interpreter.levelTwo.operand.L2WriteOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
@@ -72,11 +68,11 @@ import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_KIND_OF_OBJECT
+import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_MOVE
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
-import avail.interpreter.levelTwo.operation.L2_STRIP_MANIFEST
 import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.interpreter.levelTwo.operation.NumericComparator
 import avail.interpreter.levelTwo.operation.tuples.L2_TUPLE_AT_CONSTANT
@@ -161,7 +157,7 @@ interface L2GeneratorInterface : L2Visualizable
 		/**
 		 * The head of the loop formed when a
 		 * [P_RestartContinuationWithArguments] is invoked on a label created
-		 * for the current frame.
+		 * for the current frame.  It begins with an [L2_LOOP_HEAD].
 		 */
 		RESTART_LOOP_HEAD
 	}
@@ -710,14 +706,20 @@ interface L2GeneratorInterface : L2Visualizable
 	): L2ReadBoxedOperand
 
 	/**
-	 * Create an [L2BasicBlock], and mark it as a loop head.
+	 * Create an [L2BasicBlock] that is the head of the loop formed by restarts
+	 * of the given [Frame].
 	 *
 	 * @param name
 	 *   The name of the new loop head block.
+	 * @param loopingFrame
+	 *   The [Frame] whose restarts jump back to the new block.
 	 * @return
 	 *   The loop head block.
 	 */
-	fun createLoopHeadBlock(name: String): L2BasicBlock
+	fun createLoopHeadBlock(
+		name: String,
+		loopingFrame: Frame
+	): L2BasicBlock
 
 	/**
 	 * Determine whether the current block is probably reachable.  If it has no
@@ -943,10 +945,10 @@ interface L2GeneratorInterface : L2Visualizable
 	}
 
 	/**
-	 * Generate a restart of the [topFrame] with the given arguments: strip the
-	 * manifest down to the arguments and the frame's function, then jump back
-	 * to the [RESTART_LOOP_HEAD], where only the argument slots after the
-	 * first instruction and the function are live.
+	 * Generate a restart of the [topFrame] with the given arguments, which is
+	 * an [L2_JUMP_BACK] to the [RESTART_LOOP_HEAD].  The head's
+	 * [L2_LOOP_HEAD] writes the arguments, and everything else live at the
+	 * head is the same at every iteration.
 	 *
 	 * @param restartArguments
 	 *   The [L2ReadBoxedOperand]s providing values with which to restart the
@@ -955,49 +957,10 @@ interface L2GeneratorInterface : L2Visualizable
 	fun generateRestartOfTopFrame(
 		restartArguments: List<L2ReadBoxedOperand>)
 	{
-		val code = topFrame.code
-		val indices = 0 ..< code.numArgs()
-		val restrictions = restartArguments.map { it.restriction }
-		val temps = restartArguments.indices.map { i ->
-			newTemp("arg #${i+1} for restart")
-		}
-		val tempWrites = indices.map { i ->
-			boxedWrite(temps[i], restrictions[i])
-		}
-		// A fresh write of the function, which passes through both strips
-		// unchanged, since a restart keeps it.
-		val function = topFrame.function()
-		val functionWrite = {
-			boxedWrite(function, restrictionForType(code.functionType()))
-		}
-		// For safety, first copy the arguments into temps.
-		+L2_STRIP_MANIFEST(
-			L2ReadBoxedVectorOperand(restartArguments + readBoxed(function)),
-			L2WriteBoxedVectorOperand(tempWrites + functionWrite()))
-		// Now copy from the temps into the arguments.
-		val names = code.declarationNames
-		val finalSlots = indices.map { i ->
-			topFrame.semanticSlot(
-				i + 1, 1, names.tupleAt(i + 1).asNativeString())
-		}
-		val finalWrites = indices.map { i ->
-			L2WriteBoxedOperand(setOf(finalSlots[i]), restrictions[i])
-		}
-		+L2_STRIP_MANIFEST(
-			L2ReadBoxedVectorOperand(
-				tempWrites.map(::readBoxed) + readBoxed(function)),
-			L2WriteBoxedVectorOperand(finalWrites + functionWrite()))
-		// Jump back to the RESTART_LOOP_HEAD, where only the argument slots
-		// and the function, and their registers, will be live and added to
-		// the phis.
+		assert(restartArguments.size == topFrame.code.numArgs())
 		+L2_JUMP_BACK(
-			backEdgeTo(
-				specialBlocks[RESTART_LOOP_HEAD]!!,
-				// Registers will be (re)generated from finalSlots reads.
-				emptySet(),
-				(finalSlots + function).toSet()),
-			L2ReadBoxedVectorOperand(
-				(finalSlots + function).map(::readBoxed)))
+			backEdgeTo(specialBlocks[RESTART_LOOP_HEAD]!!),
+			L2ReadBoxedVectorOperand(restartArguments))
 	}
 
 	/**

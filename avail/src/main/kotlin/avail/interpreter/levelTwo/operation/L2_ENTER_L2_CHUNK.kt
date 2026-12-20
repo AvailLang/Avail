@@ -71,6 +71,12 @@ constructor(
 
 	override val hasSideEffect get() = true
 
+	/**
+	 * It resumes the chunk after an embedded call reifies, so it embeds as
+	 * it is, as an entry point of the chunk embedding it.
+	 */
+	override val isEmbeddable get() = true
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,

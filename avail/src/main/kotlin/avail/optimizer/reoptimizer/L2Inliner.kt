@@ -33,8 +33,6 @@ package avail.optimizer.reoptimizer
 
 import avail.descriptor.representation.A_RawFunction
 import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
-import avail.descriptor.representation.A_Type.Companion.returnType
-import avail.descriptor.types.PrimitiveTypeDescriptor.Types
 import avail.interpreter.levelTwo.HiddenVariable
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_FUNCTION
@@ -63,48 +61,26 @@ import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteFloatOperand
 import avail.interpreter.levelTwo.operand.L2WriteIntOperand
-import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.interpreter.levelTwo.operation.L2_ADD_UNDER_FROZEN_FRAME
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
-import avail.interpreter.levelTwo.operation.L2_CREATE_L1_CONTINUATION
-import avail.interpreter.levelTwo.operation.L2_CREATE_LABEL
 import avail.interpreter.levelTwo.operation.L2_DECREMENT_COUNTER_AND_REOPTIMIZE_ON_ZERO
-import avail.interpreter.levelTwo.operation.L2_ENTER_FREEZE
-import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK
 import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK_FOR_CALL
 import avail.interpreter.levelTwo.operation.L2_EXIT_FREEZE
 import avail.interpreter.levelTwo.operation.L2_FALL_BACK_TO_L1
-import avail.interpreter.levelTwo.operation.L2_GET_CURRENT_CONTINUATION
-import avail.interpreter.levelTwo.operation.L2_GET_LATEST_RETURN_VALUE
-import avail.interpreter.levelTwo.operation.L2_GET_RETURNING_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_INLINED_FALL_BACK_TO_L1
-import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
-import avail.interpreter.levelTwo.operation.L2_JUMP_IF_ALREADY_REIFIED
-import avail.interpreter.levelTwo.operation.L2_LOOKUP_BY_VALUES
-import avail.interpreter.levelTwo.operation.L2_PHI
+import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
+import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_REIFY_IF_INTERRUPT
-import avail.interpreter.levelTwo.operation.L2_RESTART_CONTINUATION_WITH_ARGUMENTS
 import avail.interpreter.levelTwo.operation.L2_RETURN
-import avail.interpreter.levelTwo.operation.L2_RETURN_FROM_REIFICATION_HANDLER
-import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
-import avail.interpreter.levelTwo.operation.L2_SAVE_ALL_AND_PC_TO_INT
-import avail.interpreter.levelTwo.operation.L2_STRIP_MANIFEST
-import avail.interpreter.levelTwo.operation.L2_TRY_PRIMITIVE
-import avail.interpreter.levelTwo.operation.L2_UPDATE_SLOTS
-import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
-import avail.interpreter.primitive.Primitive.Flag
 import avail.interpreter.primitive.functions.P_FunctionOuter
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2ControlFlowGraph
 import avail.optimizer.L2Generator
-import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2Optimizer
 import avail.optimizer.L2Optimizer.GenerationMode.BySemanticValue
 import avail.optimizer.OptimizationLevel
 import avail.optimizer.OptimizationPhase
 import avail.optimizer.PostPhiData
-import avail.optimizer.reoptimizer.L2Inliner.Companion.canEmbed
 import avail.optimizer.reoptimizer.L2Inliner.Companion.inlinableChunkFor
 import avail.optimizer.reoptimizer.L2Inliner.Companion.maxInlinedBlocks
 import avail.optimizer.values.Frame
@@ -144,13 +120,17 @@ import java.util.IdentityHashMap
  * translated the same way.  The callee's graph itself is only read, so
  * several translations may embed it at once.
  *
- * A few instructions describe the callee's own invocation, and are replaced:
+ * Each instruction says how it is embedded ([L2Instruction.embedIn]), and
+ * whether it can be at all ([L2Instruction.isEmbeddable]).  A few
+ * instructions describe the callee's own invocation, and are replaced:
  * * [L2_ENTER_L2_CHUNK_FOR_CALL] binds the arguments of the call site to the
  *   callee's argument slots, and the function being invoked to the callee's
  *   function, if it captures it.  The callee's outers then come from where
  *   the caller made the function (see [P_FunctionOuter]).
- * * [L2_STRIP_MANIFEST], which isolates a loop's back edge, only moves its
- *   inputs to its outputs, since an inlined callee has no loop.
+ * * [L2_LOOP_ENTER] becomes a jump, and [L2_LOOP_HEAD] identifies the
+ *   arguments it would write afresh with those the entry supplied, since an
+ *   inlined callee has no loop, so its arguments keep their values, along
+ *   with what the caller knows about them.
  * * [L2_DECREMENT_COUNTER_AND_REOPTIMIZE_ON_ZERO] disappears; the callee is
  *   not being invoked.
  * * [L2_REIFY_IF_INTERRUPT] disappears, along with its reification path.  A
@@ -209,12 +189,12 @@ import java.util.IdentityHashMap
  */
 class L2Inliner internal constructor(
 	targetGenerator: L2Generator,
-	private val calleeChunk: L2JVMChunk,
+	internal val calleeChunk: L2JVMChunk,
 	private val calleeGraph: L2ControlFlowGraph,
-	private val inlinedFrame: Frame,
-	private val function: L2ReadBoxedOperand,
-	private val arguments: List<L2ReadBoxedOperand>,
-	private val reificationTarget: L2BasicBlock
+	internal val inlinedFrame: Frame,
+	internal val function: L2ReadBoxedOperand,
+	internal val arguments: List<L2ReadBoxedOperand>,
+	internal val reificationTarget: L2BasicBlock
 ) : L2Regenerator(targetGenerator, BySemanticValue)
 {
 	/**
@@ -297,12 +277,16 @@ class L2Inliner internal constructor(
 		}
 
 	/**
-	 * The callee's prologue and restart blocks are loop heads in its own
-	 * graph, but an embedded callee has no back edge (see
-	 * [inlinableChunkFor]), and a loop head would forget what the caller
-	 * knows about the values that reach it.
+	 * An embedded callee has no back edge (see [inlinableChunkFor]), so none
+	 * of its blocks is regenerated as a loop head.
 	 */
-	override fun isLoopHead(sourceBlock: L2BasicBlock): Boolean = false
+	override fun loopingFrameOf(sourceBlock: L2BasicBlock): Frame? = null
+
+	/**
+	 * The callee's entry points are not entry points of the chunk it is
+	 * embedded in, which reaches the callee's code only through the call site.
+	 */
+	override fun isIrremovable(sourceBlock: L2BasicBlock): Boolean = false
 
 	override fun postPhiDataOf(sourceBlock: L2BasicBlock): PostPhiData?
 	{
@@ -426,92 +410,12 @@ class L2Inliner internal constructor(
 		}
 	}
 
-	override fun processInstruction(sourceInstruction: L2Instruction)
-	{
-		when (sourceInstruction)
-		{
-			// Each merge in the embedded code produces its own phis from the
-			// manifests of its incoming edges.
-			is L2_PHI<*> -> Unit
-			is L2_ENTER_L2_CHUNK_FOR_CALL ->
-			{
-				sourceInstruction.writeArguments.elements
-					.zip(arguments)
-					.forEach { (write, argument) ->
-						bind(argument, write)
-					}
-				sourceInstruction.writeFunction.elements.forEach { write ->
-					bind(function, write)
-				}
-			}
-			is L2_STRIP_MANIFEST ->
-				sourceInstruction.inputs.elements
-					.zip(sourceInstruction.outputs.elements)
-					.forEach { (input, output) ->
-						move(
-							translateRead(input).semanticValue(),
-							output.semanticValues().map(::mapValue))
-					}
-			is L2_DECREMENT_COUNTER_AND_REOPTIMIZE_ON_ZERO -> Unit
-			is L2_REIFY_IF_INTERRUPT ->
-				jumpTo(mapBlock(sourceInstruction.ifNotInterrupt.targetBlock()))
-			is L2_RETURN ->
-			{
-				move(
-					translateRead(sourceInstruction.returnValue)
-						.semanticValue(),
-					listOf(inlinedFrame.result()))
-				jumpTo(returnBlock)
-			}
-			is L2_FALL_BACK_TO_L1 ->
-			{
-				val fallBack: L2_FALL_BACK_TO_L1 = basicTransformInstruction(
-					sourceInstruction.sourceCopyWithOperands {
-						operandMapper.map(it)
-					}.cast())
-				val resultType = inlinedFrame.code.functionType().returnType
-				+L2_INLINED_FALL_BACK_TO_L1(
-					fallBack.function,
-					fallBack.pc,
-					fallBack.stackp,
-					fallBack.frameValues,
-					boxedWrite(
-						inlinedFrame.result(),
-						restrictionForType(
-							if (resultType.isBottom) Types.ANY()
-							else resultType)),
-					edgeTo(returnBlock),
-					edgeTo(reificationTarget))
-			}
-			is L2_EXIT_FREEZE -> exitFreeze()
-			// A lookup that falls back is charged to the callee's chunk as
-			// well, since its graph is where the dispatch came from.
-			is L2_LOOKUP_BY_VALUES ->
-				embed(sourceInstruction.sourceCopyInlinedFrom(calleeChunk))
-			// A report with a reification edge is in a callee's own embedded
-			// callee, and already reifies the callee's frame, from which a
-			// freeze builds the rest.  It is embedded as it is.
-			is L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
-				if sourceInstruction.onReification.edges.isEmpty() ->
-			{
-				val report: L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION =
-					basicTransformInstruction(
-						sourceInstruction.sourceCopyWithOperands {
-							operandMapper.map(it)
-						}.cast())
-				+L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION(
-					report.function,
-					report.returningFunction,
-					report.returnedValue,
-					report.expectedType,
-					report.pc,
-					report.stackp,
-					report.frameValues,
-					L2PcVectorOperand(listOf(edgeTo(reificationTarget))))
-			}
-			else -> embed(sourceInstruction)
-		}
-	}
+	/**
+	 * Embed an instruction of the callee's graph, as the instruction itself
+	 * directs (see [L2Instruction.embedIn]).
+	 */
+	override fun processInstruction(sourceInstruction: L2Instruction) =
+		sourceInstruction.embedIn(this)
 
 	/**
 	 * Regenerate an instruction of the callee's graph as it is, with its
@@ -520,7 +424,7 @@ class L2Inliner internal constructor(
 	 * @param sourceInstruction
 	 *   The [L2Instruction] of the callee's graph.
 	 */
-	private fun embed(sourceInstruction: L2Instruction)
+	internal fun embedTranslated(sourceInstruction: L2Instruction)
 	{
 		val copy = sourceInstruction.sourceCopyWithOperands {
 			operandMapper.map(it)
@@ -534,6 +438,24 @@ class L2Inliner internal constructor(
 	}
 
 	/**
+	 * Answer a copy of an instruction of the callee's graph, with its semantic
+	 * values and edge manifests translated into the [inlinedFrame], and its
+	 * operands then transformed for the current position, as regenerating it
+	 * would, but without emitting it.  An instruction that is replaced by
+	 * another takes the replacement's operands from this copy.
+	 *
+	 * @param sourceInstruction
+	 *   The [L2Instruction] of the callee's graph.
+	 * @return
+	 *   The translated copy.
+	 */
+	internal fun <I : L2Instruction> translated(sourceInstruction: I): I =
+		basicTransformInstruction(
+			sourceInstruction
+				.sourceCopyWithOperands { operandMapper.map(it) }
+				.cast())
+
+	/**
 	 * Translate a read of the callee's graph into the [inlinedFrame], then
 	 * into a read of an equivalent value that is live here, as regenerating
 	 * an instruction would.
@@ -543,8 +465,27 @@ class L2Inliner internal constructor(
 	 * @return
 	 *   The corresponding read at the current position.
 	 */
-	private fun translateRead(read: L2ReadBoxedOperand): L2ReadBoxedOperand =
+	internal fun translateRead(read: L2ReadBoxedOperand): L2ReadBoxedOperand =
 		transformOperand(operandMapper.map(read))
+
+	/**
+	 * Make the translated semantic values of the callee's [write] synonyms of
+	 * the value that the callee's [read] translates to.  Since an embedded
+	 * callee has no loop, its values never change once written, so a value
+	 * the callee would have copied, or written afresh, is the very value it
+	 * was copied from.
+	 *
+	 * @param read
+	 *   A read in the callee's graph.
+	 * @param write
+	 *   A write in the callee's graph, of the same value.
+	 */
+	internal fun identify(read: L2ReadBoxedOperand, write: L2WriteBoxedOperand)
+	{
+		move(
+			translateRead(read).semanticValue(),
+			write.semanticValues().map(::mapValue))
+	}
 
 	/**
 	 * Make the translated semantic values of the callee's [write] synonyms of
@@ -557,7 +498,7 @@ class L2Inliner internal constructor(
 	 * @param write
 	 *   The callee's write that the value takes the place of.
 	 */
-	private fun bind(read: L2ReadBoxedOperand, write: L2WriteBoxedOperand)
+	internal fun bind(read: L2ReadBoxedOperand, write: L2WriteBoxedOperand)
 	{
 		val targets = write.semanticValues().map(::mapValue)
 		move(read.semanticValue(), targets)
@@ -616,81 +557,14 @@ class L2Inliner internal constructor(
 		 * The [HiddenVariable]s that describe the running frame: its
 		 * function, its continuation, and the machinery of calls and
 		 * reification.  An instruction that touches one of them is tied to
-		 * the callee's own invocation.
+		 * the callee's own invocation, so by default it is not
+		 * [embeddable][L2Instruction.isEmbeddable].
 		 */
-		private val frameHiddenVariablesMask =
+		internal val frameHiddenVariablesMask =
 			CURRENT_CONTINUATION.mask or
 				CURRENT_FUNCTION.mask or
 				LATEST_RETURN_VALUE.mask or
 				STACK_REIFIER.mask
-
-		/**
-		 * The [Flag]s of a primitive that needs the frame running it, so that
-		 * an [L2_RUN_INFALLIBLE_PRIMITIVE] of it cannot be embedded.
-		 */
-		private val frameSensitivePrimitiveFlags = listOf(
-			Flag.CanSuspend,
-			Flag.Invokes,
-			Flag.CanSwitchContinuations,
-			Flag.AlwaysSwitchesContinuation,
-			Flag.CatchException,
-			Flag.Unknown)
-
-		/**
-		 * Answer whether the given instruction, reachable in a callee's graph
-		 * other than through its interrupt check, can be embedded in a
-		 * caller.  The instructions of the callee's own invocation are
-		 * replaced (see [L2Inliner]).  Calls, and the reification and
-		 * freezing of the callee's frame when a call reifies, are embedded.
-		 * Any other instruction that reifies, or refers to the running frame,
-		 * disqualifies the callee: label creation, restarts, the callee's own
-		 * primitive, and primitives that need the frame running them.
-		 *
-		 * @param instruction
-		 *   The [L2Instruction] to check.
-		 * @return
-		 *   Whether the instruction can be embedded.
-		 */
-		private fun canEmbed(instruction: L2Instruction): Boolean =
-			when (instruction)
-			{
-				is L2_ENTER_L2_CHUNK_FOR_CALL,
-				is L2_STRIP_MANIFEST,
-				is L2_DECREMENT_COUNTER_AND_REOPTIMIZE_ON_ZERO,
-				is L2_REIFY_IF_INTERRUPT,
-				is L2_RETURN,
-				is L2_FALL_BACK_TO_L1,
-				is L2_INLINED_FALL_BACK_TO_L1,
-				is L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION,
-				// A call, and the reification of the callee's frame when the
-				// call reifies, which builds the chunk's one continuation, and
-				// the frames around it only when that continuation freezes.
-				is L2_INVOKE,
-				is L2_GET_LATEST_RETURN_VALUE,
-				is L2_GET_RETURNING_FUNCTION,
-				is L2_ENTER_L2_CHUNK,
-				is L2_SAVE_ALL_AND_PC_TO_INT,
-				is L2_GET_CURRENT_CONTINUATION,
-				is L2_CREATE_CONTINUATION,
-				is L2_RETURN_FROM_REIFICATION_HANDLER,
-				is L2_ENTER_FREEZE,
-				is L2_UPDATE_SLOTS,
-				is L2_CREATE_L1_CONTINUATION,
-				is L2_ADD_UNDER_FROZEN_FRAME,
-				is L2_EXIT_FREEZE -> true
-				is L2_VIRTUAL_CREATE_LABEL,
-				is L2_CREATE_LABEL,
-				is L2_RESTART_CONTINUATION_WITH_ARGUMENTS,
-				is L2_JUMP_IF_ALREADY_REIFIED,
-				is L2_TRY_PRIMITIVE -> false
-				is L2_RUN_INFALLIBLE_PRIMITIVE ->
-					frameSensitivePrimitiveFlags.none(
-						instruction.primitive.constant::hasFlag)
-				else -> !instruction.isEntryPoint
-					&& ((instruction.readsHiddenVariablesMask
-						or instruction.writesHiddenVariablesMask)
-						and frameHiddenVariablesMask) == 0
-			}
 
 		/**
 		 * Answer the graph to embed for a call of the given raw function
@@ -701,9 +575,10 @@ class L2Inliner internal constructor(
 		 * chunk embeds, one inside another, together with the frames that
 		 * the call is already embedded in, must be at most
 		 * [maxEmbeddingDepth] deep once it is embedded.  Every instruction
-		 * reachable without an interrupt must be [embeddable][canEmbed], no
-		 * edge may lead backward (so the callee has no loop), and there may
-		 * be at most [maxInlinedBlocks] blocks holding them.
+		 * reachable along [embedded&#32;edges][L2Instruction.embeddedEdges]
+		 * must be [embeddable][L2Instruction.isEmbeddable], no such edge may
+		 * lead backward (so the callee has no loop), and there may be at most
+		 * [maxInlinedBlocks] blocks holding them.
 		 *
 		 * A function with no such chunk is never embedded.  It has run too
 		 * rarely to have been optimized, compared to the caller, so
@@ -747,14 +622,8 @@ class L2Inliner internal constructor(
 				if (!reached.add(block)) continue
 				for (instruction in block.instructions())
 				{
-					if (!canEmbed(instruction)) return null
-					val edges = when (instruction)
-					{
-						is L2_REIFY_IF_INTERRUPT ->
-							listOf(instruction.ifNotInterrupt)
-						else -> instruction.targetEdges
-					}
-					for (edge in edges)
+					if (!instruction.isEmbeddable) return null
+					for (edge in instruction.embeddedEdges)
 					{
 						if (edge.isBackward) return null
 						toVisit.add(edge.targetBlock())

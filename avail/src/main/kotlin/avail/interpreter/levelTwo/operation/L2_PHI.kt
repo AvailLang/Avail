@@ -59,6 +59,7 @@ import avail.optimizer.L2SplitCondition.KnownExactlyTracer
 import avail.optimizer.L2SplitCondition.RestrictionTracer
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
+import avail.optimizer.reoptimizer.L2Inliner
 import avail.optimizer.reoptimizer.L2Regenerator
 import avail.optimizer.values.L2SemanticValue
 import avail.utility.cast
@@ -89,6 +90,12 @@ sealed class L2_PHI<K: RegisterKind<K>> : L2Instruction()
 {
 	/** The [RegisterKind] operated on by this phi instruction. */
 	abstract val kind: K
+
+	/**
+	 * Each merge in the embedded code produces its own phis from the
+	 * manifests of its incoming edges.
+	 */
+	override fun embedIn(inliner: L2Inliner) = Unit
 
 	/**
 	 * The sources of this phi move.  This is a member function instead of a
@@ -176,55 +183,6 @@ sealed class L2_PHI<K: RegisterKind<K>> : L2Instruction()
 			else destination
 		}
 		return clone.clone()
-	}
-
-	/**
-	 * Replace this phi by providing a lambda that alters a copy of the list of
-	 * [L2ReadOperand]s that it's passed.  The predecessor edges are expected to
-	 * correspond with the inputs.  Do not attempt to normalize the phi to a
-	 * move.
-	 *
-	 * @param updater
-	 *   What to do to a copied mutable [List] of read operands that starts out
-	 *   having all the vector operand's elements.
-	 */
-	private fun updateVectorOperand(
-		updater: (MutableList<L2ReadOperand<K>>) -> Unit)
-	{
-		val passedCopy = sources.elements.toMutableList()
-		updater(passedCopy)
-		val newElements: List<L2ReadOperand<K>> = passedCopy.toList()
-		val clone = clone()
-		clone.destination.forceRegister(destination.register())
-		val cloneSources = clone.sources
-		clone.layout.updateOperands(clone) { operand ->
-			if (operand == cloneSources) cloneSources.clone(newElements)
-			else operand
-		}
-		// Rebuild the sourceRegisters and destinationRegisters lists.
-		clone.sourceRegisters.clear()
-		clone.destinationRegisters.clear()
-		clone.operands.forEach { operand ->
-			operand.addSourceRegistersTo(clone.sourceRegisters)
-			operand.addDestinationRegistersTo(clone.destinationRegisters)
-		}
-		replaceWith(clone)
-	}
-
-	/**
-	 * Update an [L2_PHI] instruction that's in a loop head basic block.
-	 *
-	 * @param predecessorManifest
-	 *   The [L2ValueManifest] in some predecessor edge.
-	 */
-	fun updateLoopHeadPhi(
-		predecessorManifest: L2ValueManifest)
-	{
-		val semanticValue = sources.elements[0].semanticValue()
-		val readOperand = kind.readOperand(
-			semanticValue,
-			predecessorManifest.getDefinition(semanticValue, kind))
-		updateVectorOperand { it.add(readOperand) }
 	}
 
 	/**

@@ -56,6 +56,14 @@ internal abstract class L2FrameSpecificSemanticValue constructor(
 	override fun equalsSemanticValue(other: L2SemanticValue): Boolean =
 		other is L2FrameSpecificSemanticValue && frame == other.frame
 
+	/**
+	 * A value of a frame outside the looping frame is invariant while the
+	 * looping frame loops.  A value of the looping frame, or of a frame inside
+	 * it, is not, unless a subclass says otherwise.
+	 */
+	override fun isInvariantWhileLooping(loopingFrame: Frame): Boolean =
+		!frame.isWithin(loopingFrame)
+
 	abstract override fun toString(): String
 
 }

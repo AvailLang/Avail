@@ -117,6 +117,12 @@ class L2_INLINED_FALL_BACK_TO_L1(
 	override val hasSideEffect get() = true
 
 	/**
+	 * It continues an embedded frame in L1, so it embeds as it is in a
+	 * caller of the chunk that embedded it.
+	 */
+	override val isEmbeddable get() = true
+
+	/**
 	 * Only [onReturn] can be impossible here, since otherwise the fallback
 	 * can't run at all.  Nothing else runs the embedded frame's code, and it
 	 * has no form that can't return, so it keeps [onReturn], leading nowhere.

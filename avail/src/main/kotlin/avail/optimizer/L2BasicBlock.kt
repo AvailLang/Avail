@@ -36,12 +36,15 @@ import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operation.L2ControlFlowInstruction
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_JUMP
+import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
+import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
+import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
 import avail.optimizer.L2BasicBlock.BlockFlag
 import avail.optimizer.L2BasicBlock.BlockFlag.Cold
-import avail.optimizer.L2BasicBlock.BlockFlag.LoopHead
 import avail.optimizer.manifest.L2ValueManifest
+import avail.optimizer.values.Frame
 import avail.utility.bitfield.BitFlag
 import avail.utility.bitfield.PackedBits
 import avail.utility.notNullAnd
@@ -56,22 +59,23 @@ import java.lang.Integer.toHexString
  *
  * @property name
  *   A descriptive name for the block.
- * @property isLoopHead
- *   Whether this block is the head of a loop. Default is `false`.
  * @property zone
  *   The block's optional [L2ControlFlowGraph.Zone], a mechanism to visually
  *   group blocks in the [L2ControlFlowGraphVisualizer].
+ * @property loopingFrame
+ *   If this block is the head of a loop, the [Frame] whose restarts form the
+ *   loop, otherwise `null`.  The loop is entered by an [L2_LOOP_ENTER], and
+ *   each restart is an [L2_JUMP_BACK].
  *
  * @constructor
- * Create a new basic block, marking it as a loop head if requested.
+ * Create a new basic block, which is a loop head if a [loopingFrame] is
+ * given.
  *
  * @param name
  *   A descriptive name for the block.
  * @param zone
  *   A mechanism to visually group blocks in the [L2ControlFlowGraphVisualizer],
  *   indicating the purpose of that group.
- * @param isLoopHead
- *   Whether this block is the head of a loop. Default is `false`.
  * @param isCold
  *   A flag indiccating that this reaching this block at runtime is relatively
  *   rare and not worth optimizing with code splitting.
@@ -80,26 +84,29 @@ class L2BasicBlock
 constructor(
 	private val name: String,
 	var zone: L2ControlFlowGraph.Zone? = null,
-	isLoopHead: Boolean = false,
+	val loopingFrame: Frame? = null,
 	isCold: Boolean = false
 ): PackedBits<BlockFlag>(
 	{
-		LoopHead(isLoopHead)
 		Cold(isCold)
 	}
 )
 {
 	enum class BlockFlag: BitFlag<BlockFlag>
 	{
-		LoopHead,
 		Cold,
 		Irremovable,
 		StartedGeneration,
 		UnreachableTarget
 	}
 
-	/** Whether this block is the head of a loop. */
-	var isLoopHead by LoopHead
+	/**
+	 * Whether this block is the head of a loop, which is exactly when it has
+	 * a [loopingFrame].  It stays one even if every back edge to it is
+	 * removed, since it still begins with an [L2_LOOP_HEAD], which its
+	 * [L2_LOOP_ENTER] reaches.
+	 */
+	val isLoopHead get() = loopingFrame !== null
 
 	/**
 	 * A flag indiccating that this reaching this block at runtime is relatively
@@ -247,8 +254,9 @@ constructor(
 
 	/**
 	 * Add a predecessor, due to an earlier basic block adding an instruction
-	 * that reaches this basic block.  Also allow backward edges to attach to
-	 * a loop head after code generation has already taken place in the target.
+	 * that reaches this basic block.  Backward edges attach to a loop head
+	 * after code generation has already taken place in it, which needs no
+	 * adjustment, since a loop head has no phis.
 	 *
 	 * @param predecessorEdge
 	 *   The [L2PcOperand] that leads here.
@@ -257,23 +265,6 @@ constructor(
 		predecessorEdge: L2PcOperand)
 	{
 		predecessorEdges.add(predecessorEdge)
-		if (hasStartedCodeGeneration)
-		{
-			val predecessorManifest = predecessorEdge.manifest()
-			for (i in instructions.indices)
-			{
-				val instruction = instructions[i]
-				if (instruction !is L2_PHI<*>)
-				{
-					// All the phi instructions are at the start, so we've
-					// exhausted them.
-					break
-				}
-				// The body of the loop is required to still have available
-				// every semantic value mentioned in the original phis.
-				instruction.updateLoopHeadPhi(predecessorManifest)
-			}
-		}
 	}
 
 	/**
@@ -343,6 +334,13 @@ constructor(
 	 * edges, which will usually end up with the same register color on both
 	 * ends of the move, allowing it to be eliminated.
 	 *
+	 * A loop head has no phis.  Its only predecessor so far is the edge of
+	 * its [L2_LOOP_ENTER], whose manifest holds just the values that stay the
+	 * same while the frame loops (and, once phi moves are inserted, the
+	 * arguments already moved into the head's registers), and it adopts that
+	 * manifest.  Each [L2_JUMP_BACK] supplies the same registers for the same
+	 * values.
+	 *
 	 * @param generator
 	 *   The [L2GeneratorInterface] generating instructions.
 	 */
@@ -357,9 +355,16 @@ constructor(
 			// to be defined (they're really not).
 			return
 		}
+		if (isLoopHead)
+		{
+			val entry = predecessorEdges.single()
+			assert(!entry.isBackward && entry.instruction is L2_LOOP_ENTER)
+			generator.currentManifest.adoptEverythingFrom(entry.manifest())
+			return
+		}
 		// Keep semantic values that are common to all incoming paths.  Create
 		// phi functions if the registers disagree.
-		generator.currentManifest.populateForMerge(generator, isLoopHead)
+		generator.currentManifest.populateForMerge(generator)
 	}
 
 	/**

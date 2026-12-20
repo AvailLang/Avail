@@ -179,8 +179,9 @@ object P_RestartContinuationWithArguments : Primitive2(
 		if (manifest.hasSemanticValue(label) &&
 			manifest.semanticValueToSynonym(label) == synonym)
 		{
-			// We're restarting the current frame.  First set up the semantic
-			// arguments for phis at the loop head to converge.
+			// We're restarting the current frame, which jumps back to its
+			// loop's head, provided the new arguments are known to fit the
+			// declared parameter types that the head assumes.
 			val numArgs = topFrame.code.numArgs()
 			val argsType = argumentsTupleReg.type
 			val argsSizeRange = argsType.sizeRange

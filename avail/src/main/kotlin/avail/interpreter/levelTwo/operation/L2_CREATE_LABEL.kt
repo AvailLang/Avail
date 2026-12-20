@@ -57,6 +57,9 @@ class L2_CREATE_LABEL(
 	var outputLabel: L2WriteBoxedOperand
 ): L2Instruction()
 {
+	/** A label of the callee's own frame disqualifies the callee. */
+	override val isEmbeddable get() = false
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,

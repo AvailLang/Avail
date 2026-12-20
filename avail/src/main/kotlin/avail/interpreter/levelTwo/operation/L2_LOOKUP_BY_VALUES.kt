@@ -185,6 +185,15 @@ constructor(
 	override val hasSideEffect get() = true
 
 	/**
+	 * A lookup that falls back is charged to the callee's chunk as well,
+	 * since its graph is where the dispatch came from.
+	 */
+	override fun embedIn(inliner: L2Inliner)
+	{
+		inliner.embedTranslated(sourceCopyInlinedFrom(inliner.calleeChunk))
+	}
+
+	/**
 	 * If the lookup must fail, jump to [ifLookupFailed], which needs nothing
 	 * written.  Nothing else finds the function, so a lookup that can't fail
 	 * keeps its failure edge, leading nowhere, along with its [kind].
