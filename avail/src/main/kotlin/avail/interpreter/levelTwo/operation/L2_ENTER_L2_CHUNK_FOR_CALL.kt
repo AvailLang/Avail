@@ -1,6 +1,6 @@
 /*
  * L2_ENTER_L2_CHUNK_FOR_CALL.kt
- * Copyright © 1993-2022, The Avail Foundation, LLC.
+ * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -64,8 +64,18 @@ import org.objectweb.asm.Type
  * point in the chunk.  That would be wrong in code embedded by [L2Inliner],
  * and in a chunk that resumed a continuation of an embedded frame.  The write
  * is optional so that a chunk that never uses its function keeps no register
- * for it: translation from level one always provides one, and dead code
- * elimination removes it when nothing reads it.
+ * for it: translation from level one provides one unless the function is
+ * known exactly (it has no outers), and dead code elimination removes it when
+ * nothing reads it.
+ *
+ * In a chunk for a function with a fallible primitive, this entry point is
+ * reached only after the primitive has failed, since a successful primitive
+ * returns from the chunk instead.  Whatever attempted the primitive left its
+ * failure code in the [Interpreter.getLatestResult], whether that was the
+ * chunk's own [L2_TRY_PRIMITIVE], the [Interpreter] itself, or the failure of
+ * a suspended primitive, so the entry point captures it into its
+ * [writeFailureCode].  That write is likewise removed when nothing reads it,
+ * as when the failure code is always the same.
  *
  * @property chunkEntryPointName
  *   A description of the entry point, for display.
@@ -73,6 +83,9 @@ import org.objectweb.asm.Type
  *   Where to write the arguments, in order.
  * @property writeFunction
  *   Either empty, or a single write for the function being invoked.
+ * @property writeFailureCode
+ *   Either empty, or a single write for the failure code of the function's
+ *   primitive, which goes in the frame's first local constant.
  */
 @ReadsHiddenVariable(
 	CURRENT_CONTINUATION::class,
@@ -82,12 +95,14 @@ class L2_ENTER_L2_CHUNK_FOR_CALL(
 	@Suppress("unused")
 	var chunkEntryPointName: L2CommentOperand,
 	var writeArguments: L2WriteBoxedVectorOperand,
-	var writeFunction: L2WriteBoxedVectorOperand
+	var writeFunction: L2WriteBoxedVectorOperand,
+	var writeFailureCode: L2WriteBoxedVectorOperand
 ) : L2Instruction()
 {
 	init
 	{
 		assert(writeFunction.elements.size <= 1)
+		assert(writeFailureCode.elements.size <= 1)
 	}
 
 	override val isEntryPoint get() = true
@@ -98,10 +113,12 @@ class L2_ENTER_L2_CHUNK_FOR_CALL(
 	/**
 	 * Bind the arguments of the call site to the callee's argument slots, and
 	 * the function being invoked to the callee's function, if it captures
-	 * it.
+	 * it.  A function with a primitive is never embedded, so there is no
+	 * failure code to bind.
 	 */
 	override fun embedIn(inliner: L2Inliner)
 	{
+		assert(writeFailureCode.elements.isEmpty())
 		writeArguments.elements.zip(inliner.arguments) { write, argument ->
 			inliner.bind(argument, write)
 		}
@@ -112,12 +129,21 @@ class L2_ENTER_L2_CHUNK_FOR_CALL(
 
 	override val hasSideEffect get() = true
 
-	/** Stop capturing the function if it's never really used. */
+	/**
+	 * Stop capturing the function or the failure code if it's never really
+	 * used.
+	 */
 	override fun withoutShuffledOnlyValues(
 		shuffledOnly: Set<L2Register<*>>
 	): L2Instruction?
 	{
-		if (writeFunction.elements.none { it.register() in shuffledOnly })
+		fun L2WriteBoxedVectorOperand.used() =
+			L2WriteBoxedVectorOperand(
+				elements
+					.filter { it.register() !in shuffledOnly }
+					.map { it.clone().cast() })
+		if ((writeFunction.elements + writeFailureCode.elements)
+			.none { it.register() in shuffledOnly })
 		{
 			return this
 		}
@@ -125,7 +151,8 @@ class L2_ENTER_L2_CHUNK_FOR_CALL(
 			L2_ENTER_L2_CHUNK_FOR_CALL(
 				chunkEntryPointName.clone().cast(),
 				writeArguments.clone(),
-				L2WriteBoxedVectorOperand(emptyList())))
+				writeFunction.used(),
+				writeFailureCode.used()))
 	}
 
 	override fun StringBuilder.appendToWithWarnings(
@@ -144,6 +171,11 @@ class L2_ENTER_L2_CHUNK_FOR_CALL(
 			append("\n\t")
 			append(write.registerString())
 			append(" = function")
+		}
+		writeFailureCode.elements.forEach { write ->
+			append("\n\t")
+			append(write.registerString())
+			append(" = failure code")
 		}
 	}
 
@@ -199,6 +231,12 @@ class L2_ENTER_L2_CHUNK_FOR_CALL(
 			method.visitTypeInsn(
 				Opcodes.CHECKCAST,
 				Type.getInternalName(AvailObject::class.java))
+			store(write.register())
+		}
+		writeFailureCode.elements.forEach { write ->
+			// :: register = interpreter.getLatestResult();
+			loadInterpreter()
+			generateCall(Interpreter.getLatestResultMethod)
 			store(write.register())
 		}
 	}

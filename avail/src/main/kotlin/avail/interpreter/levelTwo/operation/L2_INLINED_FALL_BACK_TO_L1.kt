@@ -37,7 +37,6 @@ import avail.interpreter.execution.Interpreter.Companion.inlinedFallBackToL1Meth
 import avail.interpreter.levelOne.L1Chunk
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_FUNCTION
-import avail.interpreter.levelTwo.HiddenVariable.LATEST_RETURN_VALUE
 import avail.interpreter.levelTwo.HiddenVariable.STACK_REIFIER
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.OFF_RAMP
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.SUCCESS
@@ -94,12 +93,10 @@ import org.objectweb.asm.Opcodes
 @ReadsHiddenVariable(
 	CURRENT_CONTINUATION::class,
 	CURRENT_FUNCTION::class,
-	LATEST_RETURN_VALUE::class,
 	STACK_REIFIER::class)
 @WritesHiddenVariable(
 	CURRENT_CONTINUATION::class,
 	CURRENT_FUNCTION::class,
-	LATEST_RETURN_VALUE::class,
 	STACK_REIFIER::class)
 class L2_INLINED_FALL_BACK_TO_L1(
 	var function: L2ReadBoxedOperand,

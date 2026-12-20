@@ -580,7 +580,9 @@ frame's initial arguments, and the head begins with an `L2_LOOP_HEAD`,
 which writes the arguments afresh, restricted to their declared parameter
 types.  Each restart is an `L2_JUMP_BACK` carrying new arguments.  The
 three argument vectors correspond by position, and take the place of phis
-for the arguments.
+for the arguments.  Only a frame whose code creates a label can be
+restarted, so only such a frame has a loop.  A block cannot have both a
+primitive and a label, so a frame with a primitive never has one.
 
 Every other value at the head is one that stays the same while the frame
 loops: a constant, the frame's function or caller, a value of a frame
@@ -692,10 +694,12 @@ frame, since what follows builds the frames around it, and a value may
 still be returned into those: the invoked code may exit the doomed frame
 itself with a value, returning it to the frame's caller.  A merge is doomed
 only if every incoming edge is, and clearing a manifest clears the flag.
-Regenerating an `L2_GET_LATEST_RETURN_VALUE` where the manifest is doomed
-produces unreachable code instead, right after the entry point, which keeps
-the reification path from rejoining the code after the call.  The
-visualizer marks a block reached only by doomed edges with a skull.
+The entry point that resumes such a continuation would capture the returned
+value; regenerating an `L2_ENTER_L2_CHUNK` with that write where the
+manifest is doomed emits the entry point without its writes, followed by
+unreachable code, which keeps the reification path from rejoining the code
+after the call.  The visualizer marks a block reached only by doomed edges
+with a skull.
 
 ## Equivalence search
 

@@ -1,6 +1,6 @@
 /*
  * L1Translator.kt
- * Copyright © 1993-2022, The Avail Foundation, LLC.
+ * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -145,8 +145,6 @@ import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK_FOR_CALL
 import avail.interpreter.levelTwo.operation.L2_FALL_BACK_TO_L1
 import avail.interpreter.levelTwo.operation.L2_GET_CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.operation.L2_GET_IMPLICIT_OBSERVE_FUNCTION
-import avail.interpreter.levelTwo.operation.L2_GET_LATEST_RETURN_VALUE
-import avail.interpreter.levelTwo.operation.L2_GET_RETURNING_FUNCTION
 import avail.interpreter.levelTwo.operation.L2_GET_TYPE
 import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
@@ -498,30 +496,6 @@ class L1Translator private constructor(
 	}
 
 	/**
-	 * Capture the latest value returned by the [L2_RETURN] instruction in
-	 * this [Interpreter].
-	 *
-	 * @param name
-	 *   An optional short name that describes the purpose of the temp created
-	 *   to hold the latest return value.  It does not need to be unique.
-	 * @param guaranteedType
-	 *   The type the return value is guaranteed to conform to.
-	 * @return
-	 *   An [L2ReadBoxedOperand] that now holds the returned value.
-	 */
-	private fun getLatestReturnValue(
-		name: String,
-		guaranteedType: A_Type
-	): L2ReadBoxedOperand
-	{
-		val writer = boxedWriteTemp(
-			name,
-			restrictionForType(guaranteedType))
-		+L2_GET_LATEST_RETURN_VALUE(writer)
-		return readBoxed(writer)
-	}
-
-	/**
 	 * Generate instruction(s) to move the given [AvailObject] into a fresh
 	 * writable slot [L2Register] with the given slot index.  The slot it
 	 * occupies is tagged with the current pc.
@@ -553,9 +527,10 @@ class L1Translator private constructor(
 	 *
 	 * If the reification was for handling reification within some called chain
 	 * of functions, the chunk will be restarted in a way that it treats as
-	 * being "returned into" (see [L2_ENTER_L2_CHUNK]), getting the returned
-	 * value from [Interpreter.latestResult], and the rest of the registers'
-	 * state from the [A_RegisterDump] in the continuation, which gets popped.
+	 * being "returned into" (see [L2_ENTER_L2_CHUNK]), whose entry point writes
+	 * the returned value from [Interpreter.latestResult] into the given
+	 * [writeReturnedValue], and restores the rest of the registers' state from
+	 * the [A_RegisterDump] in the continuation, which gets popped.
 	 *
 	 * If the reification was for getting into a state suitable for creating an
 	 * L1 label, the top continuation's chunk is resumed immediately, whereupon
@@ -568,10 +543,18 @@ class L1Translator private constructor(
 	 *   continuation.  If `null`, don't replace the top-of-stack.
 	 * @param defaultEntryPoint
 	 *   The [DefaultEntryPoint] to re-enter at.
+	 * @param writeReturnedValue
+	 *   Either empty, or a single write for the value returned into the
+	 *   reified continuation, captured by its entry point.
+	 * @param writeReturningFunction
+	 *   Either empty, or a single write for the function that returned that
+	 *   value, captured by the entry point as well.
 	 */
 	private fun reify(
 		expectedValueOrNull: A_Type?,
-		defaultEntryPoint: DefaultEntryPoint)
+		defaultEntryPoint: DefaultEntryPoint,
+		writeReturnedValue: List<L2WriteBoxedOperand> = emptyList(),
+		writeReturningFunction: List<L2WriteBoxedOperand> = emptyList())
 	{
 		// Use the current block's zone for subsequent nodes that are inside
 		// this reification handler.
@@ -664,7 +647,10 @@ class L1Translator private constructor(
 		+L2_ENTER_L2_CHUNK(
 			L2IntImmediateOperand(defaultEntryPoint.offset()),
 			L2CommentOperand(
-				"If invalid, reenter «default» at ${defaultEntryPoint.name}."))
+				"If invalid, reenter «default» at " +
+					"${defaultEntryPoint.name}."),
+			L2WriteBoxedVectorOperand(writeReturnedValue),
+			L2WriteBoxedVectorOperand(writeReturningFunction))
 		if (expectedValueOrNull !== null && expectedValueOrNull.isVacuousType)
 		{
 			addUnreachableCode()
@@ -932,24 +918,28 @@ class L1Translator private constructor(
 		+L2_ENTER_L2_CHUNK(
 			L2IntImmediateOperand(DefaultEntryPoint.TRANSIENT.offset),
 			L2CommentOperand("Transient - cannot be invalid."))
-		reify(expectedType, DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL)
+		// The entry point of the on-ramp captures the value being returned,
+		// and the function that returned it if the value is to be checked.
+		reify(
+			expectedType,
+			DefaultEntryPoint.REENTRY_FROM_REIFIED_CALL,
+			when
+			{
+				canReturn -> listOf(boxedWrite(result, resultRestriction))
+				else -> emptyList()
+			},
+			when
+			{
+				skipCheck || !canReturn -> emptyList()
+				else -> listOf(
+					boxedWrite(returningFunction, functionRestriction))
+			})
 		if (currentlyReachable())
 		{
-			if (canReturn)
+			when
 			{
-				// Capture the value being returned into the on-ramp.
-				+L2_GET_LATEST_RETURN_VALUE(
-					boxedWrite(result, resultRestriction))
-				if (!skipCheck)
-				{
-					+L2_GET_RETURNING_FUNCTION(
-						boxedWrite(returningFunction, functionRestriction))
-				}
-				jumpTo(afterCall)
-			}
-			else
-			{
-				addUnreachableCode()
+				canReturn -> jumpTo(afterCall)
+				else -> addUnreachableCode()
 			}
 		}
 
@@ -1325,6 +1315,29 @@ class L1Translator private constructor(
 		"${javaClass.simpleName} ($generator.debugName)"
 
 	/**
+	 * Answer whether the [code] being translated contains an
+	 * [L1Operation.L1Ext_doPushLabel] instruction.  Creating a label is the
+	 * only way to restart a frame, so a frame whose code creates none never
+	 * loops.  The nybblecodes are scanned with a decoder of their own, leaving
+	 * the [instructionDecoder] untouched.
+	 *
+	 * @return
+	 *   Whether the code creates a label.
+	 */
+	private fun pushesLabel(): Boolean
+	{
+		val decoder = L1InstructionDecoder()
+		code.setUpInstructionDecoder(decoder, 1)
+		while (!decoder.atEnd())
+		{
+			val operation = decoder.getOperation()
+			if (operation == L1Operation.L1Ext_doPushLabel) return true
+			repeat(operation.operandTypes.size) { decoder.getOperand() }
+		}
+		return false
+	}
+
+	/**
 	 * For each level one instruction, write a suitable transliteration into
 	 * level two instructions.
 	 */
@@ -1361,8 +1374,19 @@ class L1Translator private constructor(
 		// Capture the arguments, but don't consume them, in case the
 		// decrement-and-reoptimize has to create and run a different chunk.
 		val tupleType = code.functionType().argsTupleType
-		// Capture the function as well, as the top frame's function.  Dead
-		// code elimination removes the write if nothing reads it.
+		// Capture the function as well, as the top frame's function, unless
+		// it is known exactly, having no outers, so that it is always read as
+		// a constant.  Capture the failure code of a primitive, which can only
+		// have failed to get here, directly into the first local constant, as
+		// Level One does.  Dead code elimination removes either write if
+		// nothing reads it.
+		val failureCodeWrite = primitive?.let {
+			assert(!primitive.hasFlag(Flag.CannotFail))
+			writeSlot(
+				numArgs + numLocals + 1,
+				pc,
+				restrictionForType(primitive.failureVariableType))
+		}
 		+L2_ENTER_L2_CHUNK_FOR_CALL(
 			L2CommentOperand(
 				"If invalid, reenter «default» at the beginning."),
@@ -1372,7 +1396,13 @@ class L1Translator private constructor(
 						semanticSlot(i),
 						restrictionForType(tupleType.typeAtIndex(i)))
 				}),
-			L2WriteBoxedVectorOperand(listOf(functionWrite())))
+			L2WriteBoxedVectorOperand(
+				when (topFrame.function().constant)
+				{
+					null -> listOf(functionWrite())
+					else -> emptyList()
+				}),
+			L2WriteBoxedVectorOperand(listOfNotNull(failureCodeWrite)))
 
 		// Do any reoptimization before capturing arguments.
 		val optimization = optimizationLevel
@@ -1390,23 +1420,27 @@ class L1Translator private constructor(
 		// The loop is entered with the initial arguments, and the head writes
 		// them afresh into the argument slots, restricted to the declared
 		// parameter types.  The function, and anything else that stays the
-		// same while the frame loops, keeps its register.
-		val loopHead = createLoopHeadBlock(
-			"Loop head for " + code.methodName.asNativeString(),
-			topFrame)
-		specialBlocks[RESTART_LOOP_HEAD] = loopHead
-		+L2_LOOP_ENTER(
-			edgeTo(loopHead),
-			L2ReadBoxedVectorOperand((1..numArgs).map(::readSlot)))
-		startBlock(loopHead)
-		+L2_LOOP_HEAD(
-			L2WriteBoxedVectorOperand(
-				(1..numArgs).map { i ->
-					boxedWrite(
-						semanticSlot(i),
-						restrictionForType(tupleType.typeAtIndex(i)))
-				}),
-			L2ReadBoxedVectorOperand(emptyList()))
+		// same while the frame loops, keeps its register.  Only a frame that
+		// creates a label can be restarted, so only such a frame has a loop.
+		if (primitive === null && pushesLabel())
+		{
+			val loopHead = createLoopHeadBlock(
+				"Loop head for " + code.methodName.asNativeString(),
+				topFrame)
+			specialBlocks[RESTART_LOOP_HEAD] = loopHead
+			+L2_LOOP_ENTER(
+				edgeTo(loopHead),
+				L2ReadBoxedVectorOperand((1..numArgs).map(::readSlot)))
+			startBlock(loopHead)
+			+L2_LOOP_HEAD(
+				L2WriteBoxedVectorOperand(
+					(1..numArgs).map { i ->
+						boxedWrite(
+							semanticSlot(i),
+							restrictionForType(tupleType.typeAtIndex(i)))
+					}),
+				L2ReadBoxedVectorOperand(emptyList()))
+		}
 
 		// Create the local variables.  The creation of an elidable local is
 		// postponed, so it migrates through the graph during optimization,
@@ -1427,22 +1461,10 @@ class L1Translator private constructor(
 					restrictionForType(localType)),
 				initialValueOrNil = boxedConstant(nil))
 		}
-		var startOfConstantsToClear = numArgs + numLocals + 1
-		primitive?.let {
-			// Capture the primitive failure value in the first local constant.
-			assert(!primitive.hasFlag(Flag.CannotFail))
-			val failureType = primitive.failureVariableType
-			move(
-				getLatestReturnValue(
-					"failure code", failureType).semanticValue(),
-				writeSlot(
-					startOfConstantsToClear++,
-					pc,
-					restrictionForType(failureType)
-				).semanticValues())
-		}
-
-		// Clear the rest of the stack slots.
+		// Clear the rest of the stack slots, after the primitive failure code
+		// if there is one.
+		val startOfConstantsToClear = numArgs + numLocals + 1 +
+			(if (failureCodeWrite !== null) 1 else 0)
 		(startOfConstantsToClear .. numSlots).forEach(::nilSlot)
 
 		// Check for interrupts.  If an interrupt is discovered, then reify and

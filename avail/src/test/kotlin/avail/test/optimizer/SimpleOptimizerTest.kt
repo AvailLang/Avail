@@ -1201,9 +1201,8 @@ class SimpleOptimizerTest
 
 	/**
 	 * A function without outers is known exactly, so its chunk uses the
-	 * function as a constant, and the function captured on entry only passes
-	 * through the strips.  Dead code elimination must notice that, and stop
-	 * capturing it, so that no register holds it.
+	 * function as a constant, and its entry point does not capture it, so
+	 * that no register holds it.
 	 */
 	@Test
 	fun testExactFunctionIsNotCaptured()

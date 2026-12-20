@@ -1,6 +1,6 @@
 /*
  * L2_ENTER_L2_CHUNK.kt
- * Copyright © 1993-2022, The Avail Foundation, LLC.
+ * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -43,9 +43,15 @@ import avail.interpreter.levelTwo.ReadsHiddenVariable
 import avail.interpreter.levelTwo.WritesHiddenVariable
 import avail.interpreter.levelTwo.operand.L2CommentOperand
 import avail.interpreter.levelTwo.operand.L2IntImmediateOperand
+import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
+import avail.interpreter.levelTwo.register.L2Register
+import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.jvm.JVMTranslator
+import avail.optimizer.manifest.L2ValueManifest
+import avail.utility.cast
 import org.objectweb.asm.Label
 import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
 
 /**
  * This marks the entry point into optimized (level two) code.  At entry, the
@@ -54,19 +60,50 @@ import org.objectweb.asm.Opcodes
  *
  * This instruction also occurs at places that a reified continuation can be
  * re-entered, such as returning into it, restarting it, or continuing it after
- * an interrupt has been handled.  In that case, the entry point is lookeed up
+ * an interrupt has been handled.  In that case, the entry point is looked up
  * during JVM code generation in the [JVMTranslator.entryPointLiveInfo], and any
  * registers saved by the [L2_SAVE_ALL_AND_PC_TO_INT] into an [A_RegisterDump]
  * will be restored in the generated JVM code.
+ *
+ * Where a value is returned into the reified continuation, the entry point
+ * itself captures it from the [Interpreter.getLatestResult], into its
+ * [writeReturnedValue], and the function that returned it from the
+ * [Interpreter.returningFunction], into its [writeReturningFunction].  An entry
+ * point can be neither postponed nor moved, so no other instruction reads
+ * those interpreter fields, and nothing has to keep such a read from drifting
+ * past an invocation that would overwrite them.  Each write is optional, so
+ * dead code elimination removes it when nothing reads it.
+ *
+ * @property entryPointOffsetInDefaultChunk
+ *   The offset in the default chunk at which to resume if this chunk has
+ *   become invalid, or [DefaultEntryPoint.TRANSIENT]'s offset if it cannot.
+ * @property chunkEntryPointName
+ *   A description of the entry point, for display.
+ * @property writeReturnedValue
+ *   Either empty, or a single write for the value being returned into the
+ *   resumed continuation.
+ * @property writeReturningFunction
+ *   Either empty, or a single write for the function that returned that
+ *   value, for reporting a failed check of its type.
  */
 @ReadsHiddenVariable(CURRENT_CONTINUATION::class)
 @WritesHiddenVariable(CURRENT_CONTINUATION::class)
 class L2_ENTER_L2_CHUNK
 constructor(
 	var entryPointOffsetInDefaultChunk: L2IntImmediateOperand,
-	var chunkEntryPointName: L2CommentOperand
+	var chunkEntryPointName: L2CommentOperand,
+	var writeReturnedValue: L2WriteBoxedVectorOperand =
+		L2WriteBoxedVectorOperand(emptyList()),
+	var writeReturningFunction: L2WriteBoxedVectorOperand =
+		L2WriteBoxedVectorOperand(emptyList())
 ): L2Instruction()
 {
+	init
+	{
+		assert(writeReturnedValue.elements.size <= 1)
+		assert(writeReturningFunction.elements.size <= 1)
+	}
+
 	override val isEntryPoint get() = true
 
 	override val hasSideEffect get() = true
@@ -77,12 +114,65 @@ constructor(
 	 */
 	override val isEmbeddable get() = true
 
+	/**
+	 * Where every path here leaves an invocation that cannot return (see
+	 * [L2ValueManifest.isDoomed]), no value can be returned into the frame
+	 * here.  The entry point is still emitted, so the frame can be captured
+	 * consistently, but without its writes, and followed by unreachable code.
+	 */
+	override fun L2GeneratorInterface.emitTransformedInstruction()
+	{
+		if (currentManifest.isDoomed
+			&& writeReturnedValue.elements.isNotEmpty())
+		{
+			+L2_ENTER_L2_CHUNK(
+				entryPointOffsetInDefaultChunk.clone().cast(),
+				chunkEntryPointName.clone().cast())
+			addUnreachableCode()
+			return
+		}
+		+this@L2_ENTER_L2_CHUNK
+	}
+
+	/** Stop capturing what was returned if it's never really used. */
+	override fun withoutShuffledOnlyValues(
+		shuffledOnly: Set<L2Register<*>>
+	): L2Instruction?
+	{
+		fun L2WriteBoxedVectorOperand.used() =
+			L2WriteBoxedVectorOperand(
+				elements
+					.filter { it.register() !in shuffledOnly }
+					.map { it.clone().cast() })
+		if ((writeReturnedValue.elements + writeReturningFunction.elements)
+			.none { it.register() in shuffledOnly })
+		{
+			return this
+		}
+		return adoptAsSource(
+			L2_ENTER_L2_CHUNK(
+				entryPointOffsetInDefaultChunk.clone().cast(),
+				chunkEntryPointName.clone().cast(),
+				writeReturnedValue.used(),
+				writeReturningFunction.used()))
+	}
+
 	override fun StringBuilder.appendToWithWarnings(
 		desiredOperandTypes: Set<L2OperandType>,
 		ignoreMisconnections: Boolean,
 		warningStyleChange: (Boolean)->Unit)
 	{
 		renderPreamble()
+		writeReturnedValue.elements.forEach { write ->
+			append("\n\t")
+			append(write.registerString())
+			append(" = returned value")
+		}
+		writeReturningFunction.elements.forEach { write ->
+			append("\n\t")
+			append(write.registerString())
+			append(" = returning function")
+		}
 	}
 
 	override fun JVMTranslator.translateToJVM()
@@ -132,5 +222,20 @@ constructor(
 		// :: [poppedContinuation]
 		method.visitInsn(Opcodes.POP)
 		// :: []
+		writeReturnedValue.elements.forEach { write ->
+			// :: register = interpreter.getLatestResult();
+			loadInterpreter()
+			generateCall(Interpreter.getLatestResultMethod)
+			store(write.register())
+		}
+		writeReturningFunction.elements.forEach { write ->
+			// :: register = interpreter.returningFunction;
+			loadInterpreter()
+			load(Interpreter.returningFunctionField)
+			method.visitTypeInsn(
+				Opcodes.CHECKCAST,
+				Type.getInternalName(AvailObject::class.java))
+			store(write.register())
+		}
 	}
 }

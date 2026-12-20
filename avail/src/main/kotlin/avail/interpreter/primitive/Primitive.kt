@@ -78,7 +78,6 @@ import avail.interpreter.levelTwo.HiddenVariable
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_FUNCTION
 import avail.interpreter.levelTwo.HiddenVariable.GLOBAL_STATE
-import avail.interpreter.levelTwo.HiddenVariable.LATEST_RETURN_VALUE
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
@@ -356,25 +355,21 @@ constructor(
 				{
 					add(CURRENT_CONTINUATION)
 					add(CURRENT_FUNCTION)
-					add(LATEST_RETURN_VALUE)
 					add(GLOBAL_STATE)
 				}
 				writes ->
 				{
 					add(CURRENT_CONTINUATION)
 					add(CURRENT_FUNCTION)
-					add(LATEST_RETURN_VALUE)
 					add(GLOBAL_STATE)
 				}
 				reads ->
 				{
 					add(CURRENT_CONTINUATION)
 					add(CURRENT_FUNCTION)
-					add(LATEST_RETURN_VALUE)
 				}
 				// A side-effectless primitive writes nothing hidden: its
-				// result goes straight into its result register, never into
-				// the interpreter's latest result.
+				// result goes straight into its result register.
 				else -> Unit
 			}
 		}

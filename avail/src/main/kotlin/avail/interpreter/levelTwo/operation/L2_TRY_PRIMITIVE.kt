@@ -1,6 +1,6 @@
 /*
  * L2_TRY_PRIMITIVE.kt
- * Copyright © 1993-2022, The Avail Foundation, LLC.
+ * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -36,7 +36,6 @@ import avail.interpreter.execution.Interpreter
 import avail.interpreter.execution.Interpreter.Companion.attemptPrimitiveMethod
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_FUNCTION
-import avail.interpreter.levelTwo.HiddenVariable.LATEST_RETURN_VALUE
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.ReadsHiddenVariable
 import avail.interpreter.levelTwo.operand.L2ArbitraryConstantOperand
@@ -48,16 +47,16 @@ import org.objectweb.asm.Opcodes
 /**
  * Attempt the given [primitive].  If it succeeds, return from the frame with
  * the primitive's output.  If the primitive attempts to reify, return `null`.
- * If the primitive failed, it will have recorded the failure code for
- * subsequent use, so fall through to the remainder of the chunk.
+ * If the primitive failed, it will have recorded the failure code in the
+ * [Interpreter.getLatestResult], so fall through to the remainder of the
+ * chunk, whose [L2_ENTER_L2_CHUNK_FOR_CALL] captures it.
  *
  * @author Mark van Gulik &lt;mark@availlang.org&gt;
  * @author Todd L Smith &lt;todd@availlang.org&gt;
  */
 @ReadsHiddenVariable(
 	CURRENT_CONTINUATION::class,
-	CURRENT_FUNCTION::class,
-	LATEST_RETURN_VALUE::class)
+	CURRENT_FUNCTION::class)
 class L2_TRY_PRIMITIVE(
 	var primitive: L2ArbitraryConstantOperand<Primitive>
 ): L2Instruction()

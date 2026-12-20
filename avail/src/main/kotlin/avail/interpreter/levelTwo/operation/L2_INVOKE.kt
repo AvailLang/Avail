@@ -1,7 +1,7 @@
 
 /*
  * L2_INVOKE.kt
- * Copyright © 1993-2022, The Avail Foundation, LLC.
+ * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -52,7 +52,6 @@ import avail.interpreter.levelTwo.HiddenVariable
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_FUNCTION
 import avail.interpreter.levelTwo.HiddenVariable.GLOBAL_STATE
-import avail.interpreter.levelTwo.HiddenVariable.LATEST_RETURN_VALUE
 import avail.interpreter.levelTwo.HiddenVariable.STACK_REIFIER
 import avail.interpreter.levelTwo.HideInSimpleVisualization
 import avail.interpreter.levelTwo.L2NamedOperandType.Purpose.OFF_RAMP
@@ -103,11 +102,13 @@ import org.objectweb.asm.Type
  * reifying the stack).  It may also trigger reification of this frame by
  * Java-returning a [StackReifier] instead of null.
  *
- * The return value can be picked up from [Interpreter.getLatestResult] in a
- * subsequent [L2_GET_LATEST_RETURN_VALUE] instruction. Note that the value that
- * was returned has not been dynamically type-checked yet, so if its validity
- * can't be proven statically by the VM, the calling function should check the
- * type against its expectation (prior to the value getting captured in any
+ * A normal return writes the returned value into the [result].  If the call
+ * reifies instead, the value is later returned into the continuation that
+ * captures this frame, and the [L2_ENTER_L2_CHUNK] that resumes it writes the
+ * value into a register of its own.  Note that the value that was returned
+ * has not been dynamically type-checked yet, so if its validity can't be
+ * proven statically by the VM, the calling function should check the type
+ * against its expectation (prior to the value getting captured in any
  * continuation).
  *
  * Note that the invoked function might read or write any of the state variables
@@ -158,13 +159,11 @@ import org.objectweb.asm.Type
 @WritesHiddenVariable(
 	CURRENT_CONTINUATION::class,
 	CURRENT_FUNCTION::class,
-	LATEST_RETURN_VALUE::class,
 	STACK_REIFIER::class,
 	GLOBAL_STATE::class)
 @ReadsHiddenVariable(
 	CURRENT_CONTINUATION::class,
 	CURRENT_FUNCTION::class,
-	LATEST_RETURN_VALUE::class,
 	STACK_REIFIER::class,
 	GLOBAL_STATE::class)
 class L2_INVOKE(

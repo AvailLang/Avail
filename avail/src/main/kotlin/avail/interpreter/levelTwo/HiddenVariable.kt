@@ -1,6 +1,6 @@
 /*
  * HiddenVariable.kt
- * Copyright © 1993-2024, The Avail Foundation, LLC.
+ * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -48,11 +48,8 @@ sealed class HiddenVariable(shift: Int)
 	/** How the current function field is affected. */
 	object CURRENT_FUNCTION : HiddenVariable(1)
 
-	/** How the latest return value field is affected. */
-	object LATEST_RETURN_VALUE : HiddenVariable(2)
-
 	/** How the current stack reifier field is affected. */
-	object STACK_REIFIER : HiddenVariable(3)
+	object STACK_REIFIER : HiddenVariable(2)
 
 	/**
 	 * How any other global variables are affected.  This includes things
@@ -63,7 +60,7 @@ sealed class HiddenVariable(shift: Int)
 	 * and [Flag.WritesToHiddenGlobalState] flags in their constructors to
 	 * indicate that `GLOBAL_STATE` is affected.
 	 */
-	object GLOBAL_STATE : HiddenVariable(4)
+	object GLOBAL_STATE : HiddenVariable(3)
 
 	val mask = 1 shl shift
 }

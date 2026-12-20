@@ -1,6 +1,6 @@
 /*
  * L2ValueManifest.kt
- * Copyright © 1993-2022, The Avail Foundation, LLC.
+ * Copyright © 1993-2026, The Avail Foundation, LLC.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -53,7 +53,7 @@ import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.bottomRestri
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.i64Restriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.topRestriction
 import avail.interpreter.levelTwo.operation.L2_CREATE_CONTINUATION
-import avail.interpreter.levelTwo.operation.L2_GET_LATEST_RETURN_VALUE
+import avail.interpreter.levelTwo.operation.L2_ENTER_L2_CHUNK
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
@@ -705,7 +705,8 @@ class L2ValueManifest
 	 * no value can ever be returned into the frame here.  The frame may still
 	 * be reified, and must be captured consistently as a continuation, but
 	 * resuming that continuation with a returned value is impossible, so an
-	 * [L2_GET_LATEST_RETURN_VALUE] here is regenerated as unreachable code.
+	 * [L2_ENTER_L2_CHUNK] here that captures a returned value is regenerated
+	 * without its writes, followed by unreachable code.
 	 *
 	 * The flag is set where an [L2_INVOKE] that cannot return is added, before
 	 * its edges copy the manifest, and travels with every copy.  At a merge,

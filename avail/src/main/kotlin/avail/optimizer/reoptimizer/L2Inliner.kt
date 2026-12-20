@@ -36,7 +36,6 @@ import avail.descriptor.representation.A_RawFunction.Companion.startingChunk
 import avail.interpreter.levelTwo.HiddenVariable
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_CONTINUATION
 import avail.interpreter.levelTwo.HiddenVariable.CURRENT_FUNCTION
-import avail.interpreter.levelTwo.HiddenVariable.LATEST_RETURN_VALUE
 import avail.interpreter.levelTwo.HiddenVariable.STACK_REIFIER
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2JVMChunk
@@ -563,7 +562,6 @@ class L2Inliner internal constructor(
 		internal val frameHiddenVariablesMask =
 			CURRENT_CONTINUATION.mask or
 				CURRENT_FUNCTION.mask or
-				LATEST_RETURN_VALUE.mask or
 				STACK_REIFIER.mask
 
 		/**
