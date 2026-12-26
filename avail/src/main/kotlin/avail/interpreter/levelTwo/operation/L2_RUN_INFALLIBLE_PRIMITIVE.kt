@@ -42,6 +42,7 @@ import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForConstant
+import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE.Companion.frameSensitivePrimitiveFlags
 import avail.interpreter.levelTwo.register.L2BoxedRegister
 import avail.interpreter.primitive.Isolated
 import avail.interpreter.primitive.Primitive
@@ -228,7 +229,7 @@ constructor(
 		renderPreamble()
 		append(" ")
 		arguments.elements.joinTo(this@run, ", ", "${primitive.constant.name}(", ")") {
-			it.register().toString()
+			it.registerString()
 		}
 		append(" → ")
 		append(result.register().toString())

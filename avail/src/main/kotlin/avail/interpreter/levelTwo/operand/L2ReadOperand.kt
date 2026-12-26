@@ -136,7 +136,7 @@ protected constructor(
 			// which later passes recognize as being a constant read at the
 			// point of usage.
 			buildString {
-				append("const[")
+				append("c[")
 				brief { append(register().constant.toString()) }
 				append("]")
 			}
@@ -258,10 +258,14 @@ protected constructor(
 		sources: MutableList<String>,
 		targets: MutableList<String>)
 	{
-		if (isConstantRead)
-			simpleAppendConstant(register().constant!!, commands, sources)
-		else
-			sources.add(register().toString())
+		when (isConstantRead)
+		{
+			true -> simpleAppendConstant(
+				register().constant!!,
+				commands,
+				sources)
+			else -> sources.add(register().toString())
+		}
 	}
 
 	/**

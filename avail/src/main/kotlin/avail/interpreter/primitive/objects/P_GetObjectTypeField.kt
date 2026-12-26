@@ -146,6 +146,8 @@ object P_GetObjectTypeField : PrimitiveIsolated2(CanInline), Stable
 		return CallSiteCanFail
 	}
 
+	override val resultImmutableWithArgument: Int? get() = 0
+
 	override fun privateFailureVariableType(): A_Type =
 		enumerationWith(set(E_NO_SUCH_FIELD))
 

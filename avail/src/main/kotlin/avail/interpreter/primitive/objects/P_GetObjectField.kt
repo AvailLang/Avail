@@ -205,6 +205,8 @@ object P_GetObjectField : PrimitiveIsolated2(CanInline), Stable
 			objectTypeFromTuple(tuple(tuple(fieldAtom, fieldType))))
 	}
 
+	override val resultImmutableWithArgument: Int? get() = 0
+
 	override fun privateFailureVariableType(): A_Type =
 		enumerationWith(set(E_NO_SUCH_FIELD))
 

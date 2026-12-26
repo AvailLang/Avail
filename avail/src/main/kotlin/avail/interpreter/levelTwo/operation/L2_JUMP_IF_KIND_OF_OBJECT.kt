@@ -31,10 +31,15 @@
  */
 package avail.interpreter.levelTwo.operation
 
+import avail.descriptor.objects.ObjectTypeDescriptor.Companion.mostGeneralObjectType
+import avail.descriptor.representation.A_Atom.Companion.atomName
 import avail.descriptor.representation.A_BasicObject
 import avail.descriptor.representation.A_Number.Companion.isDoubleMethod
 import avail.descriptor.representation.A_Number.Companion.isIntMethod
 import avail.descriptor.representation.A_Number.Companion.isLongMethod
+import avail.descriptor.representation.A_Tuple.Companion.component1
+import avail.descriptor.representation.A_Tuple.Companion.component2
+import avail.descriptor.representation.A_Type.Companion.fieldTypeTuple
 import avail.descriptor.representation.A_Type.Companion.instance
 import avail.descriptor.representation.A_Type.Companion.isSubtypeOf
 import avail.descriptor.representation.A_Type.Companion.typeIntersection
@@ -49,12 +54,13 @@ import avail.interpreter.levelTwo.On
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction.Companion.restrictionForType
-import avail.optimizer.PostPhiData
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2SplitCondition.Companion.typeRestrictionConditions
 import avail.optimizer.L2SplitCondition.Companion.unboxedIntConditions
+import avail.optimizer.PostPhiData
 import avail.optimizer.jvm.JVMTranslator
 import avail.optimizer.manifest.L2ValueManifest
+import avail.utility.isNullOr
 import avail.utility.notNullAnd
 import org.objectweb.asm.Opcodes
 
@@ -83,6 +89,36 @@ class L2_JUMP_IF_KIND_OF_OBJECT(
 		append(type.registerString())
 		renderOperandsExcludingFields(
 			desiredOperandTypes, ::value, ::type)
+		appendObjectFieldDeficiencies()
+	}
+
+	override fun simpleAppendTo(builder: StringBuilder)
+	{
+		super.simpleAppendTo(builder)
+		builder.appendObjectFieldDeficiencies()
+	}
+
+	private fun StringBuilder.appendObjectFieldDeficiencies()
+	{
+		//TODO Remove
+		// If it's an objectType test, print some extra debug information about
+		// which fields are deficient.
+		if (!hasBeenEmitted) return
+		val t = type.register().constant ?: return
+		if (!t.isSubtypeOf(mostGeneralObjectType)) return
+		basicBlock().postPhiData?.run {
+			val valueType = value.type
+			if (!valueType.isSubtypeOf(mostGeneralObjectType)) return
+			append("\nField   Has   Wants")
+			for ((field, want) in t.fieldTypeTuple)
+			{
+				val has = valueType.fieldTypeAtOrNull(field)
+				if (has.isNullOr { !isSubtypeOf(want) })
+				{
+					append("\n${field.atomName}   $has   $want")
+				}
+			}
+		}
 	}
 
 	override fun instructionWasAdded(
