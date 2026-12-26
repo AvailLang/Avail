@@ -188,7 +188,6 @@ import avail.optimizer.L2ControlFlowGraph.ZoneType.PROPAGATE_REIFICATION_FOR_INV
 import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2Generator.Companion.maxPolymorphismToInlineDispatch
 import avail.optimizer.L2GeneratorInterface.SpecialBlock.AFTER_OPTIONAL_PRIMITIVE
-import avail.optimizer.L2GeneratorInterface.SpecialBlock.RESTART_LOOP_HEAD
 import avail.optimizer.L2GeneratorInterface.SpecialBlock.START
 import avail.optimizer.L2Optimizer.GenerationMode
 import avail.optimizer.manifest.L2ValueManifest
@@ -1427,7 +1426,6 @@ class L1Translator private constructor(
 			val loopHead = createLoopHeadBlock(
 				"Loop head for " + code.methodName.asNativeString(),
 				topFrame)
-			specialBlocks[RESTART_LOOP_HEAD] = loopHead
 			+L2_LOOP_ENTER(
 				edgeTo(loopHead),
 				L2ReadBoxedVectorOperand((1..numArgs).map(::readSlot)))

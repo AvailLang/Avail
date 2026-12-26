@@ -599,9 +599,13 @@ class L2Optimizer internal constructor(
 		// converge in cold code, and resume into the warm code knowing nothing.
 		splitConditions.values.removeAll { it.isEmpty() }
 		// We can't do loop splitting yet (2026.03.17), so make sure any targets
-		// of backwards edges have their split conditions removed.
+		// of backwards edges have their split conditions removed.  The same
+		// goes for a block that enters a loop, since each split copy of it
+		// would enter the one loop head separately, and a loop head has only
+		// one entry.  The split paths merge before entering the loop instead.
 		splitConditions.keys.removeIf { block ->
-			block.predecessorEdges().any { edge -> edge.isBackward }
+			block.isLoopEntry
+				|| block.predecessorEdges().any { edge -> edge.isBackward }
 		}
 		// The instructions to expand are those whose claims are still wished
 		// for along their edges.
@@ -1334,16 +1338,6 @@ class L2Optimizer internal constructor(
 				if (!knowsEverything) continue
 				changed = true
 				inEdge.switchTargetBlockNonSSA(jumpTarget, isBackward)
-				if (isBackward)
-				{
-					// The edge now closes a loop in place of the jump's back
-					// edge, so it carries what that edge kept, which is what
-					// liveness analysis starts from along a back edge.
-					inEdge.forcedClampedRegisters =
-						jumpEdge.forcedClampedRegisters
-					inEdge.forcedClampedSemanticValues =
-						jumpEdge.forcedClampedSemanticValues
-				}
 			}
 			if (block.predecessorEdges().isEmpty() && !block.isIrremovable)
 			{
@@ -2047,11 +2041,6 @@ class L2Optimizer internal constructor(
 				assert(!edge.isBackward || targetBlock.isLoopHead)
 				assert(blocks.contains(targetBlock))
 				assert(targetBlock.predecessorEdges().contains(edge))
-				if (edge.isBackward)
-				{
-					assert(edge.forcedClampedRegisters !== null)
-					assert(edge.forcedClampedSemanticValues !== null)
-				}
 			}
 			// Also check incoming edges.
 			block.predecessorEdges().forEach { inEdge ->

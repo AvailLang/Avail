@@ -68,6 +68,7 @@ import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_JUMP_IF_KIND_OF_OBJECT
+import avail.interpreter.levelTwo.operation.L2_LOOP_EXIT
 import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_MOVE
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT
@@ -87,7 +88,6 @@ import avail.interpreter.levelTwo.register.RegisterKind
 import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.Stable
-import avail.interpreter.primitive.controlflow.P_RestartContinuationWithArguments
 import avail.interpreter.primitive.functions.P_CloseFunction
 import avail.interpreter.primitive.functions.P_FunctionOuter
 import avail.interpreter.primitive.semanticInvocation
@@ -95,7 +95,6 @@ import avail.interpreter.primitive.tuples.P_CreateTuple
 import avail.optimizer.L2ControlFlowGraph.Zone
 import avail.optimizer.L2Generator.Companion.backEdgeTo
 import avail.optimizer.L2Generator.Companion.edgeTo
-import avail.optimizer.L2GeneratorInterface.SpecialBlock.RESTART_LOOP_HEAD
 import avail.optimizer.L2Optimizer.GenerationMode
 import avail.optimizer.L2Optimizer.GenerationMode.ByRegister
 import avail.optimizer.L2Optimizer.GenerationMode.BySemanticValue
@@ -152,14 +151,7 @@ interface L2GeneratorInterface : L2Visualizable
 		START,
 
 		/** The block at which to resume execution after a failed primitive. */
-		AFTER_OPTIONAL_PRIMITIVE,
-
-		/**
-		 * The head of the loop formed when a
-		 * [P_RestartContinuationWithArguments] is invoked on a label created
-		 * for the current frame.  It begins with an [L2_LOOP_HEAD].
-		 */
-		RESTART_LOOP_HEAD
+		AFTER_OPTIONAL_PRIMITIVE
 	}
 
 	/**
@@ -945,21 +937,82 @@ interface L2GeneratorInterface : L2Visualizable
 	}
 
 	/**
-	 * Generate a restart of the [topFrame] with the given arguments, which is
-	 * an [L2_JUMP_BACK] to the [RESTART_LOOP_HEAD].  The head's
-	 * [L2_LOOP_HEAD] writes the arguments, and everything else live at the
-	 * head is the same at every iteration.
+	 * Answer the head of the given [Frame]'s loop, if that loop encloses the
+	 * current position (see [L2BasicBlock.enclosingLoopHeads]), otherwise
+	 * `null`.  A frame has a loop only if its code creates a label, and the
+	 * loop encloses only the code that runs while the frame is running, so a
+	 * restart of the frame here can be a jump back to the head.
 	 *
+	 * @param frame
+	 *   The [Frame] whose loop head is wanted.
+	 * @return
+	 *   The loop head block, or `null`.
+	 */
+	fun enclosingLoopHeadOf(frame: Frame): L2BasicBlock? =
+		currentBlock().enclosingLoopHeads.lastOrNull {
+			it.loopingFrame === frame
+		}
+
+	/**
+	 * Answer the innermost [Frame] whose loop encloses the current position
+	 * (see [L2BasicBlock.enclosingLoopHeads]) and whose
+	 * [label][Frame.label] the given read is known to hold, or `null` if
+	 * there is none.  A restart of that label here can jump back to the
+	 * frame's loop head (see [generateRestartOfFrame]).  A label known here
+	 * whose frame's loop does not enclose this position has outlived the
+	 * frame's run, and can only be restarted as a reified label.
+	 *
+	 * @param labelRead
+	 *   The [L2ReadBoxedOperand] of the label being restarted.
+	 * @return
+	 *   The [Frame] to restart, or `null`.
+	 */
+	fun enclosingFrameLabeledBy(labelRead: L2ReadBoxedOperand): Frame?
+	{
+		val manifest = currentManifest
+		val synonym =
+			manifest.semanticValueToSynonym(labelRead.semanticValue())
+		return currentBlock().enclosingLoopHeads.asReversed()
+			.map { it.loopingFrame!! }
+			.firstOrNull { frame ->
+				val label = frame.label()
+				manifest.hasSemanticValue(label)
+					&& manifest.semanticValueToSynonym(label) == synonym
+			}
+	}
+
+	/**
+	 * Generate a restart of the given [Frame] with the given arguments, which
+	 * leaves each loop nested inside the frame's loop with an [L2_LOOP_EXIT],
+	 * innermost first, then jumps back to the frame's loop head with an
+	 * [L2_JUMP_BACK].  The head's [L2_LOOP_HEAD] writes the arguments, and
+	 * everything else live at the head is the same at every iteration.  The
+	 * frame's loop must enclose the current position (see
+	 * [enclosingLoopHeadOf]).
+	 *
+	 * The exits form a chain, one loop at a time, but since each would be
+	 * reached only by a jump from the previous one, they are generated in
+	 * sequence within the current block, as eliding those jumps would leave
+	 * them.
+	 *
+	 * @param frame
+	 *   The [Frame] to restart.
 	 * @param restartArguments
 	 *   The [L2ReadBoxedOperand]s providing values with which to restart the
 	 *   frame.
 	 */
-	fun generateRestartOfTopFrame(
+	fun generateRestartOfFrame(
+		frame: Frame,
 		restartArguments: List<L2ReadBoxedOperand>)
 	{
-		assert(restartArguments.size == topFrame.code.numArgs())
+		assert(restartArguments.size == frame.code.numArgs())
+		val head = enclosingLoopHeadOf(frame)!!
+		while (currentBlock().enclosingLoopHeads.last() !== head)
+		{
+			+L2_LOOP_EXIT(this)
+		}
 		+L2_JUMP_BACK(
-			backEdgeTo(specialBlocks[RESTART_LOOP_HEAD]!!),
+			backEdgeTo(head),
 			L2ReadBoxedVectorOperand(restartArguments))
 	}
 

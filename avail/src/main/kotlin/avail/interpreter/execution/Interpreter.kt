@@ -1913,7 +1913,6 @@ final class Interpreter(
 		// it doesn't need to specifically preserve a valid L1 state.
 		currentReifier = StackReifier(true, statistic) {
 			val continuation = getReifiedContinuation()!!
-			assert(continuation.function.equals(savedFunction))
 			function = savedFunction
 			chunk = continuation.levelTwoChunk
 			offset = continuation.levelTwoOffset

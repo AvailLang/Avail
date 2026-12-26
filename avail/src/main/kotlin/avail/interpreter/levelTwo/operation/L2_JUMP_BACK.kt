@@ -34,11 +34,10 @@ package avail.interpreter.levelTwo.operation
 import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
-import avail.optimizer.L2BasicBlock
+import avail.optimizer.DeadCodeAnalyzer
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2RegisterColorer
 import avail.optimizer.manifest.L2ValueManifest
-import avail.utility.mapToSet
 
 /**
  * Restart a looping frame, jumping back to its loop's head with new
@@ -50,8 +49,8 @@ import avail.utility.mapToSet
  * just the values that stay the same while the frame loops, in the registers
  * that held them when the loop was entered.  Those registers dominate the
  * loop, so this edge supplies them unchanged, and the head needs no phis.
- * The edge's clamped registers and semantic values are that manifest's, so
- * that liveness need not iterate around the loop.
+ * Liveness along the edge is computed like any other edge's, iterating around
+ * the loop (see [DeadCodeAnalyzer.analyzeReads]).
  *
  * @constructor
  *   Create a new [L2_JUMP_BACK].
@@ -106,33 +105,6 @@ class L2_JUMP_BACK(
 		val entry = target.targetBlock().predecessorEdges().single {
 			!it.isBackward
 		}
-		val edgeManifest = L2ValueManifest(entry.manifest())
-		target.instructionWasAdded(edgeManifest)
-		target.forcedClampedRegisters = edgeManifest.allRegistersForChecking
-		target.forcedClampedSemanticValues =
-			edgeManifest.allSemanticValuesForChecking
-	}
-
-	/**
-	 * This instruction was just added to its [L2BasicBlock].
-	 *
-	 * @param manifest
-	 *   The [L2ValueManifest] that is active where this instruction was just
-	 *   added to its [L2BasicBlock].
-	 */
-	override fun justAdded(manifest: L2ValueManifest)
-	{
-		operands.forEach { it.setInstruction(this) }
-		if (manifest.hasEliminatedPhis)
-		{
-			// Remove register definitions for any registers that are about to
-			// be overwritten by this instruction.
-			val registersToBeOverwritten =
-				writeOperands.mapToSet { it.register() }
-			manifest.removeRegisters(registersToBeOverwritten)
-		}
-		basicBlock().postPhiData = manifest.extractPostPhiData()
-		instructionWasAdded(manifest)
-		// Don't do any other post-adjustment of the manifest.
+		target.instructionWasAdded(L2ValueManifest(entry.manifest()))
 	}
 }

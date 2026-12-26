@@ -99,24 +99,6 @@ constructor (
 	var liveness: L2Liveness? = null
 
 	/**
-	 * Either `null`, the normal case, or a set with each [L2Register] that is
-	 * allowed to pass along this edge.  This mechanism is used to break control
-	 * flow cycles, allowing a simple liveness algorithm to be used, instead of
-	 * iterating (backward) through loops until the live set has converged.
-	 */
-	var forcedClampedRegisters: Set<L2Register<*>>? = null
-
-
-	/**
-	 * Either `null`, the normal case, or a set with each [L2SemanticValue] that
-	 * is allowed to pass along this edge.  This mechanism is used to break
-	 * control flow cycles, allowing a simple liveness algorithm to be used,
-	 * instead of iterating (backward) through loops until the live set has
-	 * converged.
-	 */
-	var forcedClampedSemanticValues: Set<L2SemanticValue>? = null
-
-	/**
 	 * A counter of how many times this edge has been traversed.  This will be
 	 * used to determine the amount of effort to apply to subsequent
 	 * re-optimization attempts, modulating inlining, order of tests, whether to
@@ -149,8 +131,6 @@ constructor (
 	override fun makeOperandShared()
 	{
 		manifest?.makeAllShared()
-		forcedClampedSemanticValues?.forEach(L2SemanticValue::makeShared)
-		forcedClampedRegisters?.forEach(L2Register<*>::makeShared)
 	}
 
 	/**
@@ -413,6 +393,5 @@ constructor (
 	{
 		manifest = null
 		liveness = null
-		forcedClampedSemanticValues = null
 	}
 }

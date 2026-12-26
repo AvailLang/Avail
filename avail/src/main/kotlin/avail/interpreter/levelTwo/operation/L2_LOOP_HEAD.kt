@@ -41,7 +41,7 @@ import avail.optimizer.DeadCodeAnalyzer
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2Optimizer
 import avail.optimizer.jvm.JVMTranslator
-import avail.optimizer.reoptimizer.L2Inliner
+import avail.optimizer.manifest.L2ValueManifest
 import avail.utility.cast
 
 /**
@@ -134,20 +134,16 @@ class L2_LOOP_HEAD(
 	}
 
 	/**
-	 * An embedded callee has no loop, so the loop's entry is the head's only
-	 * predecessor, and each argument written here is the very value the
-	 * entry supplied, along with what the caller knows about it.  Identify
-	 * the two, rather than writing the argument afresh with only its declared
-	 * type.  Regeneration may have given the entry's read a different synonym
-	 * of the value than the one written here, so they are identified, not
-	 * assumed equal.
+	 * The code after this instruction runs inside the loop, so push its
+	 * block onto the [L2BasicBlock.enclosingLoopHeads].
 	 */
-	override fun embedIn(inliner: L2Inliner)
+	override fun instructionWasAdded(manifest: L2ValueManifest)
 	{
-		val entry: L2_LOOP_ENTER =
-			basicBlock().predecessorEdges().single().instruction.cast()
-		entry.arguments.elements.zip(arguments.elements) { argument, write ->
-			inliner.identify(argument, write)
+		super.instructionWasAdded(manifest)
+		val block = basicBlock()
+		if (block.enclosingLoopHeads.lastOrNull() !== block)
+		{
+			block.enclosingLoopHeads += block
 		}
 	}
 

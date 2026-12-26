@@ -170,19 +170,15 @@ object P_RestartContinuationWithArguments : Primitive2(
 	{
 		val (continuationReg, argumentsTupleReg) = arguments
 
-		// Check for the common case that the continuation was created for this
-		// very frame.
-		val manifest = currentManifest
-		val synonym = manifest.semanticValueToSynonym(
-			continuationReg.semanticValue())
-		val label = topFrame.label()
-		if (manifest.hasSemanticValue(label) &&
-			manifest.semanticValueToSynonym(label) == synonym)
+		// Check for the common case that the label was created for a frame
+		// whose loop encloses this call.
+		val frame = enclosingFrameLabeledBy(continuationReg)
+		if (frame !== null)
 		{
-			// We're restarting the current frame, which jumps back to its
+			// We're restarting an enclosing frame, which jumps back to its
 			// loop's head, provided the new arguments are known to fit the
 			// declared parameter types that the head assumes.
-			val numArgs = topFrame.code.numArgs()
+			val numArgs = frame.code.numArgs()
 			val argsType = argumentsTupleReg.type
 			val argsSizeRange = argsType.sizeRange
 
@@ -193,7 +189,7 @@ object P_RestartContinuationWithArguments : Primitive2(
 				return false
 			}
 			val argTypesTuple = argsType.tupleOfTypesFromTo(1, numArgs)
-			val functionType = topFrame.code.functionType()
+			val functionType = frame.code.functionType()
 			if (!functionType.acceptsTupleOfArgTypes(argTypesTuple))
 			{
 				// Couldn't guarantee the argument types matched.
@@ -209,7 +205,7 @@ object P_RestartContinuationWithArguments : Primitive2(
 				// some reflective mechanism, fall back to the primitive.
 				return false
 			}
-			callSite.generateRestartContinuation(explodedTupleRegs)
+			callSite.generateRestartOfFrame(frame, explodedTupleRegs)
 			return true
 		}
 

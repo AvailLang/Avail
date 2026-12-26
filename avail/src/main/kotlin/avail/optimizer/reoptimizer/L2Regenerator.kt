@@ -55,8 +55,6 @@ import avail.interpreter.levelTwo.operand.L2WriteFloatOperand
 import avail.interpreter.levelTwo.operand.L2WriteIntOperand
 import avail.interpreter.levelTwo.operand.TypeRestriction
 import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
-import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
-import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
 import avail.interpreter.levelTwo.register.BOXED_KIND
@@ -239,8 +237,6 @@ constructor(
 				operand.isBackward,
 				manifestCopy,
 				operand.optionalName)
-			// Leave it up to the instruction's instructionWasAdded() to set up
-			// the correct clamped values.
 			currentOperand = edge
 			if (shouldSanityCheck
 				&& manifestInOldGraph.caresAboutSemanticValues
@@ -656,6 +652,11 @@ constructor(
 			// only used to ensure entry point blocks have only one predecessor.
 			val forceCodeSplit = originalBlock.entryPointOrNull() !== null
 				&& noConditionBlock.predecessorEdges().size > 1
+			// A copy of a block that enters a loop would bring a second entry
+			// to the loop's head, which has only one.
+			assert(!forceCodeSplit || !originalBlock.isLoopEntry) {
+				"forced split of ${originalBlock.name()}, which enters a loop"
+			}
 			val interestingConditions =
 				interestingConditionsByOldBlock[originalBlock] ?: emptySet()
 			if (forceCodeSplit || interestingConditions.isNotEmpty())
@@ -987,9 +988,8 @@ constructor(
 	 * Answer the [L2BasicBlock.loopingFrame] of the blocks regenerated from
 	 * the given block of the source graph, or `null` if they are not loop
 	 * heads.  By default they are loop heads exactly when the source block
-	 * is.  A regenerator whose source graph is known to have no back edges,
-	 * like [L2Inliner], answers `null`, and replaces the loop's
-	 * [L2_LOOP_ENTER] and [L2_LOOP_HEAD] itself.
+	 * is, of the same frame.  A regenerator that moves the source graph's
+	 * values into other frames, like [L2Inliner], translates the frame.
 	 *
 	 * @param sourceBlock
 	 *   The [L2BasicBlock] of the source graph.

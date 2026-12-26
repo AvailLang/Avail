@@ -40,6 +40,7 @@ import avail.interpreter.primitive.Primitive
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2CallSite
 import avail.optimizer.L2GeneratorInterface
+import avail.optimizer.values.Frame
 
 /**
  * The [L2CallSite] of an [L2_RUN_INFALLIBLE_PRIMITIVE] whose [Primitive] is
@@ -137,7 +138,8 @@ internal class InfallibleRunCallSite(
 	): Unit = error(
 		"the run of '${primitive.name}' cannot invoke another function")
 
-	override fun generateRestartContinuation(
+	override fun generateRestartOfFrame(
+		frame: Frame,
 		restartArguments: List<L2ReadBoxedOperand>
 	): Unit = error(
 		"the run of '${primitive.name}' cannot restart a frame")

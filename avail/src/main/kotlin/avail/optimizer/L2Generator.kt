@@ -1087,6 +1087,17 @@ constructor(
 			}
 		}
 		currentBlock = block
+		// Start with the loops that enclose every forward predecessor.  A
+		// loop head's back edges come from inside its loop.
+		block.enclosingLoopHeads = block.predecessorEdges()
+			.filterNot(L2PcOperand::isBackward)
+			.map { it.sourceBlock().enclosingLoopHeads }
+			.reduceOrNull { common, stack ->
+				common.zip(stack)
+					.takeWhile { (a, b) -> a === b }
+					.map { it.first }
+			}
+			?: emptyList()
 		controlFlowGraph.startBlock(block)
 		block.startIn(regenerator ?: this)
 	}
@@ -1914,6 +1925,7 @@ constructor(
 			originalTargetBlock.zone,
 			isCold = originalTargetBlock.isCold)
 		newBlock.postPhiData = edge.manifest().extractPostPhiData()
+		newBlock.enclosingLoopHeads = originalSourceBlock.enclosingLoopHeads
 		var prototypeJump = L2_JUMP(
 			L2PcOperand(newBlock, false, null, edge.optionalName)
 		).cloneFor(this, newBlock) as L2_JUMP

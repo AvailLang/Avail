@@ -50,6 +50,7 @@ import avail.optimizer.L2CallSite
 import avail.optimizer.L2Generator.Companion.edgeTo
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.reoptimizer.L2Regenerator
+import avail.optimizer.values.Frame
 
 /**
  * The [L2CallSite] of an [L2_INVOKE] whose function's [Primitive] is
@@ -287,7 +288,8 @@ internal class RewrittenCallSite(
 			offramp())
 	}
 
-	override fun generateRestartContinuation(
+	override fun generateRestartOfFrame(
+		frame: Frame,
 		restartArguments: List<L2ReadBoxedOperand>
-	): Unit = generator.generateRestartOfTopFrame(restartArguments)
+	): Unit = generator.generateRestartOfFrame(frame, restartArguments)
 }

@@ -38,6 +38,7 @@ import avail.interpreter.levelTwo.operation.L2_IMPOSSIBLE_CODE
 import avail.interpreter.levelTwo.operation.L2_JUMP
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
+import avail.interpreter.levelTwo.operation.L2_LOOP_EXIT
 import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_PHI
 import avail.interpreter.levelTwo.operation.L2_UNREACHABLE_CODE
@@ -109,6 +110,27 @@ constructor(
 	val isLoopHead get() = loopingFrame !== null
 
 	/**
+	 * The heads of the loops that enclose the end of this block, outermost
+	 * first, or, while the block is being generated, the current position in
+	 * it.  The [L2Generator] starts a block with the loops that enclose all
+	 * of its forward predecessors, the longest common prefix of their stacks.
+	 * Those normally agree, since a path that leaves a loop to go elsewhere in
+	 * the chunk passes through an [L2_LOOP_EXIT].  Paths that leave the chunk,
+	 * to reify or freeze, pass through none, so a block they share with other
+	 * paths is enclosed only by the loops that enclose them all.  An
+	 * [L2_LOOP_HEAD] pushes its own block, and an [L2_LOOP_EXIT] pops the
+	 * innermost loop, wherever in the block it ends up after jumps are
+	 * elided.  A restart of a [Frame] whose loop head is on the stack becomes
+	 * exits from the loops inside it, then an [L2_JUMP_BACK] to its head (see
+	 * [L2GeneratorInterface.generateRestartOfFrame]).
+	 *
+	 * The stack is only meaningful while the graph is being generated.  A
+	 * pass that rearranges finished blocks may leave it stale, but each
+	 * regeneration derives it afresh from the loop instructions.
+	 */
+	var enclosingLoopHeads: List<L2BasicBlock> = emptyList()
+
+	/**
 	 * A flag indiccating that this reaching this block at runtime is relatively
 	 * rare and not worth optimizing with code splitting.
 	 *
@@ -131,6 +153,16 @@ constructor(
 	 * generation.
 	 */
 	var isIrremovable by BlockFlag.Irremovable
+
+	/**
+	 * Whether this block ends with an [L2_LOOP_ENTER], the one entry into its
+	 * loop's head.  Code before the loop can be duplicated by code splitting,
+	 * and each copy of this block would bring its own entry to the one head,
+	 * which adopts the manifest of its single entry.  So such a block is never
+	 * split, and every path into the loop merges at its start.
+	 */
+	val isLoopEntry: Boolean
+		get() = instructions.lastOrNull() is L2_LOOP_ENTER
 
 	/**
 	 * Whether this block is led to only by edges that can never be taken,

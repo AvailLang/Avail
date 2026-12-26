@@ -143,8 +143,6 @@ constructor(
 				createBasicBlock("after reification")
 			val callerIsReified =
 				createBasicBlock("caller is reified")
-			val unreachable =
-				createBasicBlock("unreachable")
 			+L2_JUMP_IF_ALREADY_REIFIED(
 				edgeTo(alreadyReifiedEdgeSplit),
 				edgeTo(startReification))
@@ -204,9 +202,6 @@ constructor(
 				comment = L2CommentOperand("Dummy reification continuation."))
 			startBlock(dummyCreated)
 			+L2_RETURN_FROM_REIFICATION_HANDLER(readBoxed(dummyContinuation))
-
-			startBlock(unreachable)
-			+L2_UNREACHABLE_CODE()
 
 			startBlock(afterReification)
 			+L2_ENTER_L2_CHUNK(

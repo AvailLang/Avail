@@ -132,27 +132,14 @@ constructor(
 	 * edge they stay postponed until the resumed code needs them.  Along the
 	 * [ifFallThrough] edge, the [L2_CREATE_CONTINUATION] that builds the
 	 * continuation keeps the postponed creation of a variable out of the main
-	 * path, moving it into its freeze subgraph instead.  A backward
-	 * [reference] edge, used to create a label, carries nothing.
+	 * path, moving it into its freeze subgraph instead.  Only an
+	 * [L2_JUMP_BACK] leads backward, so the [reference] edge never does.
 	 */
 	override fun instructionWasAdded(
 		manifest: L2ValueManifest)
 	{
-		val manifestAlongReference = L2ValueManifest(manifest).apply {
-			if (reference.isBackward)
-			{
-				// A backward `reference` edge is strictly for creating a label.
-				// Restrict the 'reference' edge's manifest to those entities
-				// mentioned in `preserveOnReferenceEdge`.
-				clearPostponedInstructions()
-				retainSemanticValues(emptySet())
-				retainRegisters(emptySet())
-				// Indicate on the edge that these values are all that should be
-				// visible.
-				reference.forcedClampedRegisters = emptySet()
-				reference.forcedClampedSemanticValues = emptySet()
-			}
-		}
+		assert(!reference.isBackward)
+		val manifestAlongReference = L2ValueManifest(manifest)
 		val fallThroughManifest = L2ValueManifest(manifest)
 		referenceOffset.instructionWasAdded(fallThroughManifest)
 		registerDump.instructionWasAdded(fallThroughManifest)

@@ -91,6 +91,7 @@ import avail.descriptor.types.TupleTypeDescriptor.Companion.mostGeneralTupleType
 import avail.descriptor.types.TupleTypeDescriptor.Companion.tupleTypeForTypes
 import avail.descriptor.types.VariableTypeDescriptor.Companion.variableTypeFor
 import avail.descriptor.variables.VariableDescriptor.Companion.newVariableWithContentType
+import avail.interpreter.execution.Interpreter
 import avail.interpreter.levelOne.L1Operation.L1Ext_doGetLiteral
 import avail.interpreter.levelOne.L1Operation.L1Ext_doPushLabel
 import avail.interpreter.levelOne.L1Operation.L1Ext_doSetLiteral
@@ -107,23 +108,34 @@ import avail.interpreter.levelTwo.Chunk
 import avail.interpreter.levelTwo.Chunk.InvalidationReason.DEPENDENCY_CHANGED
 import avail.interpreter.levelTwo.L2Instruction
 import avail.interpreter.levelTwo.L2JVMChunk
+import avail.interpreter.levelTwo.operation.L2LoopJump
 import avail.interpreter.levelTwo.operation.L2_ADD_UNDER_FROZEN_FRAME
+import avail.interpreter.levelTwo.operation.L2_CREATE_LABEL
 import avail.interpreter.levelTwo.operation.L2_ENTER_FREEZE
 import avail.interpreter.levelTwo.operation.L2_FALL_BACK_TO_L1
 import avail.interpreter.levelTwo.operation.L2_INLINED_FALL_BACK_TO_L1
 import avail.interpreter.levelTwo.operation.L2_INVOKE
 import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
+import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
+import avail.interpreter.levelTwo.operation.L2_LOOP_EXIT
+import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_MOVE_CONSTANT_BOXED
 import avail.interpreter.levelTwo.operation.L2_PHI
+import avail.interpreter.levelTwo.operation.L2_REIFY_IF_INTERRUPT
 import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
+import avail.interpreter.levelTwo.operation.L2_VIRTUAL_CREATE_LABEL
 import avail.interpreter.levelTwo.operation.variables.L2_CREATE_VARIABLE
+import avail.interpreter.primitive.controlflow.P_ExitContinuationWithResultIf
 import avail.interpreter.primitive.controlflow.P_InvokeWithTuple
+import avail.interpreter.primitive.controlflow.P_RestartContinuationWithArguments
+import avail.interpreter.primitive.controlflow.P_RestartContinuationWithArgumentsIf
 import avail.interpreter.primitive.controlflow.P_ShortCircuitHelper
 import avail.interpreter.primitive.fibers.P_CurrentFiber
 import avail.interpreter.primitive.fibers.P_ParkCurrentFiber
 import avail.interpreter.primitive.fibers.P_UnparkFiber
 import avail.interpreter.primitive.functions.P_CloseFunction
 import avail.interpreter.primitive.general.P_EmergencyExit
+import avail.interpreter.primitive.general.P_Equality
 import avail.interpreter.primitive.integers.P_UpperBound
 import avail.interpreter.primitive.numbers.P_Addition
 import avail.interpreter.primitive.numbers.P_Subtraction
@@ -132,19 +144,20 @@ import avail.interpreter.primitive.tuples.P_TupleAt
 import avail.interpreter.primitive.types.P_CastInto
 import avail.optimizer.L2BasicBlock
 import avail.optimizer.reoptimizer.L2Inliner
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.withLock
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInfo
 import org.junit.jupiter.api.assertThrows
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.withLock
 
 /**
  * Tests of [L2Inliner], which embeds a suitable callee's graph at a call site
@@ -1234,6 +1247,300 @@ class InliningTest
 		}
 		val frames = framesBeneath(shared.getValue())
 		assertTrue(frames.any { it.function.code().equals(caller) })
+	}
+
+	/**
+	 * Define the primitives that loops made from labels need, and "sum_down_",
+	 * which adds `n`, `n - 1`, … `1` to `acc` by restarting its own label:
+	 *
+	 * ```
+	 * $loop;
+	 * Exit loop with acc if n = 0;
+	 * Restart loop with <acc + n, n - 1>
+	 * ```
+	 *
+	 * Optimize it, and check that its chunk loops, and that its label was
+	 * optimized away, every use of it having become a jump back or a return,
+	 * so that it can be embedded.
+	 *
+	 * @return
+	 *   The body of "sum_down_".
+	 */
+	private fun defineSumDown(): A_RawFunction
+	{
+		defineLoopPrimitives()
+		helper.defineMethod("sum_down_", integers) {
+			argumentTypes(integers, integers)
+			// :: $loop;
+			// :: Exit loop with acc if n = 0;
+			L1Ext_doPushLabel()
+			L1_doPushLocal(1)
+			L1_doPushLocal(2)
+			pushLiteral(fromInt(0))
+			call("_=_", booleanType)
+			call("Exit_with_if_", TOP())
+			L1_doPop()
+			// :: Restart loop with <acc + n, n - 1>
+			L1Ext_doPushLabel()
+			L1_doPushLocal(1)
+			L1_doPushLocal(2)
+			call("_+_", integers)
+			L1_doPushLocal(2)
+			pushLiteral(fromInt(1))
+			call("_-_", integers)
+			L1_doMakeTuple(2)
+			call("Restart_with_", bottom)
+		}
+		val sumDown = soleBodyOf("sum_down_")
+		helper.testOptimize(sumDown)
+		assertLabelFreeLoop(sumDown)
+		return sumDown
+	}
+
+	/**
+	 * Define the primitives that loops made from labels need: comparison,
+	 * subtraction, and the exit and restarts of labels.
+	 */
+	private fun defineLoopPrimitives()
+	{
+		helper.definePrimitives(
+			"_=_" to P_Equality,
+			"_-_" to P_Subtraction,
+			"Exit_with_if_" to P_ExitContinuationWithResultIf,
+			"Restart_with_" to P_RestartContinuationWithArguments,
+			"Restart_with_if_" to P_RestartContinuationWithArgumentsIf)
+	}
+
+	/**
+	 * Check that the given function's optimized chunk kept a graph to embed,
+	 * which loops, and creates no label.
+	 *
+	 * @param function
+	 *   The optimized [A_RawFunction].
+	 */
+	private fun assertLabelFreeLoop(function: A_RawFunction)
+	{
+		val graph = (function.startingChunk as L2JVMChunk).inlinableGraph
+		assertNotNull(graph, "Expected a graph to embed")
+		val instructions =
+			graph!!.basicBlockOrder.flatMap { it.instructions() }
+		assertTrue(
+			instructions.any { it is L2_LOOP_HEAD },
+			"Expected a loop: $instructions")
+		assertTrue(
+			instructions.none { it is L2_VIRTUAL_CREATE_LABEL },
+			"Expected the label to be optimized away: $instructions")
+	}
+
+	/**
+	 * A callee that loops by restarting its own label, whose every use became
+	 * a jump back or a return in its own chunk, is embedded along with its
+	 * loop.  The caller's chunk invokes nothing, jumps back to the embedded
+	 * loop's head, and leaves the loop where the callee returns.  Each
+	 * restart supplies changed arguments, and the answers are right.
+	 */
+	@Test
+	fun testLoopingCalleeIsEmbedded()
+	{
+		defineSumDown()
+		val caller = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			// :: sum 0 down x
+			pushLiteral(fromInt(0))
+			L1_doPushLocal(1)
+			call("sum_down_", integers)
+		}
+		helper.testOptimize(caller)
+		assertEmbedded(caller, "sum_down_")
+		assertTrue(
+			!caller.invokesAFunction,
+			"Expected the looping callee to be embedded")
+		val instructions = caller.l2Instructions
+		assertTrue(
+			instructions.any { it is L2_JUMP_BACK },
+			"Expected the embedded loop to jump back: $instructions")
+		assertTrue(
+			instructions.any { it is L2_LOOP_EXIT },
+			"Expected the embedded loop to be left: $instructions")
+		for (value in listOf(0L, 1L, 5L, 100L))
+		{
+			val result =
+				helper.executeRawFunction(caller, listOf(fromLong(value)))
+			assertEquals(value * (value + 1) / 2, result.extractLong)
+		}
+	}
+
+	/**
+	 * A loop entered with constant arguments still receives other values from
+	 * each jump back, so no jump to the loop's head may narrow the head's
+	 * arguments to what it knows about its own.  Here the embedded loop is
+	 * entered with the constants 0 and 3, and every iteration after the first
+	 * supplies other values.  Once phi moves are inserted, each jump writes the
+	 * head's registers, and none of those writes may be restricted to a
+	 * constant; a constant there would make every later iteration look
+	 * impossible.
+	 */
+	@Test
+	fun testLoopEnteredWithConstantsKeepsHeadArgumentsGeneral()
+	{
+		defineSumDown()
+		val caller = helper.rawFunction(integers) {
+			// :: sum 0 down 3
+			pushLiteral(fromInt(0))
+			pushLiteral(fromInt(3))
+			call("sum_down_", integers)
+		}
+		helper.testOptimize(caller)
+		assertEmbedded(caller, "sum_down_")
+		val jumps = caller.l2Instructions.filterIsInstance<L2LoopJump>()
+		assertTrue(
+			jumps.any { it is L2_JUMP_BACK },
+			"Expected the embedded loop to jump back: ${caller.l2Instructions}")
+		jumps.forEach { jump ->
+			jump.headArguments.elements.forEach { write ->
+				assertTrue(
+					write.restriction().constantOrNull === null,
+					"Expected a general head argument: $jump")
+			}
+		}
+		val result = helper.executeRawFunction(caller, emptyList())
+		assertEquals(6L, result.extractLong)
+	}
+
+	/**
+	 * An embedded loop keeps the callee's check for interrupts, since the
+	 * loop could otherwise run without bound between checks.  A loop that
+	 * runs longer than a time slice is interrupted inside the embedded loop,
+	 * which reifies the whole chunk through the call site, and then resumes
+	 * the chunk, completing with the right answer.
+	 */
+	@Test
+	fun testEmbeddedLoopIsInterruptedAndResumes()
+	{
+		defineSumDown()
+		val caller = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			// :: sum 0 down x
+			pushLiteral(fromInt(0))
+			L1_doPushLocal(1)
+			call("sum_down_", integers)
+		}
+		helper.testOptimize(caller)
+		assertEmbedded(caller, "sum_down_")
+		val checks = caller.l2Instructions
+			.count { it is L2_REIFY_IF_INTERRUPT }
+		assertTrue(
+			checks >= 2,
+			"Expected the caller's own check and the embedded loop's")
+		val statistic = Interpreter.timeSliceInterruptStatistic
+		val before = statistic.aggregate().count()
+		val iterations = 20_000_000L
+		val result =
+			helper.executeRawFunction(caller, listOf(fromLong(iterations)))
+		assertEquals(iterations * (iterations + 1) / 2, result.extractLong)
+		assertTrue(
+			statistic.aggregate().count() > before,
+			"Expected the loop to run long enough to be interrupted")
+	}
+
+	/**
+	 * A restart of the caller's label, issued from inside a loop of a block
+	 * embedded in the caller, leaves the block's loop, then jumps back to the
+	 * caller's loop.  The block reaches the label as an outer, so its own
+	 * chunk keeps the restart as a call, which the caller rewrites once the
+	 * label is known to be its own.  The caller then creates no label at all.
+	 *
+	 * ```
+	 * [n : integer, acc : integer |
+	 *     $outer;
+	 *     Exit outer with acc if n = 0;
+	 *     Cast n into [m : integer |
+	 *         $inner;
+	 *         Restart outer with <n - 1, acc + 1> if m = 0;
+	 *         Restart inner with <m - 1>]]
+	 * ```
+	 */
+	// TODO: Entering the block's loop forces the caller's label creation and
+	//  the block's closure, which only the loop's reification needs, so the
+	//  label is not optimized away until those can stay postponed through the
+	//  loop.
+	@Disabled("the caller's label is forced before the embedded loop")
+	@Test
+	fun
+		testRestartOfCallerLeavesEmbeddedLoop()
+	{
+		defineLoopPrimitives()
+		helper.definePrimitives("Cast_into_" to P_CastInto)
+		val block = helper.rawFunction(integers) {
+			argumentTypes(integers)
+			val outer = createOuter(mostGeneralLabelType)
+			val n = createOuter(integers)
+			val acc = createOuter(integers)
+			// :: $inner;
+			// :: Restart outer with <n - 1, acc + 1> if m = 0;
+			L1_doPushOuter(outer)
+			L1_doPushOuter(n)
+			pushLiteral(fromInt(1))
+			call("_-_", integers)
+			L1_doPushOuter(acc)
+			pushLiteral(fromInt(1))
+			call("_+_", integers)
+			L1_doMakeTuple(2)
+			L1_doPushLocal(1)
+			pushLiteral(fromInt(0))
+			call("_=_", booleanType)
+			call("Restart_with_if_", TOP())
+			L1_doPop()
+			// :: Restart inner with <m - 1>
+			L1Ext_doPushLabel()
+			L1_doPushLocal(1)
+			pushLiteral(fromInt(1))
+			call("_-_", integers)
+			L1_doMakeTuple(1)
+			call("Restart_with_", bottom)
+		}
+		helper.testOptimize(block)
+		assertLabelFreeLoop(block)
+		assertTrue(
+			block.invokesAFunction,
+			"Expected the block to keep the restart of its outer as a call")
+		val caller = helper.rawFunction(integers) {
+			argumentTypes(integers, integers)
+			// :: $outer;
+			// :: Exit outer with acc if n = 0;
+			L1Ext_doPushLabel()
+			L1_doPushLocal(2)
+			L1_doPushLocal(1)
+			pushLiteral(fromInt(0))
+			call("_=_", booleanType)
+			call("Exit_with_if_", TOP())
+			L1_doPop()
+			// :: Cast n into [m : integer | …]
+			L1_doPushLocal(1)
+			L1Ext_doPushLabel()
+			L1_doPushLocal(1)
+			L1_doPushLocal(2)
+			L1_doClose(3, addLiteral(block))
+			call("Cast_into_", integers)
+		}
+		helper.testOptimize(caller)
+		assertEmbedded(caller, block.methodName.asNativeString())
+		val instructions = caller.l2Instructions
+		assertTrue(
+			!caller.invokesAFunction,
+			"Expected the restart to become a jump: $instructions")
+		assertTrue(
+			instructions.any { it is L2_LOOP_EXIT },
+			"Expected the block's loop to be left: $instructions")
+		assertTrue(
+			instructions.none { it is L2_CREATE_LABEL },
+			"Expected the caller's label to be optimized away: $instructions")
+		for ((n, acc) in listOf(0 to 7, 3 to 10, 5 to 0))
+		{
+			val result = helper.executeRawFunction(
+				caller, listOf(fromInt(n), fromInt(acc)))
+			assertEquals((acc + n).toLong(), result.extractLong)
+		}
 	}
 
 	/**

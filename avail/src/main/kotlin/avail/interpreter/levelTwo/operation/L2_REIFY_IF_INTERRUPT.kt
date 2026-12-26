@@ -67,19 +67,21 @@ class L2_REIFY_IF_INTERRUPT(
 	override val hasSideEffect: Boolean get() = true
 
 	/**
-	 * An embedded copy only continues to [ifNotInterrupt], so its
-	 * reification path is never embedded (see [embedIn]).
-	 */
-	override val embeddedEdges get() = listOf(ifNotInterrupt)
-
-	/**
-	 * Continue along [ifNotInterrupt], dropping the reification path.  A
-	 * callee without a loop runs for a bounded time, and the caller checks
-	 * for interrupts at its own entry and loops.
+	 * Inside a loop of the callee, keep the check, along with its reification
+	 * path, which reifies the whole chunk as a reifying call inside the callee
+	 * does, so that only a bounded number of steps can run between checks.
+	 * Otherwise continue along [ifNotInterrupt], dropping the reification
+	 * path, since code outside the callee's loops runs for a bounded time,
+	 * and the caller checks for interrupts at its own entry and loops.
 	 */
 	override fun embedIn(inliner: L2Inliner)
 	{
-		inliner.jumpTo(inliner.mapBlock(ifNotInterrupt.targetBlock()))
+		when
+		{
+			inliner.isInsideCalleeLoop -> inliner.embedTranslated(this)
+			else -> inliner.jumpTo(
+				inliner.mapBlock(ifNotInterrupt.targetBlock()))
+		}
 	}
 
 	/**

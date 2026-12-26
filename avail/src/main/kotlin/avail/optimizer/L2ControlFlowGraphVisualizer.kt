@@ -763,33 +763,6 @@ class L2ControlFlowGraphVisualizer constructor(
 								}
 							}
 							append("<br/>")
-							if ((visualizeLiveness || visualizeManifest)
-								&& (edge.forcedClampedSemanticValues !== null
-									|| edge.forcedClampedRegisters !== null))
-							{
-								// Show any clamped entities for this edge.  These
-								// are registers and semantic values that are
-								// declared always live along this edge, and act as
-								// the (cycle breaking) end-roots for dead code
-								// analysis.
-								font(
-									italic = true,
-									size = 20,
-									color = writer.adjust("#400000/ff0000")
-								) { append("CLAMPED:") }
-								append("<br/>")
-								val forced =
-									listOfNotNull(
-										edge.forcedClampedRegisters,
-										edge.forcedClampedSemanticValues)
-									.flatMap { it }
-									.joinToString(", ")
-								font(bold = true) {
-									append(indentString)
-									append(escape(forced))
-								}
-								append("<br/>")
-							}
 							if (visualizeLiveness)
 							{
 								if (edge.liveness.notNullAnd { !isEmpty() })

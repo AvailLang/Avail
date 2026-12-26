@@ -589,12 +589,22 @@ loops: a constant, the frame's function or caller, a value of a frame
 outside the looping one, or an invocation of only such values.  The
 entry's edge keeps exactly those, dropping the values of the looping
 frame's slots, of frames inside it, and anything computed from them, along
-with every postponed instruction and the registers of constants.  The head
-adopts that edge's manifest.  The registers it keeps were written before
+with the registers of constants.  A value that is only postponed when the
+loop is entered, such as a function that a caller closes and passes into
+an embedded callee's loop, is forced before the `L2_LOOP_ENTER`, so that
+the loop doesn't compute it again on every pass.  Only a postponed value
+that is a constant or a primitive invocation stays postponed across the
+entry.  The head adopts that edge's manifest, so it has exactly one entry,
+and a block that ends with an `L2_LOOP_ENTER` is never split, since each
+copy would bring another.  The registers it keeps were written before
 the loop and dominate it, so every back edge supplies them unchanged: an
-`L2_JUMP_BACK`'s edge manifest is a copy of the entry's, and the registers
-and values in it are what its edge clamps, so that liveness need not
-iterate around the loop.
+`L2_JUMP_BACK`'s edge manifest is a copy of the entry's.  Liveness along a
+back edge is not taken from that manifest.  A register can be available at
+the head and yet have no use inside the loop, and register coloring may then
+reuse its register within the loop.  Instead, liveness analysis computes
+the least fixed point around each loop: every back edge starts with nothing
+live, and takes its head's live-in from one pass to the next until none
+changes.
 
 When phi moves are inserted, the entry and each back edge take over the
 writes of the registers that the `L2_LOOP_HEAD` wrote, and the
@@ -614,6 +624,18 @@ transfer.  Merging two registers can rule out a later merge, so the
 transfers of the back edges are considered before those of the entry: a
 transfer saved at a back edge is saved on every iteration, one saved at
 the entry only once.
+
+Loops nest when a callee that loops is embedded in a caller, inside or
+outside the caller's own loop.  Each block records the heads of the loops
+that enclose it, innermost last, as the common prefix of its
+predecessors' records: an `L2_LOOP_ENTER` adds its head, and an
+`L2_LOOP_EXIT`, which generates no code, removes the innermost.  An
+embedded callee that loops leaves its loops through exits wherever it
+returns.  A restart of a frame whose loop encloses the current position
+leaves every loop nested inside it, innermost first, then jumps back to
+its head.  A restart of any other frame's label, even one still known
+after its loop was left, reifies the label and restarts it, since a label
+may outlive its frame and no jump reaches it.
 
 ### Implicit values
 

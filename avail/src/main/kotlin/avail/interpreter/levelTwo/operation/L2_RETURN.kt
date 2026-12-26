@@ -65,7 +65,8 @@ class L2_RETURN(
 	override val hasSideEffect get() = true
 
 	/**
-	 * Make the result the inlined frame's [result][Frame.result], and
+	 * Make the result the inlined frame's [result][Frame.result], leave the
+	 * callee's loop, if it has one (see [L2Inliner.leaveCalleeLoops]), and
 	 * continue with the code after the call.
 	 */
 	override fun embedIn(inliner: L2Inliner)
@@ -73,6 +74,7 @@ class L2_RETURN(
 		inliner.move(
 			inliner.translateRead(returnValue).semanticValue(),
 			listOf(inliner.inlinedFrame.result()))
+		inliner.leaveCalleeLoops()
 		inliner.jumpTo(inliner.returnBlock)
 	}
 

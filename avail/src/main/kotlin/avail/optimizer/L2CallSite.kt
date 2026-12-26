@@ -42,6 +42,7 @@ import avail.interpreter.levelTwo.operation.L2_RUN_INFALLIBLE_PRIMITIVE
 import avail.interpreter.primitive.Foldable
 import avail.interpreter.primitive.Primitive
 import avail.interpreter.primitive.types.P_Satisfactions
+import avail.optimizer.values.Frame
 
 /**
  * A call of a known primitive whose invocation is being generated, as seen by
@@ -192,14 +193,19 @@ interface L2CallSite
 		answerRestriction: TypeRestriction = anyRestriction)
 
 	/**
-	 * Generate a restart of the frame making the call, with the given
-	 * arguments, which ends the current path.
+	 * Generate a restart of the given frame, with the given arguments, which
+	 * ends the current path.  The frame's loop must enclose the call (see
+	 * [L2GeneratorInterface.enclosingLoopHeadOf]).
 	 *
 	 * Only the site of an [L2_INVOKE] can restart a frame.
 	 *
+	 * @param frame
+	 *   The [Frame] to restart: the one making the call, or one that it runs
+	 *   inside.
 	 * @param restartArguments
 	 *   The registers supplying the arguments with which to restart it.
 	 */
-	fun generateRestartContinuation(
+	fun generateRestartOfFrame(
+		frame: Frame,
 		restartArguments: List<L2ReadBoxedOperand>)
 }

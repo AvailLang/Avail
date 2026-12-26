@@ -32,6 +32,7 @@
 package avail.optimizer
 
 import avail.interpreter.levelTwo.L2Instruction
+import avail.interpreter.levelTwo.operand.L2PcOperand
 import avail.interpreter.levelTwo.operation.L2LoopJump
 import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
@@ -79,37 +80,70 @@ internal class DeadCodeAnalyzer constructor(
 	/**
 	 * Calculate which operations are live, either because they have a side
 	 * effect, or they produce a value consumed (recursively) by a live
-	 * instruction.
+	 * instruction, and record the liveness along each edge.
+	 *
+	 * Liveness around a loop is the least fixed point.  Each back edge starts
+	 * with nothing live, and the blocks are visited again, each back edge
+	 * taking the liveness at the start of its loop's head from the previous
+	 * visit, until no back edge's liveness changes.  So a register is live
+	 * along a back edge only if some use after the head, reached without
+	 * passing a write of it, really reads it, which is the same lifetime that
+	 * [L2RegisterColorer] traces from the register's uses.  Liveness only
+	 * grows from one visit to the next, and the registers are finite, so the
+	 * iteration ends.
 	 */
 	fun analyzeReads()
 	{
 		assert(liveInstructions.isEmpty())
-		// First seed all edges that have forcedClampedEntities.  In theory, we
-		// could do better by determining liveness by iterating, but since the
-		// clamped entities are pretty minimal, we're not likely to eliminate a
-		// lot of dead code.
+		val backEdges = mutableListOf<L2PcOperand>()
 		controlFlowGraph.basicBlockOrder.deepForEach(
 			L2BasicBlock::predecessorEdges
 		) { edge ->
-			var liveness: L2Liveness? = null
-			if (dataCouplingMode.considersRegisters)
+			edge.liveness = when
 			{
-				edge.forcedClampedRegisters?.let { clamped ->
-					/*if (liveness == null)*/ liveness = L2Liveness()
-					clamped.forEach(liveness::add)
-				}
+				edge.isBackward -> L2Liveness().also { backEdges.add(edge) }
+				else -> null
 			}
-			edge.liveness = liveness
+		}
+		do
+		{
+			val previous = backEdges.map(::livenessSnapshot)
+			visitBlocksBackward()
+		}
+		while (backEdges.map(::livenessSnapshot) != previous)
+	}
+
+	/**
+	 * Answer the registers that are always live and those that are sometimes
+	 * live along the given edge, for comparing an edge's liveness from one
+	 * visit of the blocks to the next.
+	 *
+	 * @param edge
+	 *   The [L2PcOperand] whose [L2PcOperand.liveness] has been computed.
+	 * @return
+	 *   The always-live and sometimes-live registers.
+	 */
+	private fun livenessSnapshot(
+		edge: L2PcOperand
+	): Pair<Set<L2Register<*>>, Set<L2Register<*>>> =
+		edge.liveness!!.run {
+			alwaysLiveInRegisters.toSet() to sometimesLiveInRegisters.toSet()
 		}
 
-		// Visit the blocks in reverse dependency order, ignoring back-edges.
-		// Collect all instructions that have side effects or produce values
-		// consumed by a later non-dead instruction.
+	/**
+	 * Visit the blocks in reverse dependency order, ignoring back edges, and
+	 * record the liveness along each edge.  Collect all instructions that have
+	 * side effects or produce values consumed by a later non-dead instruction.
+	 * The liveness along each back edge is taken as it stands, and the visit
+	 * of its loop's head replaces it.
+	 */
+	private fun visitBlocksBackward()
+	{
 		controlFlowGraph.backwardVisit { block ->
-			// All of its successors must have already been processed, either
-			// because it's a back-edge and therefore had clamped information,
-			// or because it was a forward edge that was visited before this
-			// block (possibly with clamped information as well).
+			// All of its successors have already been processed, either
+			// because it's a back edge, whose liveness is from the previous
+			// visit, or because it was a forward edge that was visited before
+			// this block.
 			val liveness = L2Liveness(
 				block.successorEdges().map { it.liveness!! })
 			var livenessByPredecessor: List<L2Liveness>? = null

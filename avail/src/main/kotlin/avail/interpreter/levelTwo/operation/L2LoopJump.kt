@@ -38,12 +38,15 @@ import avail.interpreter.levelTwo.operand.L2ReadBoxedVectorOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedOperand
 import avail.interpreter.levelTwo.operand.L2WriteBoxedVectorOperand
 import avail.interpreter.levelTwo.register.L2Register
+import avail.optimizer.L2BasicBlock
 import avail.optimizer.L2GeneratorInterface
 import avail.optimizer.L2Optimizer
 import avail.optimizer.L2RegisterColorer
 import avail.optimizer.jvm.JVMTranslator
+import avail.optimizer.manifest.L2ValueManifest
 import avail.optimizer.values.L2SemanticValue
 import avail.utility.cast
+import avail.utility.mapToSet
 
 /**
  * A jump to the head of a loop formed by restarts of a frame, supplying the
@@ -85,6 +88,30 @@ abstract class L2LoopJump(
 {
 	/** It jumps, which counts as a side effect. */
 	override val hasSideEffect get() = true
+
+	/**
+	 * Record this instruction without narrowing its operands to what the
+	 * manifest knows here.  The [headArguments] are written by every jump to
+	 * the head, so what one jump knows about its arguments must not narrow
+	 * them.  A loop entered with a constant would otherwise make that constant
+	 * the head's argument on every iteration.
+	 *
+	 * @param manifest
+	 *   The [L2ValueManifest] that is active where this instruction was just
+	 *   added to its [L2BasicBlock].
+	 */
+	override fun justAdded(manifest: L2ValueManifest)
+	{
+		operands.forEach { it.setInstruction(this) }
+		if (manifest.hasEliminatedPhis)
+		{
+			// Remove register definitions for any registers that are about to
+			// be overwritten by this instruction.
+			manifest.removeRegisters(writeOperands.mapToSet { it.register() })
+		}
+		basicBlock().postPhiData = manifest.extractPostPhiData()
+		instructionWasAdded(manifest)
+	}
 
 	/**
 	 * Answer a new instruction of the same kind as the receiver, with the

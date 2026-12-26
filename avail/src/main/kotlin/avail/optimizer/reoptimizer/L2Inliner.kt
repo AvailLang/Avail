@@ -67,7 +67,9 @@ import avail.interpreter.levelTwo.operation.L2_EXIT_FREEZE
 import avail.interpreter.levelTwo.operation.L2_FALL_BACK_TO_L1
 import avail.interpreter.levelTwo.operation.L2_INLINED_FALL_BACK_TO_L1
 import avail.interpreter.levelTwo.operation.L2_INVOKE_INVALID_MESSAGE_RESULT_FUNCTION
+import avail.interpreter.levelTwo.operation.L2_JUMP_BACK
 import avail.interpreter.levelTwo.operation.L2_LOOP_ENTER
+import avail.interpreter.levelTwo.operation.L2_LOOP_EXIT
 import avail.interpreter.levelTwo.operation.L2_LOOP_HEAD
 import avail.interpreter.levelTwo.operation.L2_REIFY_IF_INTERRUPT
 import avail.interpreter.levelTwo.operation.L2_RETURN
@@ -126,15 +128,12 @@ import java.util.IdentityHashMap
  *   callee's argument slots, and the function being invoked to the callee's
  *   function, if it captures it.  The callee's outers then come from where
  *   the caller made the function (see [P_FunctionOuter]).
- * * [L2_LOOP_ENTER] becomes a jump, and [L2_LOOP_HEAD] identifies the
- *   arguments it would write afresh with those the entry supplied, since an
- *   inlined callee has no loop, so its arguments keep their values, along
- *   with what the caller knows about them.
  * * [L2_DECREMENT_COUNTER_AND_REOPTIMIZE_ON_ZERO] disappears; the callee is
  *   not being invoked.
- * * [L2_REIFY_IF_INTERRUPT] disappears, along with its reification path.  A
- *   callee without a loop runs for a bounded time, and the caller checks for
- *   interrupts at its own entry and loops.
+ * * [L2_REIFY_IF_INTERRUPT] disappears, along with its reification path,
+ *   unless it is inside one of the callee's loops (see
+ *   [isInsideCalleeLoop]).  Code outside them runs for a bounded time, and
+ *   the caller checks for interrupts at its own entry and loops.
  * * [L2_FALL_BACK_TO_L1] becomes an [L2_INLINED_FALL_BACK_TO_L1], which
  *   continues the callee in L1, then either continues like a return or, if
  *   the L1 code reifies, reifies the caller's frame through the call site's
@@ -143,7 +142,8 @@ import java.util.IdentityHashMap
  *   stacking the callee's frame, gains an edge to the call site's
  *   reification path, which stacks the caller's frame beneath it.
  * * [L2_RETURN] moves the result into the [inlinedFrame]'s
- *   [result][Frame.result] and jumps to the code after the call.
+ *   [result][Frame.result], leaves the callee's loop, if it has one, with an
+ *   [L2_LOOP_EXIT], and jumps to the code after the call.
  * * [L2_EXIT_FREEZE] becomes a jump to the call site's [freezeBlock].
  *
  * The callee may make calls of its own, and reify when they do.  A
@@ -159,8 +159,15 @@ import java.util.IdentityHashMap
  * built the same way, so its freeze subgraphs build their callers' frames
  * before reaching its exits, which build this caller's frame in turn.
  *
- * A callee that runs a loop, creates a label, restarts, or catches exceptions
- * is not embedded (see [inlinableChunkFor]).
+ * A callee whose own frame loops brings its loop along: an [L2_LOOP_ENTER],
+ * the head that begins with an [L2_LOOP_HEAD], and each [L2_JUMP_BACK], are
+ * embedded as they are, in the [inlinedFrame], and so are the loops of
+ * frames the callee embedded in turn, with their [L2_LOOP_EXIT]s.  The
+ * callee's loops nest inside those that enclose the call site (see
+ * [L2BasicBlock.enclosingLoopHeads]).  Such a callee's frame had its label
+ * optimized away, every restart having become a jump back.  A callee that
+ * still creates a label, restarts a reified label, or catches exceptions is
+ * not embedded (see [inlinableChunkFor]).
  *
  * @property calleeChunk
  *   The callee's [L2JVMChunk].
@@ -276,10 +283,37 @@ class L2Inliner internal constructor(
 		}
 
 	/**
-	 * An embedded callee has no back edge (see [inlinableChunkFor]), so none
-	 * of its blocks is regenerated as a loop head.
+	 * A loop head of the callee stays a loop head, of the same loop, whose
+	 * frame is translated into the [inlinedFrame].
 	 */
-	override fun loopingFrameOf(sourceBlock: L2BasicBlock): Frame? = null
+	override fun loopingFrameOf(sourceBlock: L2BasicBlock): Frame? =
+		sourceBlock.loopingFrame?.let(::mapFrame)
+
+	/**
+	 * How many loops enclose the call site, set when the callee is embedded
+	 * (see [inline]).  The callee's loops nest inside them.
+	 */
+	private var callSiteLoopDepth = -1
+
+	/**
+	 * Whether the current position is inside one of the callee's loops,
+	 * rather than only inside those that enclose the call site.
+	 */
+	internal val isInsideCalleeLoop: Boolean
+		get() = currentBlock().enclosingLoopHeads.size > callSiteLoopDepth
+
+	/**
+	 * Leave each of the callee's loops that encloses the current position,
+	 * with an [L2_LOOP_EXIT] apiece, innermost first, so that the code after
+	 * the call is enclosed only by the loops that enclose the call site.
+	 */
+	internal fun leaveCalleeLoops()
+	{
+		while (currentlyReachable() && isInsideCalleeLoop)
+		{
+			+L2_LOOP_EXIT(this)
+		}
+	}
 
 	/**
 	 * The callee's entry points are not entry points of the chunk it is
@@ -469,25 +503,6 @@ class L2Inliner internal constructor(
 
 	/**
 	 * Make the translated semantic values of the callee's [write] synonyms of
-	 * the value that the callee's [read] translates to.  Since an embedded
-	 * callee has no loop, its values never change once written, so a value
-	 * the callee would have copied, or written afresh, is the very value it
-	 * was copied from.
-	 *
-	 * @param read
-	 *   A read in the callee's graph.
-	 * @param write
-	 *   A write in the callee's graph, of the same value.
-	 */
-	internal fun identify(read: L2ReadBoxedOperand, write: L2WriteBoxedOperand)
-	{
-		move(
-			translateRead(read).semanticValue(),
-			write.semanticValues().map(::mapValue))
-	}
-
-	/**
-	 * Make the translated semantic values of the callee's [write] synonyms of
 	 * the caller's [read], keeping the stronger of their restrictions.  The
 	 * callee's restriction holds as well, since its code relies on it and the
 	 * call site satisfies it.
@@ -515,6 +530,7 @@ class L2Inliner internal constructor(
 	 */
 	internal fun inline()
 	{
+		callSiteLoopDepth = currentBlock().enclosingLoopHeads.size
 		val entry = createBasicBlock("inlined ${inlinedFrame.codeName}")
 		entry.debugNote.appendLine("INLINING: ${inlinedFrame.codeName}")
 		jumpTo(entry)
@@ -574,9 +590,10 @@ class L2Inliner internal constructor(
 		 * the call is already embedded in, must be at most
 		 * [maxEmbeddingDepth] deep once it is embedded.  Every instruction
 		 * reachable along [embedded&#32;edges][L2Instruction.embeddedEdges]
-		 * must be [embeddable][L2Instruction.isEmbeddable], no such edge may
-		 * lead backward (so the callee has no loop), and there may be at most
-		 * [maxInlinedBlocks] blocks holding them.
+		 * must be [embeddable][L2Instruction.isEmbeddable], a backward edge
+		 * may lead only to a loop head (an [L2_JUMP_BACK] of a frame that
+		 * loops), and there may be at most [maxInlinedBlocks] blocks holding
+		 * them.
 		 *
 		 * A function with no such chunk is never embedded.  It has run too
 		 * rarely to have been optimized, compared to the caller, so
@@ -623,8 +640,9 @@ class L2Inliner internal constructor(
 					if (!instruction.isEmbeddable) return null
 					for (edge in instruction.embeddedEdges)
 					{
-						if (edge.isBackward) return null
-						toVisit.add(edge.targetBlock())
+						val target = edge.targetBlock()
+						if (edge.isBackward && !target.isLoopHead) return null
+						toVisit.add(target)
 					}
 				}
 			}
